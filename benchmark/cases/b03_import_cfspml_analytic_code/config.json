@@ -1,0 +1,107 @@
+{
+  "number_of_total_grid_points_x": 801,
+  "number_of_total_grid_points_z": 401,
+  "size_of_time_step": 0.002,
+  "number_of_time_steps": 800,
+  "#time_window_length": 1.6,
+  "check_stability": 1,
+  "boundary_x_left": {
+    "cfspml": {
+      "number_of_layers": 20,
+      "alpha_max": 3.14,
+      "beta_max": 2.0,
+      "ref_vel": 5000.0
+    }
+  },
+  "boundary_x_right": {
+    "cfspml": {
+      "number_of_layers": 20,
+      "alpha_max": 3.14,
+      "beta_max": 2.0,
+      "ref_vel": 5000.0
+    }
+  },
+  "boundary_z_bottom": {
+    "cfspml": {
+      "number_of_layers": 20,
+      "alpha_max": 3.14,
+      "beta_max": 2.0,
+      "ref_vel": 5000.0
+    }
+  },
+  "boundary_z_top": {
+    "free": "timg"
+  },
+  "grid_generation_method": {
+    "import": "example/grid_import"
+  },
+  "is_export_grid": 1,
+  "grid_export_dir": "benchmark/output/b03_import_cfspml_analytic_code",
+  "metric_calculation_method": {
+    "calculate": 1
+  },
+  "is_export_metric": 1,
+  "is_export_media": 1,
+  "media_export_dir": "benchmark/output/b03_import_cfspml_analytic_code",
+  "in_source_file": "benchmark/assets/source_analytic.src",
+  "is_export_source": 1,
+  "source_export_dir": "benchmark/gpu_baseline/b03_import_cfspml_analytic_code",
+  "output_dir": "benchmark/output/b03_import_cfspml_analytic_code",
+  "in_station_file": "benchmark/assets/station.list",
+  "receiver_line": [
+    {
+      "name": "line_x_1",
+      "grid_index_start": [
+        21,
+        400
+      ],
+      "grid_index_incre": [
+        40,
+        0
+      ],
+      "grid_index_count": 20
+    },
+    {
+      "name": "line_z_1",
+      "grid_index_start": [
+        401,
+        400
+      ],
+      "grid_index_incre": [
+        0,
+        -50
+      ],
+      "grid_index_count": 8
+    }
+  ],
+  "snapshot": [
+    {
+      "name": "volume_vel",
+      "grid_index_start": [
+        1,
+        1
+      ],
+      "grid_index_count": [
+        801,
+        401
+      ],
+      "grid_index_incre": [
+        1,
+        1
+      ],
+      "time_index_start": 0,
+      "time_index_incre": 200,
+      "save_velocity": 1,
+      "save_stress": 0,
+      "save_strain": 0
+    }
+  ],
+  "check_nan_every_nummber_of_steps": 0,
+  "output_all": 0,
+  "medium": {
+    "type": "elastic_iso",
+    "input_way": "code",
+    "code": "func_name_here",
+    "equivalent_medium_method": "loc"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "number_of_grid_points_x": 801,
+  "number_of_grid_points_z": 401,
+  "grid_check": 0,
+  "check_orth": 1,
+  "check_jac": 1,
+  "check_ratio": 1,
+  "check_step_xi": 1,
+  "check_step_zt": 1,
+  "check_smooth_xi": 1,
+  "check_smooth_zt": 1,
+  "geometry_input_file": "example/grid_import/parabolic_geometry.txt",
+  "step_input_file": "example/grid_import/parabolic_step.txt",
+  "grid_export_dir": "example/grid_import",
+  "coef": 40,
+  "t2b": 1
+}
