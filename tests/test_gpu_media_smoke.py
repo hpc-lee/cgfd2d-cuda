@@ -1,14 +1,22 @@
+import glob
 import os
 import tempfile
 import unittest
 
 import numpy as np
+from netCDF4 import Dataset
 
-from cgfd2d import config, solver
+from cgfd2d import config, sac, solver
 
 
-def _run_case(mtype, ablexp=False, steps=8, snap_incre=4):
-    with tempfile.TemporaryDirectory() as td:
+def _run_case(mtype, ablexp=False, steps=8, snap_incre=4, work_dir=None,
+              station_x=250.0, station_z=10.0, station_is_depth=1):
+    tmp = None
+    if work_dir is None:
+        tmp = tempfile.TemporaryDirectory()
+        work_dir = tmp.name
+    td = work_dir
+    try:
         src = os.path.join(td, "s.src")
         if mtype == "acoustic_iso":
             content = (
@@ -25,7 +33,9 @@ def _run_case(mtype, ablexp=False, steps=8, snap_incre=4):
             f.write(content)
         st = os.path.join(td, "st.list")
         with open(st, "w") as f:
-            f.write("1\nsta1 1 1 250.0 10.0\n")
+            f.write(
+                f"1\nsta1 1 {station_is_depth} {station_x} {station_z}\n"
+            )
         if ablexp:
             xb = {"ablexp": {"number_of_layers": 5, "ref_vel": 3000.0}}
             zb = {"ablexp": {"number_of_layers": 5, "ref_vel": 3000.0}}
@@ -71,6 +81,9 @@ def _run_case(mtype, ablexp=False, steps=8, snap_incre=4):
         cfg = config.parse_config(raw)
         res = solver.run_config(cfg, verbose=False)
         return res
+    finally:
+        if tmp is not None:
+            tmp.cleanup()
 
 
 class TestGpuMediaSmoke(unittest.TestCase):
@@ -106,21 +119,61 @@ class TestGpuMediaSmoke(unittest.TestCase):
         self._check(_run_case("acoustic_iso", ablexp=True),
                     check_stress=False)
 
-    def test_gpu_driver_pre_rk_sampling_and_snapshot_time(self):
-        res = _run_case("elastic_iso", steps=5, snap_incre=1)
-        for recv in res["receivers"]:
-            seismo = np.asarray(recv["seismo"])
-            self.assertTrue(np.all(seismo[:, 0] == 0.0))
-            self.assertTrue(np.all(seismo[:, 1] == 0.0))
-        for line in res["lines"]:
-            seismo = np.asarray(line["seismo"])
-            self.assertTrue(np.all(seismo[:, :, 0] == 0.0))
-            self.assertTrue(np.all(seismo[:, :, 1] == 0.0))
-        times = np.asarray(res["snapshots"][0]["times"])
-        self.assertEqual(float(times[0]), 0.0)
-        np.testing.assert_allclose(times, np.arange(6) * 0.001,
-                                   rtol=0, atol=1e-6)
+    def test_no_t0_snapshot_and_snapshot_time(self):
+        with tempfile.TemporaryDirectory() as td:
+            res = _run_case("elastic_iso", steps=5, snap_incre=1,
+                            work_dir=td)
+            nt_total = 6
+            times = np.asarray(res["snapshots"][0]["times"])
+            self.assertEqual(times.shape, (nt_total,))
+            self.assertGreater(float(times[0]), 0.0)
+            np.testing.assert_allclose(
+                times, np.arange(1, nt_total + 1) * 0.001,
+                rtol=0, atol=1e-6,
+            )
+            snap_path = os.path.join(td, "snap.nc")
+            with Dataset(snap_path, "r") as ds:
+                file_times = np.asarray(ds.variables["time"][:])
+                self.assertEqual(file_times.shape, (nt_total,))
+                self.assertGreater(float(file_times[0]), 0.0)
+                np.testing.assert_allclose(
+                    file_times, np.arange(1, nt_total + 1) * 0.001,
+                    rtol=0, atol=1e-6,
+                )
+                self.assertEqual(ds.variables["Vx"].shape[0], nt_total)
 
+    def test_sac_sample_count_and_first_step_start(self):
+        with tempfile.TemporaryDirectory() as td:
+            # Station at the source location so the first saved sample
+            # (state S1 after time step 1) must be nonzero.  Under the old
+            # pre-RK convention samples 0 and 1 were the zero t=0 state.
+            res = _run_case("elastic_iso", steps=5, snap_incre=1,
+                            work_dir=td, station_x=250.0, station_z=-150.0,
+                            station_is_depth=0)
+            nt_total = 6
+            self.assertTrue(res["receivers"])
+            for recv in res["receivers"]:
+                seismo = np.asarray(recv["seismo"])
+                self.assertEqual(seismo.shape[-1], nt_total)
+                self.assertGreater(float(np.max(np.abs(seismo[:, 0]))), 0.0)
+            for line in res["lines"]:
+                seismo = np.asarray(line["seismo"])
+                self.assertEqual(seismo.shape[-1], nt_total)
+            # SAC files follow CPU convention: nt_total samples, delta=dt,
+            # b=0, e=delta*(npts-1); sample 0 is post-step state S1.
+            sac_files = sorted(glob.glob(os.path.join(td, "*.sac")))
+            self.assertTrue(sac_files)
+            for path in sac_files:
+                tr = sac.read_sac(path)
+                self.assertEqual(int(tr.get("NPTS")), nt_total)
+                self.assertEqual(tr.data.shape, (nt_total,))
+                self.assertAlmostEqual(tr.delta, 0.001, places=7)
+                self.assertAlmostEqual(float(tr.get("B")), 0.0, places=7)
+                self.assertAlmostEqual(
+                    float(tr.get("E")), 0.001 * (nt_total - 1), places=7
+                )
+            sta_vx = sac.read_sac(os.path.join(td, "evt.sta1.Vx.sac"))
+            self.assertGreater(float(np.max(np.abs(sta_vx.data[0]))), 0.0)
 
 if __name__ == "__main__":
     unittest.main()

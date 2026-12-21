@@ -546,140 +546,18 @@ SimResult run_simulation(Grid& gd, Medium& md, Source& src,
     CUDACHECK(cudaDeviceSynchronize());
   }
 
-  // Host copy of the current sampled level (w_end_d), synchronized before
-  // each iteration's sampling exactly like the original pre-RK sampling.
+  // Host copy of the state after each RK step (CPU output convention).
   std::vector<float> w_end_host(siz_ilevel, 0.0f);
   cudaError_t copy_err;
 
   //----------------------------------------------------------------------
-  // Time loop (original CUDA ordering preserved)
+  // Time loop: compute one RK step, apply ABLEXP, then sample the new state
+  // (t = t_end = (it+1)*dt + t0), matching the CPU solver output convention.
   //----------------------------------------------------------------------
   for (int it = 0; it < nt_total; it++) {
     float t_cur = it * dt + t0;
+    float t_end = t_cur + dt;
     int ipair = it % fd.num_of_pairs;
-
-    // Sample at beginning of iteration from w_end_d (before RK update).
-    if (it > 0) {
-      copy_err = cudaMemcpy(w_end_host.data(), w_end_d,
-                            siz_ilevel * sizeof(float),
-                            cudaMemcpyDeviceToHost);
-      CUDACHECK(copy_err);
-    }
-
-    // Receivers
-    for (size_t ir = 0; ir < res.receivers.size(); ir++) {
-      ReceiverResult& r = res.receivers[ir];
-      float Lx2 = r.di;
-      float Lx1 = 1.0 - Lx2;
-      float Lz2 = r.dk;
-      float Lz1 = 1.0 - Lz2;
-      for (int icmp = 0; icmp < ncmp; icmp++) {
-        int iptr_sta = icmp * max_nt + it;
-        size_t iptr_cmp = static_cast<size_t>(icmp) * siz_icmp;
-        r.seismo[iptr_sta] =
-            w_end_host[iptr_cmp + r.indx1d[0]] * Lx1 * Lz1 +
-            w_end_host[iptr_cmp + r.indx1d[1]] * Lx2 * Lz1 +
-            w_end_host[iptr_cmp + r.indx1d[2]] * Lx1 * Lz2 +
-            w_end_host[iptr_cmp + r.indx1d[3]] * Lx2 * Lz2;
-      }
-    }
-
-    // Lines
-    for (size_t n = 0; n < res.lines.size(); n++) {
-      LineResult& line = res.lines[n];
-      for (int ir = 0; ir < line.nr; ir++) {
-        int iptr = line.recv_iptr[ir];
-        float* this_seismo =
-            line.seismo.data() +
-            static_cast<size_t>(ir) * ncmp * max_nt;
-        for (int icmp = 0; icmp < ncmp; icmp++) {
-          int iptr_seismo = icmp * max_nt + it;
-          this_seismo[iptr_seismo] =
-              w_end_host[static_cast<size_t>(icmp) * siz_icmp + iptr];
-        }
-      }
-    }
-
-    // Snapshots: original io_snap_nc_put sampling condition and packing.
-    for (size_t n = 0; n < res.snapshots.size(); n++) {
-      SnapshotResult& snap = res.snapshots[n];
-      int snap_it1 = snap.it1;
-      int snap_dit = snap.dit;
-      int snap_it_mod = (it - snap_it1) % snap_dit;
-      int snap_it_num = (it - snap_it1) / snap_dit;
-      int snap_nt_total = (nt_total - snap_it1) / snap_dit;
-      if (it >= snap_it1 && snap_it_num <= snap_nt_total &&
-          snap_it_mod == 0) {
-        snap.times.push_back(t_cur);
-        size_t frame_elems =
-            static_cast<size_t>(snap.ni) * static_cast<size_t>(snap.nk);
-        auto pack_frame = [&](const float* comp, std::vector<float>& out) {
-          size_t old = out.size();
-          out.resize(old + frame_elems);
-          float* dst = out.data() + old;
-          size_t idx = 0;
-          for (int n3 = 0; n3 < snap.nk; n3++) {
-            int k = snap.k1 + n3 * snap.dk;
-            for (int n1 = 0; n1 < snap.ni; n1++) {
-              int i = snap.i1 + n1 * snap.di;
-              size_t iptr = static_cast<size_t>(i) +
-                            static_cast<size_t>(k) * gd.siz_iz;
-              dst[idx++] = comp[iptr];
-            }
-          }
-        };
-        const float* Vx_p = w_end_host.data() + 0 * siz_icmp;
-        const float* Vz_p = w_end_host.data() + 1 * siz_icmp;
-        const float* Txx_p = w_end_host.data() + 2 * siz_icmp;
-        const float* Tzz_p = (is_acoustic ? w_end_host.data() + 2 * siz_icmp
-                                          : w_end_host.data() + 3 * siz_icmp);
-        const float* Txz_p = (is_acoustic ? w_end_host.data() + 2 * siz_icmp
-                                          : w_end_host.data() + 4 * siz_icmp);
-        if (snap.out_vel == 1) {
-          pack_frame(Vx_p, snap.Vx);
-          pack_frame(Vz_p, snap.Vz);
-        }
-        if (snap.out_stress == 1) {
-          if (is_acoustic) {
-            pack_frame(Txx_p, snap.Tii);
-          } else {
-            pack_frame(Txx_p, snap.Txx);
-            pack_frame(Tzz_p, snap.Tzz);
-            pack_frame(Txz_p, snap.Txz);
-          }
-        }
-        if (snap.out_strain == 1) {
-          // Original GPU snapshot strain formula (elastic iso only).
-          if (md.kind == MediumKind::ElasticIso) {
-            size_t old = snap.Exx.size();
-            snap.Exx.resize(old + frame_elems);
-            snap.Ezz.resize(old + frame_elems);
-            snap.Exz.resize(old + frame_elems);
-            float* dst_exx = snap.Exx.data() + old;
-            float* dst_ezz = snap.Ezz.data() + old;
-            float* dst_exz = snap.Exz.data() + old;
-            size_t idx = 0;
-            for (int n3 = 0; n3 < snap.nk; n3++) {
-              int k = snap.k1 + n3 * snap.dk;
-              for (int n1 = 0; n1 < snap.ni; n1++) {
-                int i = snap.i1 + n1 * snap.di;
-                size_t iptr = static_cast<size_t>(i) +
-                              static_cast<size_t>(k) * gd.siz_iz;
-                float lam = md.lambda[iptr];
-                float mu = md.mu[iptr];
-                float E1 = -lam / (2.0 * mu * (2.0 * lam + 2.0 * mu));
-                float E2 = 0.5 / mu;
-                float E0 = E1 * (Txx_p[iptr] + Tzz_p[iptr]);
-                dst_exx[idx] = E0 - E2 * Txx_p[iptr];
-                dst_ezz[idx] = E0 - E2 * Tzz_p[iptr];
-                dst_exz[idx] = E2 * Txz_p[iptr];
-                idx++;
-              }
-            }
-          }
-        }
-      }
-    }
 
     // RK stages
     for (int istage = 0; istage < fd.num_rk_stages; istage++) {
@@ -869,6 +747,128 @@ SimResult run_simulation(Grid& gd, Medium& md, Source& src,
     // ABLEXP damping (after RK stages, before swap)
     if (bdry_d.is_enable_ablexp == 1) {
       bdry_ablexp_apply_device(bdry_d, &gd_d, w_end_d, wav_d.ncmp);
+    }
+
+    // Sample the new state from w_end_d after RK stages and ABLEXP damping
+    // (before the w_pre/w_end pointer swap).
+    copy_err = cudaMemcpy(w_end_host.data(), w_end_d,
+                          siz_ilevel * sizeof(float),
+                          cudaMemcpyDeviceToHost);
+    CUDACHECK(copy_err);
+
+    // Receivers
+    for (size_t ir = 0; ir < res.receivers.size(); ir++) {
+      ReceiverResult& r = res.receivers[ir];
+      float Lx2 = r.di;
+      float Lx1 = 1.0 - Lx2;
+      float Lz2 = r.dk;
+      float Lz1 = 1.0 - Lz2;
+      for (int icmp = 0; icmp < ncmp; icmp++) {
+        int iptr_sta = icmp * max_nt + it;
+        size_t iptr_cmp = static_cast<size_t>(icmp) * siz_icmp;
+        r.seismo[iptr_sta] =
+            w_end_host[iptr_cmp + r.indx1d[0]] * Lx1 * Lz1 +
+            w_end_host[iptr_cmp + r.indx1d[1]] * Lx2 * Lz1 +
+            w_end_host[iptr_cmp + r.indx1d[2]] * Lx1 * Lz2 +
+            w_end_host[iptr_cmp + r.indx1d[3]] * Lx2 * Lz2;
+      }
+    }
+
+    // Lines
+    for (size_t n = 0; n < res.lines.size(); n++) {
+      LineResult& line = res.lines[n];
+      for (int ir = 0; ir < line.nr; ir++) {
+        int iptr = line.recv_iptr[ir];
+        float* this_seismo =
+            line.seismo.data() +
+            static_cast<size_t>(ir) * ncmp * max_nt;
+        for (int icmp = 0; icmp < ncmp; icmp++) {
+          int iptr_seismo = icmp * max_nt + it;
+          this_seismo[iptr_seismo] =
+              w_end_host[static_cast<size_t>(icmp) * siz_icmp + iptr];
+        }
+      }
+    }
+
+    // Snapshots: original io_snap_nc_put sampling condition and packing.
+    for (size_t n = 0; n < res.snapshots.size(); n++) {
+      SnapshotResult& snap = res.snapshots[n];
+      int snap_it1 = snap.it1;
+      int snap_dit = snap.dit;
+      int snap_it_mod = (it - snap_it1) % snap_dit;
+      int snap_it_num = (it - snap_it1) / snap_dit;
+      int snap_nt_total = (nt_total - snap_it1) / snap_dit;
+      if (it >= snap_it1 && snap_it_num <= snap_nt_total &&
+          snap_it_mod == 0) {
+        snap.times.push_back(t_end);
+        size_t frame_elems =
+            static_cast<size_t>(snap.ni) * static_cast<size_t>(snap.nk);
+        auto pack_frame = [&](const float* comp, std::vector<float>& out) {
+          size_t old = out.size();
+          out.resize(old + frame_elems);
+          float* dst = out.data() + old;
+          size_t idx = 0;
+          for (int n3 = 0; n3 < snap.nk; n3++) {
+            int k = snap.k1 + n3 * snap.dk;
+            for (int n1 = 0; n1 < snap.ni; n1++) {
+              int i = snap.i1 + n1 * snap.di;
+              size_t iptr = static_cast<size_t>(i) +
+                            static_cast<size_t>(k) * gd.siz_iz;
+              dst[idx++] = comp[iptr];
+            }
+          }
+        };
+        const float* Vx_p = w_end_host.data() + 0 * siz_icmp;
+        const float* Vz_p = w_end_host.data() + 1 * siz_icmp;
+        const float* Txx_p = w_end_host.data() + 2 * siz_icmp;
+        const float* Tzz_p = (is_acoustic ? w_end_host.data() + 2 * siz_icmp
+                                          : w_end_host.data() + 3 * siz_icmp);
+        const float* Txz_p = (is_acoustic ? w_end_host.data() + 2 * siz_icmp
+                                          : w_end_host.data() + 4 * siz_icmp);
+        if (snap.out_vel == 1) {
+          pack_frame(Vx_p, snap.Vx);
+          pack_frame(Vz_p, snap.Vz);
+        }
+        if (snap.out_stress == 1) {
+          if (is_acoustic) {
+            pack_frame(Txx_p, snap.Tii);
+          } else {
+            pack_frame(Txx_p, snap.Txx);
+            pack_frame(Tzz_p, snap.Tzz);
+            pack_frame(Txz_p, snap.Txz);
+          }
+        }
+        if (snap.out_strain == 1) {
+          // Original GPU snapshot strain formula (elastic iso only).
+          if (md.kind == MediumKind::ElasticIso) {
+            size_t old = snap.Exx.size();
+            snap.Exx.resize(old + frame_elems);
+            snap.Ezz.resize(old + frame_elems);
+            snap.Exz.resize(old + frame_elems);
+            float* dst_exx = snap.Exx.data() + old;
+            float* dst_ezz = snap.Ezz.data() + old;
+            float* dst_exz = snap.Exz.data() + old;
+            size_t idx = 0;
+            for (int n3 = 0; n3 < snap.nk; n3++) {
+              int k = snap.k1 + n3 * snap.dk;
+              for (int n1 = 0; n1 < snap.ni; n1++) {
+                int i = snap.i1 + n1 * snap.di;
+                size_t iptr = static_cast<size_t>(i) +
+                              static_cast<size_t>(k) * gd.siz_iz;
+                float lam = md.lambda[iptr];
+                float mu = md.mu[iptr];
+                float E1 = -lam / (2.0 * mu * (2.0 * lam + 2.0 * mu));
+                float E2 = 0.5 / mu;
+                float E0 = E1 * (Txx_p[iptr] + Tzz_p[iptr]);
+                dst_exx[idx] = E0 - E2 * Txx_p[iptr];
+                dst_ezz[idx] = E0 - E2 * Tzz_p[iptr];
+                dst_exz[idx] = E2 * Txz_p[iptr];
+                idx++;
+              }
+            }
+          }
+        }
+      }
     }
 
     // Swap pre/end wavefield pointers

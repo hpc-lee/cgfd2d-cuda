@@ -144,16 +144,20 @@ CUDA kernels and device driver (`src_cuda/cuda/`):
     `ncmp` while preserving per-component arithmetic);
   - device math helpers (`fdlib_math`, invert/matmul 2x2) compiled in the
     same translation units to avoid cross-TU device calls.
-- Device driver (`solver_cuda.cu`) replicates the original CUDA driver loop:
-  - outputs (receivers, lines, snapshots) are sampled at the beginning of
-    each time iteration from `w_end_d`, before the RK update, exactly as
-    `drv_rk_curv_col.cu` does;
+- Device driver (`solver_cuda.cu`) preserves the original CUDA RK/PML/
+  ABLEXP update loop while following the CPU output convention:
+  - outputs (receivers, lines, snapshots) are sampled after all RK stages
+    and ABLEXP damping from `w_end_d`, before the pointer swap, matching
+    `drv_rk_curv_col.cu`: no `t=0` state is saved;
   - pointer swap of `w_pre_d`/`w_end_d` and PML auxiliary `pre/end` levels
     at the end of each iteration;
   - no edge zeroing (the original CUDA driver does not call the CPU
     driver's `zero_edge`);
-  - snapshot time value is `t_cur = it*dt + t0` (one `dt` behind the CPU
-    driver's post-step `t_end`);
+  - snapshot time value is `t_end = t_cur + dt = (it+1)*dt + t0`, so
+    snapshots start at `dt` and the `time` variable records the actual
+    saved times;
+  - SAC traces have `nt_total = number_of_time_steps + 1` samples
+    (states `S1..S_nt_total`); sample 0 is the state after time step 1;
   - RK update sequence `wav_update`/`wav_update_end` and PML auxiliary
     update order identical;
   - ABLEXP damping applied to `w_end_d` after all RK stages, before swap;
@@ -171,12 +175,14 @@ CUDA kernels and device driver (`src_cuda/cuda/`):
 
 ### Preserved original CUDA quirks
 
-- Pre-RK sampling + pointer swap causes the two-sample latency relative to
-  the CPU driver. This is intentionally preserved so that the refactored
-  GPU solver aligns with the task-2 GPU baseline.
+- **Output convention change (current revision):** the original CUDA
+  driver sampled pre-RK (`[S0, S0, S1, ..., S_{N-2}]` for SAC, snapshot
+  times `it*dt`). The refactored driver now uses the CPU post-step
+  convention (SAC states `S1..S_nt_total`, snapshot times
+  `(it+1)*dt`, no `t=0` frame), matching `CGFD2D-elastic` and
+  `cgfd2d-cpu`. The original CUDA solver and saved GPU baseline outputs
+  were not modified.
 - No `zero_edge` call in the GPU driver.
-- Snapshot time uses `t_cur` and snapshot sample indices include pre-step
-  zero states.
 - Snapshot strain conversion for `elastic_iso` uses the original GPU
   `io_snap_stress_to_strain_eliso` formula (different algebra from the
   station strain formula) when `save_strain` is requested.
@@ -251,18 +257,23 @@ All runs are serial and one at a time.
 
 ## 7. Risks and Mitigations
 
-- **Driver sampling order**: the largest alignment risk is sampling time
-  and pointer level selection. Mitigation: keep the original driver loop
-  order literally; compare early on b01 SAC traces and snapshots.
+- **Driver sampling order**: the output convention now samples post-RK /
+  post-ABLEXP (CPU convention), so comparison against the old pre-RK GPU
+  baseline uses index offset 2 for SAC traces and `+dt` time shift for
+  snapshot times; snapshot fields are structurally checked but marked N/A
+  because no constant frame offset aligns the saved states. Mitigation:
+  keep the update loop and pointer/PML swaps unchanged; unit tests verify
+  no `t=0` frame, snapshot time starting at `dt`, and SAC sample count /
+  first-step convention; compare all cases with documented alignment.
 - **FD coefficients and metric ghost filling**: GPU and CPU original trees
   differ (`c_1..c_5`, mirror symmetry, ricker_deriv expression). Mitigation:
   port the exact GPU host formulas listed above.
 - **CUDA device arithmetic/FMA**: using the same nvcc architecture and
   kernel code order keeps arithmetic identical to the original baseline;
   differences if any are reported under the unified criteria.
-- **Host/device synchronization**: sampling requires device values at the
-  start of each iteration. Mitigation: blocking D2H copy of the current
-  `w_end_d` level before sampling, preserving exact values and ordering.
+- **Host/device synchronization**: sampling requires device values after
+  each completed time step. Mitigation: blocking D2H copy of `w_end_d`
+  after RK stages and ABLEXP damping, before the pointer swap.
 - **Large baseline repository**: task-2 GPU baseline (229 MB) is referenced
   externally by the comparison script; task-3 repo stores configs/scripts
   and generated report, not a duplicate of the raw baseline.
@@ -384,3 +395,48 @@ arithmetic order and remain far below the 5e-5 target.
   FP32 target `<= 5e-5`; per-medium worst max_abs/max|ref| values are
   acoustic 4.124528e-06, VTI 6.740574e-06, anisotropic 6.277926e-06. No
   component exceeded 1e-4 and thresholds were not relaxed.
+
+
+## 10. Output Convention Update (no t=0 output; CPU-consistent save times)
+
+- Requirement: `cgfd2d-cuda` outputs must not contain the `t=0` state.
+  The original CUDA solver and saved GPU baselines in
+  `/data/lihl/code/gpu-CGFD2D-elastic` were left unchanged.
+- Verified CPU convention (`CGFD2D-elastic` C solver and `cgfd2d-cpu`):
+  each iteration computes RK stages + ABLEXP and then samples state
+  `S_{it+1}`; snapshot time is `t_end = (it+1)*dt + t0` (b01:
+  `[0.002, 0.402, 0.802, 1.202, 1.602]` s, 5 frames); SAC files have
+  `npts = nt_total = number_of_time_steps + 1` samples (`S1..S_nt_total`),
+  `delta=dt`, `b=0`, `e=delta*(npts-1)`.
+- Implementation: moved receiver/line/snapshot sampling in
+  `src_cuda/solver_cuda.cu` after the RK stages and ABLEXP damping (before
+  `w_pre_d`/`w_end_d` swap) and changed snapshot time to `t_end`; all
+  kernels and numerical update order remain unchanged. Example b01 snapshot
+  time is now `[0.002, 0.402, 0.802, 1.202, 1.602]` s with 5 frames and no
+  `time=0` frame; SAC trace has 801 samples.
+- Alignment against unchanged GPU baseline (documented in
+  `benchmark/COMPARISON.md`):
+  - SAC: new sample `k` ↔ baseline sample `k+2` (offset 2); compare the
+    common `N-2` overlap (799/801 for phase 1, 99/101 for phase 2);
+    baseline first 2 samples (leading `t=0`/zero) and new last 2 samples
+    have no counterpart.
+  - Snapshot `time`: new time = baseline time + `dt` (baseline shifted by
+    `+dt` before comparison).
+  - Snapshot field variables: baseline stores pre-RK states
+    `[S0, S_{stride-1}, ...]`; new output stores post-step states
+    `[S1, S_{stride+1}, ...]`. Since stride > 2, no constant frame offset
+    aligns them; fields are structurally checked and marked N/A (not
+    relaxed).
+- Unit tests: updated `tests/test_post.py` (gather snapshot time
+  `0.011`) and `tests/test_gpu_media_smoke.py`; added
+  `test_no_t0_snapshot_and_snapshot_time` and
+  `test_sac_sample_count_and_first_step_start`; all 37 tests pass serially.
+- All 102 cases rerun serially with the updated build:
+  - Phase 1 b01-b09: 9/9 PASS; worst
+    `max_abs/max|ref| = 3.588474e-05`, worst `rel_L2 = 1.767434e-05`.
+  - Phase 2 p2_*: 93/93 PASS; acoustic (22) worst
+    `4.124528e-06` / `1.650663e-06`; VTI (28) worst
+    `6.740574e-06` / `3.859172e-06`; anisotropic (43) worst
+    `6.277926e-06` / `3.596506e-06`.
+  - 102/102 cases PASS for all aligned/comparable components; 0 failed
+    components; snapshot field variables listed as N/A as described above.

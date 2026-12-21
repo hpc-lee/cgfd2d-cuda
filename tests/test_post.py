@@ -124,7 +124,7 @@ class TestPostProcessing(unittest.TestCase):
         )
         self.assertEqual(v.shape, (31, 51))
         self.assertTrue(np.all(np.isfinite(v)))
-        self.assertAlmostEqual(t, 0.01, places=5)
+        self.assertAlmostEqual(t, 0.011, places=5)
 
     def test_sac_reader(self):
         fn = os.path.join(self.td, "evt_post.sta1.Vx.sac")
