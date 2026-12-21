@@ -1,6 +1,6 @@
 # Numerical Comparison (cgfd2d-cuda vs GPU baseline / original CUDA solver)
 
-- Generated: 2026-12-21 01:28:08 UTC
+- Generated: 2026-12-21 02:08:26 UTC
 - Reference root: `/data/lihl/code/gpu-CGFD2D-elastic/benchmark/gpu_baseline`
 - Candidate root: `benchmark/output`
 - Precision: FP32 single precision end-to-end
