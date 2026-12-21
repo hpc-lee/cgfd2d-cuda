@@ -291,3 +291,96 @@ All runs are serial and one at a time.
 - 2026-12-21: Added GPU-specific smoke tests for acoustic iso, elastic VTI,
   elastic anisotropic, ABLEXP acoustic and the GPU pre-RK sampling/snapshot
   timing convention; all 36 unit tests pass serially.
+
+## 9. Phase-2 Media Accuracy Verification (acoustic_iso, elastic_vti, elastic_aniso)
+
+After the user confirmed task-3 alignment semantics (keep the original CUDA
+pre-RK sampling order and snapshot time shift unchanged; FP32 target 5e-5,
+upper limit 1e-4), the remaining media types were verified against reference
+cases generated with the unmodified original CUDA solver in
+`/data/lihl/code/gpu-CGFD2D-elastic`.
+
+### Reference generation
+
+- Generator: `/data/lihl/code/gpu-CGFD2D-elastic/benchmark/generate_phase2_cases.py`
+  writes the same 93 physical configs into both repositories' `benchmark/cases/`.
+- Reference runner (serial):
+  `/data/lihl/code/gpu-CGFD2D-elastic/benchmark/run_phase2_gpu_baselines.py`
+  runs `./main` (original CUDA source unmodified) for each `p2_*` case into
+  `/data/lihl/code/gpu-CGFD2D-elastic/benchmark/gpu_baseline/<case>/`.
+- Refactored runner (serial): `benchmark/run_phase2_cases.py` in this
+  repository runs `python3 -m cgfd2d` for each `p2_*` case into
+  `benchmark/output/<case>/`.
+- Manifest with media/input-way/method/boundary/source metadata:
+  `benchmark/cases_phase2_manifest.json`.
+- Assets (media layer/grid files, imported NetCDF media, phase-2 sources and
+  stations): `benchmark/assets/phase2/` copied into both repositories
+  (discrete moment/force sources were added for the two-source coverage).
+
+### Coverage (93 cases)
+
+- `acoustic_iso` (22 cases):
+  - `code` (4 boundary x analytic/discrete moment combos, plus 2 force-source
+    cases), `import` (4 combos), layer `acoustic_isotropic` (`loc`/`har`/`ari`,
+    both boundaries, analytic/discrete), grid `acoustic_isotropic`
+    (`loc`/`har`/`ari`, both boundaries, analytic/discrete).
+- `elastic_vti` (28 cases):
+  - `code` (4 combos + 2 force-source), `import` (4 combos), layer and grid
+    formats `elastic_vti_prem`/`elastic_vti_thomsen`/`elastic_vti_cij` x
+    `loc`/`har`/`ari`; CFSPML and ABLEXP boundaries and analytic/discrete
+    sources distributed across the matrix.
+- `elastic_aniso` (43 cases):
+  - `code` (4 combos + 2 force-source), `import` (4 combos);
+  - layer/grid direct anisotropic formats `elastic_aniso_cij`,
+    `elastic_tti_thomsen`, `elastic_tti_bond` x `loc`/`har`/`ari`;
+  - layer/grid isotropic (`elastic_isotropic`) inputs with
+    `loc`/`har`/`ari`/`tti`; layer VTI (`elastic_vti_thomsen`) inputs with
+    `loc`/`har`/`ari`/`tti`; grid VTI inputs with `loc`/`har`/`ari`;
+  - CFSPML and ABLEXP boundaries and analytic/discrete/force sources.
+
+All cases use dt=0.002 s, 100 steps, 61x41 Cartesian grid, top free surface,
+5 stations, two receiver lines and a velocity/stress snapshot.
+
+### Results (from script-generated `benchmark/COMPARISON.md`)
+
+All 93 phase-2 cases pass structural checks and all components are within the
+target `<= 5e-5`; 0 failed components, no fix rounds needed:
+
+| Medium | Cases | Worst max_abs/max|ref| | Worst rel_L2 | Passed/Failed |
+|---|---|---|---|---|
+| acoustic_iso | 22 | 4.124528e-06 | 1.650663e-06 | 22/0 |
+| elastic_vti | 28 | 6.740574e-06 | 3.859172e-06 | 28/0 |
+| elastic_aniso | 43 | 6.277926e-06 | 3.596506e-06 | 43/0 |
+
+Together with phase-1 b01-b09 (9/9 PASS, worst `max_abs/max|ref| =
+3.588474e-05`, worst `rel_L2 = 1.767434e-05`), 102/102 cases pass. Coordinate,
+metric, media and snapshot `time` variables are bitwise identical (`0.0`) in
+all cases; waveform/snapshot residuals arise from host/device float
+arithmetic order and remain far below the 5e-5 target.
+
+### Unsupported combinations recorded (not added)
+
+- `elastic_viscoelastic_iso` (Graves Qs/GMB): original CUDA has no
+  implemented attenuation kernels; per user instruction not done, rejected
+  by the refactored extension.
+- Snapshot `save_strain` for non-elastic-isotropic media: original CUDA only
+  computes strain for `elastic_iso`; acoustic `Eii` output is an
+  unimplemented stub and VTI/aniso snapshot strain is not implemented.
+- Direct anisotropic layer/grid inputs with `equivalent_medium_method="tti"`:
+  original CUDA code has a TODO no-op.
+- `elastic_vti` with `equivalent_medium_method="tti"`: original CUDA
+  dispatchers reject it.
+- `elastic_aniso` with VTI grid input + `tti`: original CUDA dispatches to
+  `parametrization_grid_el_iso_tti` (wrong input type) and the unmodified
+  binary segfaults; excluded from baseline cases.
+- Binary media input `medium.input_way="binfile"`: present in original CUDA
+  media reader but not part of this benchmark scope and not implemented in
+  the refactor.
+
+- 2026-12-21 (phase-2 media verification): Generated 93 reference cases with
+  the unmodified original CUDA solver (serial), ran the refactored solver on
+  the same configs (serial), and regenerated `benchmark/COMPARISON.md`.
+  All 102 cases (b01-b09 + 93 media cases) pass structural checks and the
+  FP32 target `<= 5e-5`; per-medium worst max_abs/max|ref| values are
+  acoustic 4.124528e-06, VTI 6.740574e-06, anisotropic 6.277926e-06. No
+  component exceeded 1e-4 and thresholds were not relaxed.

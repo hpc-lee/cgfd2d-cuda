@@ -1,20 +1,25 @@
-# GPU Benchmark Cases (b01-b09)
+# GPU Benchmark Cases and Accuracy Reports
 
-This directory contains the nine benchmark configurations for the refactored
-CUDA solver (`cgfd2d-cuda`) and the accuracy report against the GPU baselines
-built in task 2.
+This directory contains the benchmark configurations for `cgfd2d-cuda` and
+the script-generated comparison against the original CUDA solver baselines.
 
-## Reference baseline
+## Reference baselines
 
-The reference outputs are the unmodified original CUDA solver outputs from
-task 2:
+Reference outputs are produced by the unmodified original CUDA solver in
+`/data/lihl/code/gpu-CGFD2D-elastic` and stored in its repository:
 
-`/data/lihl/code/gpu-CGFD2D-elastic/benchmark/gpu_baseline/b01..b09`
+- Phase 1 (`b01`-`b09`): `benchmark/gpu_baseline/b01..b09`
+- Phase 2 media cases (`p2_*`, 93 cases):
+  `benchmark/gpu_baseline/p2_*`
 
-The reference outputs are not duplicated here (about 229 MB); the comparison
-script reads them from that directory.
+The task-2 `b01`-`b09` baseline outputs (~229 MB) are read from the external
+repository path. The 93 small-grid `p2_*` reference outputs are stored in the
+same external repository and were generated serially by its
+`benchmark/run_phase2_gpu_baselines.py`.
 
 ## Cases
+
+### Phase 1 (`b01`-`b09`): elastic_iso
 
 | Case | Grid | Boundary | Source | Medium |
 |---|---|---|---|---|
@@ -28,13 +33,48 @@ script reads them from that directory.
 | b08 | Cartesian | CFSPML | analytic (`ricker_deriv`) | `.md2grd` |
 | b09 | imported (topography) | ABLEXP | discrete | `.md2lay` |
 
-The configs preserve the GPU solver's 1-based `grid_index_start` convention
-for receiver lines and snapshots (`cgfd2d/config.py` subtracts 1 internally,
-matching the original CUDA `par_t.cu`). Output/export directories are changed
-to `benchmark/output/<case>` so the task-2 GPU baselines are never
-overwritten. The b06 config retains the original workaround key
-`grid_generation_method.import`; the Python package also honors
-`medium.import` directly.
+The `b01`-`b09` configs preserve the GPU solver's 1-based
+`grid_index_start` convention for receiver lines and snapshots
+(`cgfd2d/config.py` subtracts 1 internally, matching original CUDA
+`par_t.cu`). The b06 workaround key `grid_generation_method.import` is
+retained.
+
+### Phase 2 (`p2_*`): acoustic_iso, elastic_vti, elastic_aniso
+
+93 small-grid cases (61x41, dt=0.002 s, 100 steps, top free surface,
+Cartesian grid) are stored in `benchmark/cases/p2_*/config.json`, with the
+manifest in `benchmark/cases_phase2_manifest.json` and assets in
+`benchmark/assets/phase2/`. They cover the combinations actually supported by
+the original CUDA media/solver code:
+
+- **22 acoustic_iso cases**
+  - code (4 boundary x analytic/discrete moment combos + 2 force-source cases)
+  - NetCDF import (4 boundary x analytic/discrete combos)
+  - layer `acoustic_isotropic` (`loc`/`har`/`ari`, both boundaries, analytic/discrete)
+  - grid `acoustic_isotropic` (`loc`/`har`/`ari`, both boundaries, analytic/discrete)
+- **28 elastic_vti cases**
+  - code (4 combos + 2 force-source)
+  - NetCDF import (4 combos)
+  - layer formats `elastic_vti_prem`, `elastic_vti_thomsen`,
+    `elastic_vti_cij` x `loc`/`har`/`ari`
+  - grid formats `elastic_vti_prem`, `elastic_vti_thomsen`,
+    `elastic_vti_cij` x `loc`/`har`/`ari`
+  - boundaries CFSPML/ABLEXP and analytic/discrete/force sources distributed
+    across the matrix
+- **43 elastic_aniso cases**
+  - code (4 combos + 2 force-source)
+  - NetCDF import (4 combos)
+  - layer direct anisotropic formats `elastic_aniso_cij`,
+    `elastic_tti_thomsen`, `elastic_tti_bond` x `loc`/`har`/`ari`
+  - grid versions of the same direct formats x `loc`/`har`/`ari`
+  - layer/grid isotropic (`elastic_isotropic`) inputs with
+    `loc`/`har`/`ari`/`tti`; layer VTI (`elastic_vti_thomsen`) inputs with
+    `loc`/`har`/`ari`/`tti`; grid VTI inputs with `loc`/`har`/`ari`
+  - boundaries CFSPML/ABLEXP and analytic/discrete/force sources distributed
+    across the matrix
+
+The per-category counts are also generated in `benchmark/COMPARISON.md`
+(Phase-2 case coverage table).
 
 ## Running
 
@@ -42,24 +82,23 @@ Run from the repository root (all runs serial, one at a time):
 
 ```bash
 python3 -m cgfd2d benchmark/cases/b01_cart_cfspml_analytic_code/config.json --quiet
+python3 -m cgfd2d benchmark/cases/p2_acoustic_code_loc_cfspml_analytic/config.json --quiet
 ```
 
-Or run all nine serially:
+Or run all 93 phase-2 cases serially:
 
 ```bash
-for d in benchmark/cases/b0*; do
-    python3 -m cgfd2d "$d/config.json" --quiet || exit 1
-done
+python3 benchmark/run_phase2_cases.py
 ```
 
 Each run writes to `benchmark/output/<case>/`: coordinate, metric and media
-NetCDF files, the snapshot NetCDF (`volume_vel.nc`), and station/line SAC
-files (`event_bench.*.sac`).
+NetCDF files, the snapshot NetCDF (`volume.nc` or `volume_vel.nc`), and
+station/line SAC files (`event_p2.*.sac` or `event_bench.*.sac`).
 
 ## Comparing with the GPU baseline
 
 ```bash
-python3 tests/compare_baselines.py --all --pattern 'b0*' \
+python3 tests/compare_baselines.py --all \
     --ref-root /data/lihl/code/gpu-CGFD2D-elastic/benchmark/gpu_baseline \
     --new-root benchmark/output \
     --report benchmark/COMPARISON.md
@@ -69,28 +108,53 @@ The report computes per-component `max_abs / max|ref|` and relative L2
 `||err||_2 / ||ref||_2` with target `<= 5e-5` and upper limit `<= 1e-4`.
 Thresholds are not relaxed.
 
-## Result (script-generated in COMPARISON.md)
+## Results (script-generated in COMPARISON.md)
 
-All nine cases pass with structural compatibility (dimensions, variables,
-attributes, file sets, SAC headers) and all components within the target
-`<= 5e-5`:
+All 102 cases (9 phase-1 + 93 phase-2) pass structural checks and all
+components are within the target `<= 5e-5`.
 
-| Case | Worst max_abs/max|ref| | Worst rel_L2 | Result |
-|---|---|---|---|
-| b01 | 3.588474e-05 | 8.528956e-06 | PASS |
-| b02 | 3.588474e-05 | 8.539007e-06 | PASS |
-| b03 | 6.950965e-06 | 4.738362e-06 | PASS |
-| b04 | 6.950965e-06 | 4.753989e-06 | PASS |
-| b05 | 2.602545e-05 | 1.519261e-05 | PASS |
-| b06 | 1.931285e-05 | 1.767434e-05 | PASS |
-| b07 | 3.588474e-05 | 8.528956e-06 | PASS |
-| b08 | 3.588474e-05 | 8.528956e-06 | PASS |
-| b09 | 8.329251e-06 | 5.273813e-06 | PASS |
+Phase-1 (`b01`-`b09`): worst `max_abs/max|ref| = 3.588474e-05`
+(b01/b07/b08 receiver-line `Txz`), worst `rel_L2 = 1.767434e-05` (b06).
+
+Phase-2 (`p2_*`):
+
+| Medium | Cases | Worst max_abs/max|ref| | Worst rel_L2 | Passed/Failed |
+|---|---|---|---|---|
+| acoustic_iso | 22 | 4.124528e-06 | 1.650663e-06 | 22/0 |
+| elastic_vti | 28 | 6.740574e-06 | 3.859172e-06 | 28/0 |
+| elastic_aniso | 43 | 6.277926e-06 | 3.596506e-06 | 43/0 |
 
 Coordinate, metric, media and snapshot `time` variables match the GPU
-baseline bitwise (`0.0` error). Seismograms/snapshots differ by small
-floating-point residuals from host/device compilation and arithmetic order
-(worst component: receiver-line `Txz`, an aggregated near-symmetry-zero
-component). The original CUDA driver's pre-RK sampling order, pointer swap,
-snapshot time (`t_cur`), GPU FD coefficients, mirror metric ghost filling and
-source formula are preserved in the refactor (see `REFACTOR_PLAN.md`).
+baseline bitwise (`0.0` error) in every case. Waveform/snapshot residuals
+are small floating-point differences from host/device arithmetic order (the
+same mechanism as phase 1). No component exceeds `5e-5`, so no fix rounds
+were required and no threshold was relaxed.
+
+## Unsupported features (not added)
+
+These features are not supported by the original CUDA solver or are not
+implemented in the refactored solver, and are therefore excluded from the
+accuracy cases:
+
+- `elastic_viscoelastic_iso` (`Graves Qs`, `GMB`): original CUDA only parses
+  configuration/allocates placeholder fields; attenuation kernels are
+  commented out/no-op. Per the user instruction, viscoelastic work is not
+  done; the refactored extension rejects viscoelastic configurations.
+- Snapshot `save_strain` for non-elastic-isotropic media: original CUDA
+  computes Exx/Ezz/Exz only for `elastic_iso` (`io_snap_nc_put` branch);
+  acoustic `Eii` snapshot output is an unimplemented stub in original CUDA
+  (`need to implement`), and VTI/aniso snapshot strain is not implemented.
+- Direct anisotropic (`aniso_cij`/`elastic_tti_thomsen`/`elastic_tti_bond`)
+  layer/grid inputs with `equivalent_medium_method="tti"`: original CUDA
+  code contains a `// TODO: tti equivalent medium for tti` no-op.
+- `elastic_vti` media type with `equivalent_medium_method="tti"`:
+  original CUDA layer/grid dispatchers reject this method.
+- `elastic_aniso` with VTI grid media input and `equivalent_medium_method
+  ="tti"`: original CUDA `media_grid2model_el_aniso` mis-dispatches to
+  `parametrization_grid_el_iso_tti`; our probe of the unmodified original
+  solver exits with SIGSEGV. (The CPU refactor's corrected `vti_tti` path
+  remains in the refactored host code but is not used against a GPU
+  baseline.)
+- Binary media input (`medium.input_way = "binfile"`): supported by the
+  original CUDA media reader, but not part of the benchmark scope and not
+  implemented in `cgfd2d-cuda`.

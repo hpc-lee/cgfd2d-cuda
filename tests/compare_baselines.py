@@ -385,6 +385,94 @@ def write_markdown_report(results, path: str, ref_root: str, new_root: str,
             f"{_fmt(worst_l2)} | {struct_txt} | {overall} |"
         )
     lines.append("")
+    # Summary for the phase-2 media cases, grouped by medium type.
+    groups = [
+        ("acoustic_iso", "p2_acoustic_"),
+        ("elastic_vti", "p2_vti_"),
+        ("elastic_aniso", "p2_aniso_"),
+    ]
+    if any(res["case"].startswith(prefix)
+           for name, prefix in groups for res in results):
+        lines.append("## Phase-2 media summary by medium")
+        lines.append("")
+        lines.append("| Medium | Cases | Worst max_abs/max|ref| | "
+                     "Worst rel_L2 | Worst max-ratio case | "
+                     "Worst rel-L2 case | Passed | Failed |")
+        lines.append("|---|---|---|---|---|---|---|---|")
+        for label, prefix in groups:
+            grp = [r for r in results if r["case"].startswith(prefix)]
+            if not grp:
+                continue
+            worst_ratio = 0.0
+            worst_l2 = 0.0
+            worst_ratio_case = ""
+            worst_l2_case = ""
+            for res in grp:
+                rows = res["nc_rows"] + res["sac_rows"]
+                for row in rows:
+                    if row["max_ratio"] > worst_ratio:
+                        worst_ratio = row["max_ratio"]
+                        worst_ratio_case = res["case"]
+                    if row["rel_l2"] > worst_l2:
+                        worst_l2 = row["rel_l2"]
+                        worst_l2_case = res["case"]
+            passed = sum(1 for r in grp if r["case_ok"])
+            failed = len(grp) - passed
+            lines.append(
+                f"| {label} | {len(grp)} | {_fmt(worst_ratio)} | "
+                f"{_fmt(worst_l2)} | {worst_ratio_case} | "
+                f"{worst_l2_case} | {passed} | {failed} |"
+            )
+        lines.append("")
+        manifest_path = os.path.join(
+            os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+            "benchmark", "cases_phase2_manifest.json",
+        )
+        if os.path.exists(manifest_path):
+            import json as _json
+            with open(manifest_path, "r", encoding="utf-8") as f:
+                manifest = _json.load(f)
+            lines.append("## Phase-2 case coverage")
+            lines.append("")
+            lines.append("| Medium | Cases | Code | Import | Layer | Grid | "
+                         "CFSPML | ABLEXP | Analytic(moment) | "
+                         "Discrete(moment) | Force | loc | har | ari | tti |")
+            lines.append("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
+            media_map = [
+                ("acoustic_iso", "acoustic_iso"),
+                ("elastic_vti", "elastic_vti"),
+                ("elastic_aniso", "elastic_aniso"),
+            ]
+            for label, key in media_map:
+                sub = [m for m in manifest if m.get("medium") == key]
+                if not sub:
+                    continue
+                def cnt(pred):
+                    return sum(1 for m in sub if pred(m))
+                def src_kind(m, names):
+                    return os.path.basename(m.get("source", "")) in names
+                lines.append(
+                    "| {label} | {n} | {code} | {imp} | {lay} | {grd} | "
+                    "{cf} | {ab} | {an} | {di} | {fo} | {loc} | {har} | "
+                    "{ari} | {tti} |".format(
+                        label=label, n=len(sub),
+                        code=cnt(lambda m: m.get("input_way") == "code"),
+                        imp=cnt(lambda m: m.get("input_way") == "import"),
+                        lay=cnt(lambda m: m.get("input_way") == "infile_layer"),
+                        grd=cnt(lambda m: m.get("input_way") == "infile_grid"),
+                        cf=cnt(lambda m: m.get("boundary") == "cfspml"),
+                        ab=cnt(lambda m: m.get("boundary") == "ablexp"),
+                        an=cnt(lambda m: src_kind(m, {"source_p2.src"})),
+                        di=cnt(lambda m: src_kind(m, {"source_p2_discrete.src"})),
+                        fo=cnt(lambda m: src_kind(m, {"source_p2_force.src",
+                                                      "source_p2_force_discrete.src"})),
+                        loc=cnt(lambda m: m.get("method") == "loc"),
+                        har=cnt(lambda m: m.get("method") == "har"),
+                        ari=cnt(lambda m: m.get("method") == "ari"),
+                        tti=cnt(lambda m: m.get("method") == "tti"),
+                    )
+                )
+            lines.append("")
     for res in results:
         lines.append(f"## {res['case']}")
         lines.append("")
@@ -463,7 +551,7 @@ def main(argv=None) -> int:
                         help="Compare all 9 baseline cases in one run")
     parser.add_argument(
         "--ref-root",
-        default="/data/lihl/code/CGFD2D-elastic/benchmark/output",
+        default="/data/lihl/code/gpu-CGFD2D-elastic/benchmark/gpu_baseline",
     )
     parser.add_argument("--new-root", default="benchmark/output")
     parser.add_argument("--report", default=None,

@@ -1,0 +1,115 @@
+{
+  "number_of_total_grid_points_x": 61,
+  "number_of_total_grid_points_z": 41,
+  "size_of_time_step": 0.002,
+  "number_of_time_steps": 100,
+  "#time_window_length": 0.2,
+  "check_stability": 1,
+  "boundary_x_left": {
+    "cfspml": {
+      "number_of_layers": 10,
+      "alpha_max": 3.14,
+      "beta_max": 2.0,
+      "ref_vel": 5000.0
+    }
+  },
+  "boundary_x_right": {
+    "cfspml": {
+      "number_of_layers": 10,
+      "alpha_max": 3.14,
+      "beta_max": 2.0,
+      "ref_vel": 5000.0
+    }
+  },
+  "boundary_z_bottom": {
+    "cfspml": {
+      "number_of_layers": 10,
+      "alpha_max": 3.14,
+      "beta_max": 2.0,
+      "ref_vel": 5000.0
+    }
+  },
+  "boundary_z_top": {
+    "free": "timg"
+  },
+  "grid_generation_method": {
+    "cartesian": {
+      "origin": [
+        0.0,
+        -400.0
+      ],
+      "inteval": [
+        10.0,
+        10.0
+      ]
+    }
+  },
+  "is_export_grid": 1,
+  "metric_calculation_method": {
+    "calculate": 1
+  },
+  "is_export_metric": 1,
+  "medium": {
+    "type": "elastic_vti",
+    "input_way": "code",
+    "equivalent_medium_method": "loc"
+  },
+  "is_export_media": 1,
+  "in_source_file": "benchmark/assets/phase2/source_p2_force.src",
+  "is_export_source": 1,
+  "in_station_file": "benchmark/assets/phase2/station_p2.list",
+  "receiver_line": [
+    {
+      "name": "line_x_1",
+      "grid_index_start": [
+        11,
+        31
+      ],
+      "grid_index_incre": [
+        10,
+        0
+      ],
+      "grid_index_count": 5
+    },
+    {
+      "name": "line_z_1",
+      "grid_index_start": [
+        31,
+        36
+      ],
+      "grid_index_incre": [
+        0,
+        -5
+      ],
+      "grid_index_count": 5
+    }
+  ],
+  "snapshot": [
+    {
+      "name": "volume",
+      "grid_index_start": [
+        21,
+        11
+      ],
+      "grid_index_count": [
+        21,
+        11
+      ],
+      "grid_index_incre": [
+        2,
+        2
+      ],
+      "time_index_start": 0,
+      "time_index_incre": 100,
+      "save_velocity": 1,
+      "save_stress": 1,
+      "save_strain": 0
+    }
+  ],
+  "check_nan_every_nummber_of_steps": 0,
+  "output_all": 0,
+  "grid_export_dir": "benchmark/output/p2_vti_code_loc_cfspml_analytic_force",
+  "media_export_dir": "benchmark/output/p2_vti_code_loc_cfspml_analytic_force",
+  "source_export_dir": "benchmark/output/p2_vti_code_loc_cfspml_analytic_force",
+  "output_dir": "benchmark/output/p2_vti_code_loc_cfspml_analytic_force"
+}
