@@ -120,7 +120,7 @@ SimResult run_simulation(Grid& gd, Medium& md, Source& src,
     float rx_inc = 0.0f, rz_inc = 0.0f;
 
     if (is_coord == 0) {
-      // Original CUDA io_recv_read_locate subtracts 1 from grid indices.
+      // Receiver grid indices are 1-based; subtract 1 and apply the ghost offset.
       rx = rx - 1.0f + static_cast<float>(gd.fdx_nghosts);
       if (is_depth == 1) {
         rz = static_cast<float>(gd.nk2) - rz +
@@ -512,7 +512,7 @@ SimResult run_simulation(Grid& gd, Medium& md, Source& src,
   float* w_rhs_d = wav_d.v4d + wav_d.siz_ilevel * 2;
   float* w_end_d = wav_d.v4d + wav_d.siz_ilevel * 3;
 
-  // Original driver sets PML auxiliary level pointers after init.
+  // Set PML auxiliary level pointers after initialization.
   if (bdry_d.is_enable_pml == 1) {
     for (int idim = 0; idim < CONST_NDIM; idim++) {
       for (int iside = 0; iside < 2; iside++) {
@@ -838,7 +838,7 @@ SimResult run_simulation(Grid& gd, Medium& md, Source& src,
           }
         }
         if (snap.out_strain == 1) {
-          // Original GPU snapshot strain formula (elastic iso only).
+          // Snapshot strain conversion for elastic isotropic media.
           if (md.kind == MediumKind::ElasticIso) {
             size_t old = snap.Exx.size();
             snap.Exx.resize(old + frame_elems);

@@ -64,8 +64,7 @@ void Medium::set_layer(const Grid& g, const LayerModel& lm,
         // Direct anisotropic tti method is a no-op.
       }
     } else if (kind == MediumKind::ElasticVti) {
-      // Original media_layer2model_el_vti rejects tti; but media_function
-      // el_aniso uses it; reject it for elastic_vti.
+      // tti is rejected for elastic_vti; el_aniso uses it.
       throw std::runtime_error("tti method not supported for elastic_vti");
     } else {
       throw std::runtime_error("tti method not supported for this medium");
@@ -147,8 +146,7 @@ void Medium::set_grid(const Grid& g, const GridModel& gm,
         grid_el_iso_tti(*this, g, gm, mt);
       } else if (mt == ELASTIC_VTI_PREM || mt == ELASTIC_VTI_THOMSEN ||
                  mt == ELASTIC_VTI_CIJ) {
-        // Original media_grid2model_el_aniso VTI branch calls el_iso_tti
-        // (bug); implement the available VTI TTI routine instead.
+        // For VTI input with anisotropic media, use the VTI TTI routine.
         grid_el_vti_tti(*this, g, gm, mt);
       } else {
         // Direct anisotropic tti method is a no-op.

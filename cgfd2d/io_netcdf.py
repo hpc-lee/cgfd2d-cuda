@@ -141,7 +141,7 @@ def write_snapshot_file(directory: str, snap: Dict[str, Any]) -> str:
                                                      ("time", "k", "i"))
         if int(snap["out_strain"]) == 1:
             if is_acoustic:
-                # Original C creates Eii but never writes it.
+                # Acoustic snapshots create Eii but do not populate it.
                 ds.createVariable("Eii", "f4", ("time", "k", "i"))
             else:
                 variables["Exx"] = ds.createVariable("Exx", "f4",
