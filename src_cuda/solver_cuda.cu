@@ -1,7 +1,6 @@
 /*
- * CUDA driver for cgfd2d: reconstructs the original CUDA solver driver
- * semantics (pre-RK sampling, pointer swap, no edge zeroing) on top of the
- * refactored host-side grid/medium/source/boundary classes.
+ * CUDA driver for cgfd2d: RK time-stepping loop with pointer swap,
+ * ABLEXP damping, and host-side grid/medium/source/boundary setup.
  */
 
 #include <algorithm>
@@ -76,8 +75,8 @@ SimResult run_simulation(Grid& gd, Medium& md, Source& src,
   const bool is_acoustic = (md.kind == MediumKind::AcousticIso);
   if (md.kind == MediumKind::ViscoelasticIso || md.visco_kind != ViscoKind::None) {
     throw std::runtime_error(
-        "GPU refactor does not support viscoelastic media: the original "
-        "CUDA solver has no implemented viscoelastic kernels");
+        "GPU solver does not support viscoelastic media: no viscoelastic "
+        "kernels are implemented");
   }
   if (md.kind != MediumKind::AcousticIso &&
       md.kind != MediumKind::ElasticIso &&
@@ -109,7 +108,7 @@ SimResult run_simulation(Grid& gd, Medium& md, Source& src,
   const int max_nt = nt_total;
 
   //----------------------------------------------------------------------
-  // Receiver setup (same as CPU refactor, with GPU 1-based grid-index rule)
+  // Receiver setup (GPU 1-based grid-index convention)
   //----------------------------------------------------------------------
   for (size_t ir = 0; ir < params.stations.size(); ir++) {
     const StationInput& st = params.stations[ir];
@@ -289,7 +288,7 @@ SimResult run_simulation(Grid& gd, Medium& md, Source& src,
   md.rho_to_slow();
 
   //----------------------------------------------------------------------
-  // Convert host structs to original GPU device structs
+  // Convert host structs to GPU device structs
   //----------------------------------------------------------------------
   gd_t gd_host;
   std::memset(&gd_host, 0, sizeof(gd_host));
@@ -528,7 +527,7 @@ SimResult run_simulation(Grid& gd, Medium& md, Source& src,
     }
   }
 
-  // Free-surface conversion matrix on device (original driver behavior)
+  // Free-surface conversion matrix on device
   if (bdry_d.is_sides_free[CONST_NDIM - 1][1] == 1) {
     dim3 block(128);
     dim3 grid;
@@ -552,7 +551,7 @@ SimResult run_simulation(Grid& gd, Medium& md, Source& src,
 
   //----------------------------------------------------------------------
   // Time loop: compute one RK step, apply ABLEXP, then sample the new state
-  // (t = t_end = (it+1)*dt + t0), matching the CPU solver output convention.
+  // (t = t_end = (it+1)*dt + t0), post-step output convention.
   //----------------------------------------------------------------------
   for (int it = 0; it < nt_total; it++) {
     float t_cur = it * dt + t0;
@@ -790,7 +789,7 @@ SimResult run_simulation(Grid& gd, Medium& md, Source& src,
       }
     }
 
-    // Snapshots: original io_snap_nc_put sampling condition and packing.
+    // Snapshots: sampling condition and packing.
     for (size_t n = 0; n < res.snapshots.size(); n++) {
       SnapshotResult& snap = res.snapshots[n];
       int snap_it1 = snap.it1;

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run all phase-2 media benchmark cases serially with cgfd2d-cuda."""
+"""Run all media benchmark cases serially with cgfd2d-cuda."""
 from __future__ import annotations
 
 import os

@@ -7,23 +7,23 @@ Per component, two error measures are reported:
 
 Acceptance target: both <= 5e-5; acceptance upper limit: both <= 1e-4.
 
-Output convention alignment (cgfd2d-cuda vs original CUDA baseline):
-  - SAC traces: new refactored sample k is aligned with baseline sample
+Output convention alignment (candidate cgfd2d-cuda outputs vs reference
+outputs):
+  - SAC traces: candidate sample k is aligned with reference sample
     k + SAC_INDEX_OFFSET (default 2); only the overlapping N-offset samples
-    are compared numerically.  Headers are compared directly.
-  - Snapshot `time` variable: baseline time is shifted by +dt before
-    comparison (new time = baseline time + dt).
-  - Snapshot field variables: saved states differ between the two sampling
-    conventions (post-RK S1,S_{stride+1},... vs pre-RK S0,S_{stride-1},...)
-    and snapshot stride is larger than the 2-step shift, so no constant
-    frame offset exists.  Field values are structurally checked but marked
-    N/A for numeric comparison; SAC/static/time metrics keep the original
-    thresholds.
+    are compared numerically. Headers are compared directly.
+  - Snapshot `time` variable: reference time is shifted by +dt before
+    comparison (candidate time = reference time + dt).
+  - Snapshot field variables: the reference outputs use pre-time-step
+    sampling while candidate outputs use post-step sampling, and snapshot
+    stride is larger than the 2-step shift, so no constant frame offset
+    exists. Field values are structurally checked but marked N/A for numeric
+    comparison; SAC/static/time metrics keep the configured thresholds.
 
 Usage:
     python tests/compare_baselines.py REF_DIR NEW_DIR
     python tests/compare_baselines.py --all \
-        --ref-root /data/lihl/code/CGFD2D-elastic/benchmark/output \
+        --ref-root /path/to/reference_output \
         --new-root benchmark/output --report benchmark/COMPARISON.md
 """
 
@@ -45,8 +45,8 @@ DEFAULT_TARGET = 5e-5
 DEFAULT_LIMIT = 1e-4
 DEFAULT_SAC_OFFSET = 2
 SNAPSHOT_FIELD_NA_REASON = (
-    "baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); "
-    "new outputs store post-step states (S1, S_{stride+1}, ...); "
+    "reference snapshots store pre-RK states (S0, S_{stride-1}, ...); "
+    "candidate outputs store post-step states (S1, S_{stride+1}, ...); "
     "snapshot stride > 2-step shift so no constant frame offset aligns "
     "these fields"
 )
@@ -109,10 +109,10 @@ def _compare_nc_file(ref_path: str, new_path: str, dt: float = None):
     dict(component, stats, structural_ok, na, na_reason, note).
 
     For snapshot NetCDF files (those with a `time` variable), `time` is
-    compared after shifting the baseline time by +dt (CPU-style post-step
-    time convention), while snapshot field variables are marked N/A for
-    numeric comparison because their saved states are not index-alignable
-    (see module docstring).  Structural checks still apply to every field.
+    compared after shifting the reference time by +dt (post-step output
+    convention), while snapshot field variables are marked N/A for numeric
+    comparison because their saved states are not index-alignable (see
+    module docstring).  Structural checks still apply to every field.
     """
     issues = []
     rows = []
@@ -178,7 +178,7 @@ def _compare_nc_file(ref_path: str, new_path: str, dt: float = None):
                     shifted = xa + np.asarray(dt, dtype=xa.dtype)
                     stats.add_array(shifted, xb)
                     notes.append(
-                        f"aligned: new time = baseline time + dt ({dt:g})"
+                        f"aligned: candidate time = reference time + dt ({dt:g})"
                     )
                 else:
                     na = True
@@ -219,8 +219,8 @@ def _compare_sac_files(ref_dir: str, new_dir: str,
                        offset: int = DEFAULT_SAC_OFFSET):
     """Compare SAC files grouped by station/line/component with index offset.
 
-    New refactored sample k is compared with baseline sample k + offset over
-    the common overlap; headers are compared directly.
+    Candidate sample k is compared with reference sample k + offset over the
+    common overlap; headers are compared directly.
     """
     if offset < 0:
         raise ValueError("SAC index offset must be non-negative")
@@ -231,8 +231,8 @@ def _compare_sac_files(ref_dir: str, new_dir: str,
         "files": 0,
         "samples_per_file": None,
         "samples_compared_per_file": None,
-        "baseline_head_unpaired": int(offset),
-        "new_tail_unpaired": int(offset),
+        "reference_head_unpaired": int(offset),
+        "candidate_tail_unpaired": int(offset),
     }
     sac_ref = sorted(
         os.path.basename(p) for p in glob.glob(os.path.join(ref_dir, "*.sac"))
@@ -467,7 +467,7 @@ def _fmt(val: float) -> str:
 def write_markdown_report(results, path: str, ref_root: str, new_root: str,
                           target: float, limit: float) -> None:
     lines = []
-    lines.append("# Numerical Comparison (cgfd2d-cuda vs GPU baseline / original CUDA solver)")
+    lines.append("# Numerical Comparison (cgfd2d-cuda vs Reference GPU Outputs)")
     lines.append("")
     lines.append(
         f"- Generated: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC')}"
@@ -496,58 +496,56 @@ def write_markdown_report(results, path: str, ref_root: str, new_root: str,
     lines.append("## Output convention and index alignment")
     lines.append("")
     lines.append(
-        "This refactored solver (`cgfd2d-cuda`) now follows the CPU solver "
-        "output convention: outputs are sampled **after** the RK stages and "
-        "ABLEXP damping of each time step, so no `t=0` state is saved. "
+        "The solver (`cgfd2d-cuda`) samples outputs **after** the RK stages "
+        "and ABLEXP damping of each time step, so no `t=0` state is saved. "
         "Snapshots start at `t = dt`, and each SAC trace has `nt_total = "
         "number_of_time_steps + 1` samples corresponding to states "
         "`S1, S2, ..., S_nt_total` (sample `k` is the state after time step "
-        "`k+1`). The original CUDA solver and the saved GPU baseline outputs "
-        "were not modified."
+        "`k+1`). The stored reference outputs are kept unchanged."
     )
     lines.append("")
     lines.append(
-        "The original CUDA baseline sampled at the beginning of each time "
-        "iteration (before the RK update), so its SAC trace of length `N` "
-        "contains `[S0, S0, S1, ..., S_{N-2}]`: samples 0 and 1 are the "
-        "leading zero/initial `t=0` state, and the final two states "
-        "(`S_{N-1}, S_N`) are absent. Its snapshot frames contain pre-RK "
+        "The precomputed reference outputs use pre-time-step sampling: a "
+        "reference SAC trace of length `N` contains `[S0, S0, S1, ..., "
+        "S_{N-2}]` (two leading zero/initial `t=0` samples; the final two "
+        "states are absent), and reference snapshot frames contain pre-RK "
         "states at times `it*dt`."
     )
     lines.append("")
     lines.append(
-        "- **SAC index alignment:** new refactored sample `k` is compared "
-        f"with baseline sample `k + {DEFAULT_SAC_OFFSET}` (offset = "
+        "- **SAC index alignment:** candidate sample `k` is compared "
+        f"with reference sample `k + {DEFAULT_SAC_OFFSET}` (offset = "
         f"`{DEFAULT_SAC_OFFSET}`). Only the common overlap of `N - "
         f"{DEFAULT_SAC_OFFSET}` samples is used for numeric error; the "
-        f"baseline's first {DEFAULT_SAC_OFFSET} samples and the new output's "
+        f"reference's first {DEFAULT_SAC_OFFSET} samples and the candidate's "
         f"last {DEFAULT_SAC_OFFSET} samples are unpaired and excluded. SAC "
         "headers (`npts`, `delta`, `b`, `e`, etc.) are compared directly "
         "and are identical."
     )
     lines.append(
-        "- **Snapshot time alignment:** new `time` equals baseline `time + "
-        "dt` at the same frame index (`dt` is taken from each case config). "
-        "The baseline time array is shifted by `+dt` before computing the "
-        "time error; with the CPU convention the first saved time is `dt` "
-        "instead of `0`."
+        "- **Snapshot time alignment:** candidate `time` equals reference "
+        "`time + dt` at the same frame index (`dt` is taken from each case "
+        "config). The reference time array is shifted by `+dt` before "
+        "computing the time error; the first saved time is `dt` instead of "
+        "`0`."
     )
     lines.append(
-        "- **Snapshot field variables:** baseline frames save pre-RK "
-        "states `[S0, S_{stride-1}, ...]`; the new output saves post-step "
-        "states `[S1, S_{stride+1}, ...]`. The saved states differ by two "
-        "simulation steps while the snapshot stride is much larger than 2, "
-        "so no constant frame-index offset maps baseline snapshot frames to "
-        "the new frames. Snapshot field variables are therefore checked for "
-        "structure (file set, dimensions, variable names, shapes, dtypes, "
-        "attributes) and marked **N/A** for numeric comparison against the "
-        "unchanged baseline; they are excluded from the threshold columns. "
-        "No threshold is relaxed for any compared component."
+        "- **Snapshot field variables:** reference frames save pre-RK "
+        "states `[S0, S_{stride-1}, ...]`; the candidate output saves "
+        "post-step states `[S1, S_{stride+1}, ...]`. The saved states differ "
+        "by two simulation steps while the snapshot stride is much larger "
+        "than 2, so no constant frame-index offset maps reference snapshot "
+        "frames to candidate frames. Snapshot field variables are therefore "
+        "checked for structure (file set, dimensions, variable names, "
+        "shapes, dtypes, attributes) and marked **N/A** for numeric "
+        "comparison against the unchanged reference; they are excluded from "
+        "the threshold columns. No threshold is relaxed for any compared "
+        "component."
     )
     lines.append("- **SAC alignment used below:** "
-                 f"offset = {DEFAULT_SAC_OFFSET}, `new[k]` vs `baseline[k+"
-                 f"{DEFAULT_SAC_OFFSET}]` over the common overlap "
-                 "(`N-offset` samples per file).")
+                 f"offset = {DEFAULT_SAC_OFFSET}, `candidate[k]` vs "
+                 f"`reference[k+{DEFAULT_SAC_OFFSET}]` over the common "
+                 "overlap (`N-offset` samples per file).")
     lines.append("")
     lines.append("## Summary")
     lines.append("")
@@ -568,7 +566,7 @@ def write_markdown_report(results, path: str, ref_root: str, new_root: str,
             f"{_fmt(worst_l2)} | {struct_txt} | {overall} |"
         )
     lines.append("")
-    # Summary for the phase-2 media cases, grouped by medium type.
+    # Summary for the media cases, grouped by medium type.
     groups = [
         ("acoustic_iso", "p2_acoustic_"),
         ("elastic_vti", "p2_vti_"),
@@ -576,7 +574,7 @@ def write_markdown_report(results, path: str, ref_root: str, new_root: str,
     ]
     if any(res["case"].startswith(prefix)
            for name, prefix in groups for res in results):
-        lines.append("## Phase-2 media summary by medium")
+        lines.append("## Media-case summary by medium")
         lines.append("")
         lines.append("| Medium | Cases | Worst max_abs/max|ref| | "
                      "Worst rel_L2 | Worst max-ratio case | "
@@ -616,7 +614,7 @@ def write_markdown_report(results, path: str, ref_root: str, new_root: str,
             import json as _json
             with open(manifest_path, "r", encoding="utf-8") as f:
                 manifest = _json.load(f)
-            lines.append("## Phase-2 case coverage")
+            lines.append("## Media-case coverage")
             lines.append("")
             lines.append("| Medium | Cases | Code | Import | Layer | Grid | "
                          "CFSPML | ABLEXP | Analytic(moment) | "
@@ -750,7 +748,7 @@ def main(argv=None) -> int:
     parser.add_argument("ref_dir", nargs="?")
     parser.add_argument("new_dir", nargs="?")
     parser.add_argument("--all", action="store_true",
-                        help="Compare all 9 baseline cases in one run")
+                        help="Compare all benchmark cases in one run")
     parser.add_argument(
         "--ref-root",
         default="/data/lihl/code/gpu-CGFD2D-elastic/benchmark/gpu_baseline",
@@ -769,12 +767,12 @@ def main(argv=None) -> int:
     parser.add_argument("--quiet", action="store_true")
     parser.add_argument(
         "--sac-offset", type=int, default=DEFAULT_SAC_OFFSET,
-        help="Compare new SAC sample k with baseline sample k+offset "
+        help="Compare candidate SAC sample k with reference sample k+offset "
              f"(default {DEFAULT_SAC_OFFSET})",
     )
     parser.add_argument(
         "--dt", type=float, default=None,
-        help="Time step used to align snapshot time with baseline "
+        help="Time step used to align snapshot time with reference "
              "(default: infer from case config or SAC header)",
     )
     args = parser.parse_args(argv)

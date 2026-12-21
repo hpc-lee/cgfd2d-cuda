@@ -31,7 +31,7 @@ def draw_seismo_line(parfnm: str, output_dir: str, lineid: int = 1,
                      recid: int = 1, varnm: str = "Vx",
                      flag_print: int = 0, out_dir: str = ".",
                      show: bool = False):
-    del recid  # reserved for compatibility with the original script
+    del recid  # reserved for API compatibility
     par = _load_raw_config(parfnm)
     lineprefix = _first_non_comment_line(par["in_source_file"])
 

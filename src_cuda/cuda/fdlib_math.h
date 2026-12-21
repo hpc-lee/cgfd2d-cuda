@@ -2,8 +2,7 @@
 #define FDLIB_MATH_H
 
 /*
- * Minimal device-side math helpers used by the CUDA kernels.
- * Implementations follow src/lib/fdlib_math.cu of the original solver,
+ * Minimal device-side math helpers used by the CUDA kernels,
  * kept inline so that kernels do not require relocatable device code.
  */
 

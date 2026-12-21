@@ -59,7 +59,7 @@ class TestMediaIO(unittest.TestCase):
         self.assertEqual(gm["NI"], 1)
         self.assertAlmostEqual(gm["MINX"], 0.0, places=6)
         self.assertEqual(gm["elevation"].shape, (3,))
-        # value at x=0 should come from original ix=1 (all uniform)
+        # value at x=0 should come from source ix=1 (all uniform)
         self.assertEqual(float(gm["rho"][0]), 1500.0)
 
     def test_acoustic_layer_parse(self):

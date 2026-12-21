@@ -1,4 +1,4 @@
-"""NetCDF input/output compatible with the original C implementation."""
+"""NetCDF input/output for cgfd2d grid, metric, media, and snapshots."""
 
 from __future__ import annotations
 

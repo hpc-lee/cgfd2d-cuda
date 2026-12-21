@@ -12,7 +12,7 @@ void Medium::set_layer(const Grid& g, const LayerModel& lm,
   int mt = lm.media_type_code;
   if (kind == MediumKind::ViscoelasticIso) {
     throw std::runtime_error(
-        "viscoelastic_iso layer media input is not supported by original C");
+        "viscoelastic_iso layer media input is not supported");
   }
   if (kind == MediumKind::AcousticIso && mt != ACOUSTIC_ISOTROPIC) {
     throw std::runtime_error("layer media_type is not acoustic_isotropic");
@@ -61,11 +61,11 @@ void Medium::set_layer(const Grid& g, const LayerModel& lm,
                  mt == ELASTIC_VTI_CIJ) {
         layer_el_vti_tti(*this, g, lm, mt);
       } else {
-        // TODO in original C: direct anisotropic tti method is a no-op.
+        // Direct anisotropic tti method is a no-op.
       }
     } else if (kind == MediumKind::ElasticVti) {
       // Original media_layer2model_el_vti rejects tti; but media_function
-      // el_aniso uses it. Keep original rejection for elastic_vti.
+      // el_aniso uses it; reject it for elastic_vti.
       throw std::runtime_error("tti method not supported for elastic_vti");
     } else {
       throw std::runtime_error("tti method not supported for this medium");
@@ -100,7 +100,7 @@ void Medium::set_grid(const Grid& g, const GridModel& gm,
   int mt = gm.media_type_code;
   if (kind == MediumKind::ViscoelasticIso) {
     throw std::runtime_error(
-        "viscoelastic_iso grid media input is not supported by original C");
+        "viscoelastic_iso grid media input is not supported");
   }
   if (kind == MediumKind::AcousticIso && mt != ACOUSTIC_ISOTROPIC) {
     throw std::runtime_error("grid media_type is not acoustic_isotropic");
@@ -151,7 +151,7 @@ void Medium::set_grid(const Grid& g, const GridModel& gm,
         // (bug); implement the available VTI TTI routine instead.
         grid_el_vti_tti(*this, g, gm, mt);
       } else {
-        // TODO in original C: direct anisotropic tti method is a no-op.
+        // Direct anisotropic tti method is a no-op.
       }
     } else if (kind == MediumKind::ElasticVti) {
       throw std::runtime_error("tti method not supported for elastic_vti");

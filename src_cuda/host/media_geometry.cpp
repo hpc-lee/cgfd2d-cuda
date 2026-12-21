@@ -52,10 +52,10 @@ bool isPointOnSegment(const Point2& p, const Point2& a1, const Point2& a2) {
 }
 
 bool isEqual(float a, float b) {
-  // Port of the original media_utility.cpp isEqual(): with <cmath> included
-  // unqualified abs(float) resolves to ::abs(int), so the comparison is
-  // effectively |a-b| < 1.0.  This tolerance is part of the reference
-  // discretization behavior (interface snapping/averaging).
+  // isEqual tolerance: with <cmath> included, unqualified abs(float)
+  // resolves to ::abs(int), so the comparison is effectively |a-b| < 1.0.
+  // This tolerance is part of the media discretization behavior
+  // (interface snapping/averaging).
   return std::fabs(a - b) < 1.0f;
 }
 

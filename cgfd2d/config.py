@@ -80,7 +80,7 @@ def parse_config(raw: Dict[str, Any]) -> Dict[str, Any]:
     ni = int(raw["number_of_total_grid_points_x"])
     nk = int(raw["number_of_total_grid_points_z"])
 
-    # Time parameters, following the original par_t defaults and validation.
+    # Time parameters, following solver defaults and validation.
     size_of_time_step = _f32(raw.get("size_of_time_step", -1.0))
     number_of_time_steps = int(raw.get("number_of_time_steps", -1))
     time_window_length = _f32(raw.get("time_window_length", -1.0))
@@ -249,8 +249,8 @@ def parse_config(raw: Dict[str, Any]) -> Dict[str, Any]:
     output_dir = str(raw.get("output_dir", ""))
     station_file = str(raw.get("in_station_file", ""))
 
-    # The original CUDA par_t.cu treats receiver-line and snapshot
-    # grid_index_start values as 1-based and subtracts 1 internally.
+    # GPU configuration convention: receiver-line and snapshot
+    # grid_index_start values are 1-based and converted to 0-based.
     receiver_lines = []
     for item in raw.get("receiver_line", []) or []:
         start = item.get("grid_index_start", [0, 0])

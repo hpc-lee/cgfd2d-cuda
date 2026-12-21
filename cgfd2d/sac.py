@@ -66,7 +66,7 @@ def write_sac(path: str, trace: np.ndarray, delta: float, stla: float,
     floats[31] = np.float32(stla)  # stla
     floats[32] = np.float32(0.0)   # stlo
     floats[33] = np.float32(stel)  # stel
-    floats[34] = delta32           # stdp (original passes dt here)
+    floats[34] = delta32           # stdp = dt
     floats[35] = np.float32(0.0)   # evla
     floats[36] = np.float32(0.0)   # evlo
     floats[37] = np.float32(0.0)   # evel

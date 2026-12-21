@@ -1,6 +1,6 @@
-# Numerical Comparison (cgfd2d-cuda vs GPU baseline / original CUDA solver)
+# Numerical Comparison (cgfd2d-cuda vs Reference GPU Outputs)
 
-- Generated: 2026-12-21 02:08:26 UTC
+- Generated: 2026-12-21 02:18:13 UTC
 - Reference root: `/data/lihl/code/gpu-CGFD2D-elastic/benchmark/gpu_baseline`
 - Candidate root: `benchmark/output`
 - Precision: FP32 single precision end-to-end
@@ -11,14 +11,14 @@
 
 ## Output convention and index alignment
 
-This refactored solver (`cgfd2d-cuda`) now follows the CPU solver output convention: outputs are sampled **after** the RK stages and ABLEXP damping of each time step, so no `t=0` state is saved. Snapshots start at `t = dt`, and each SAC trace has `nt_total = number_of_time_steps + 1` samples corresponding to states `S1, S2, ..., S_nt_total` (sample `k` is the state after time step `k+1`). The original CUDA solver and the saved GPU baseline outputs were not modified.
+The solver (`cgfd2d-cuda`) samples outputs **after** the RK stages and ABLEXP damping of each time step, so no `t=0` state is saved. Snapshots start at `t = dt`, and each SAC trace has `nt_total = number_of_time_steps + 1` samples corresponding to states `S1, S2, ..., S_nt_total` (sample `k` is the state after time step `k+1`). The stored reference outputs are kept unchanged.
 
-The original CUDA baseline sampled at the beginning of each time iteration (before the RK update), so its SAC trace of length `N` contains `[S0, S0, S1, ..., S_{N-2}]`: samples 0 and 1 are the leading zero/initial `t=0` state, and the final two states (`S_{N-1}, S_N`) are absent. Its snapshot frames contain pre-RK states at times `it*dt`.
+The precomputed reference outputs use pre-time-step sampling: a reference SAC trace of length `N` contains `[S0, S0, S1, ..., S_{N-2}]` (two leading zero/initial `t=0` samples; the final two states are absent), and reference snapshot frames contain pre-RK states at times `it*dt`.
 
-- **SAC index alignment:** new refactored sample `k` is compared with baseline sample `k + 2` (offset = `2`). Only the common overlap of `N - 2` samples is used for numeric error; the baseline's first 2 samples and the new output's last 2 samples are unpaired and excluded. SAC headers (`npts`, `delta`, `b`, `e`, etc.) are compared directly and are identical.
-- **Snapshot time alignment:** new `time` equals baseline `time + dt` at the same frame index (`dt` is taken from each case config). The baseline time array is shifted by `+dt` before computing the time error; with the CPU convention the first saved time is `dt` instead of `0`.
-- **Snapshot field variables:** baseline frames save pre-RK states `[S0, S_{stride-1}, ...]`; the new output saves post-step states `[S1, S_{stride+1}, ...]`. The saved states differ by two simulation steps while the snapshot stride is much larger than 2, so no constant frame-index offset maps baseline snapshot frames to the new frames. Snapshot field variables are therefore checked for structure (file set, dimensions, variable names, shapes, dtypes, attributes) and marked **N/A** for numeric comparison against the unchanged baseline; they are excluded from the threshold columns. No threshold is relaxed for any compared component.
-- **SAC alignment used below:** offset = 2, `new[k]` vs `baseline[k+2]` over the common overlap (`N-offset` samples per file).
+- **SAC index alignment:** candidate sample `k` is compared with reference sample `k + 2` (offset = `2`). Only the common overlap of `N - 2` samples is used for numeric error; the reference's first 2 samples and the candidate's last 2 samples are unpaired and excluded. SAC headers (`npts`, `delta`, `b`, `e`, etc.) are compared directly and are identical.
+- **Snapshot time alignment:** candidate `time` equals reference `time + dt` at the same frame index (`dt` is taken from each case config). The reference time array is shifted by `+dt` before computing the time error; the first saved time is `dt` instead of `0`.
+- **Snapshot field variables:** reference frames save pre-RK states `[S0, S_{stride-1}, ...]`; the candidate output saves post-step states `[S1, S_{stride+1}, ...]`. The saved states differ by two simulation steps while the snapshot stride is much larger than 2, so no constant frame-index offset maps reference snapshot frames to candidate frames. Snapshot field variables are therefore checked for structure (file set, dimensions, variable names, shapes, dtypes, attributes) and marked **N/A** for numeric comparison against the unchanged reference; they are excluded from the threshold columns. No threshold is relaxed for any compared component.
+- **SAC alignment used below:** offset = 2, `candidate[k]` vs `reference[k+2]` over the common overlap (`N-offset` samples per file).
 
 ## Summary
 
@@ -127,7 +127,7 @@ The original CUDA baseline sampled at the beginning of each time iteration (befo
 | p2_vti_layer_thomsen_har_cfspml_analytic | 23 | 5 | 3.794354e-06 | 2.677418e-06 | PASS | PASS |
 | p2_vti_layer_thomsen_loc_ablexp_analytic | 23 | 5 | 2.986611e-06 | 1.902408e-06 | PASS | PASS |
 
-## Phase-2 media summary by medium
+## Media-case summary by medium
 
 | Medium | Cases | Worst max_abs/max|ref| | Worst rel_L2 | Worst max-ratio case | Worst rel-L2 case | Passed | Failed |
 |---|---|---|---|---|---|---|---|
@@ -135,7 +135,7 @@ The original CUDA baseline sampled at the beginning of each time iteration (befo
 | elastic_vti | 28 | 6.740574e-06 | 3.859172e-06 | p2_vti_import_loc_ablexp_discrete | p2_vti_grid_thomsen_har_cfspml_analytic | 28 | 0 |
 | elastic_aniso | 43 | 6.277926e-06 | 3.596506e-06 | p2_aniso_code_loc_ablexp_analytic | p2_aniso_layer_iso_tti_ablexp_analytic | 43 | 0 |
 
-## Phase-2 case coverage
+## Media-case coverage
 
 | Medium | Cases | Code | Import | Layer | Grid | CFSPML | ABLEXP | Analytic(moment) | Discrete(moment) | Force | loc | har | ari | tti |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -162,9 +162,9 @@ Candidate: `benchmark/output/b01_cart_cfspml_analytic_code`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume_vel.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume_vel.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume_vel.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume_vel.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume_vel.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume_vel.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Exx | 6.263107e-07 | 7.580476e-07 | PASS (<=5e-5) |
 | SAC station: Exz | 2.486996e-06 | 2.563482e-06 | PASS (<=5e-5) |
 | SAC station: Ezz | 2.699202e-06 | 2.090915e-06 | PASS (<=5e-5) |
@@ -198,9 +198,9 @@ Candidate: `benchmark/output/b02_cart_ablexp_analytic_code`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume_vel.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume_vel.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume_vel.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume_vel.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume_vel.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume_vel.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Exx | 6.263107e-07 | 7.474774e-07 | PASS (<=5e-5) |
 | SAC station: Exz | 2.486996e-06 | 2.580459e-06 | PASS (<=5e-5) |
 | SAC station: Ezz | 2.699202e-06 | 2.090367e-06 | PASS (<=5e-5) |
@@ -234,9 +234,9 @@ Candidate: `benchmark/output/b03_import_cfspml_analytic_code`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume_vel.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume_vel.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume_vel.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume_vel.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume_vel.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume_vel.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Exx | 6.482144e-07 | 9.436821e-07 | PASS (<=5e-5) |
 | SAC station: Exz | 3.647445e-06 | 2.601645e-06 | PASS (<=5e-5) |
 | SAC station: Ezz | 2.427801e-06 | 1.923667e-06 | PASS (<=5e-5) |
@@ -270,9 +270,9 @@ Candidate: `benchmark/output/b04_import_ablexp_analytic_code`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume_vel.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume_vel.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume_vel.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume_vel.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume_vel.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume_vel.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Exx | 6.482144e-07 | 9.384976e-07 | PASS (<=5e-5) |
 | SAC station: Exz | 3.647445e-06 | 2.613134e-06 | PASS (<=5e-5) |
 | SAC station: Ezz | 2.427801e-06 | 1.935862e-06 | PASS (<=5e-5) |
@@ -306,9 +306,9 @@ Candidate: `benchmark/output/b05_cart_cfspml_discrete_code`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume_vel.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume_vel.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume_vel.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume_vel.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume_vel.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume_vel.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Exx | 5.111800e-07 | 7.595797e-07 | PASS (<=5e-5) |
 | SAC station: Exz | 3.470425e-06 | 2.749023e-06 | PASS (<=5e-5) |
 | SAC station: Ezz | 3.225878e-06 | 2.010793e-06 | PASS (<=5e-5) |
@@ -342,9 +342,9 @@ Candidate: `benchmark/output/b06_cart_cfspml_analytic_import_media`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume_vel.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume_vel.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume_vel.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume_vel.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume_vel.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume_vel.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Exx | 6.248716e-07 | 8.037740e-07 | PASS (<=5e-5) |
 | SAC station: Exz | 2.668972e-06 | 2.582390e-06 | PASS (<=5e-5) |
 | SAC station: Ezz | 2.304200e-06 | 1.897192e-06 | PASS (<=5e-5) |
@@ -378,9 +378,9 @@ Candidate: `benchmark/output/b07_cart_cfspml_analytic_layer_media`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume_vel.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume_vel.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume_vel.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume_vel.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume_vel.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume_vel.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Exx | 6.263107e-07 | 7.580476e-07 | PASS (<=5e-5) |
 | SAC station: Exz | 2.486996e-06 | 2.563482e-06 | PASS (<=5e-5) |
 | SAC station: Ezz | 2.699202e-06 | 2.090915e-06 | PASS (<=5e-5) |
@@ -414,9 +414,9 @@ Candidate: `benchmark/output/b08_cart_cfspml_analytic_grid_media`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume_vel.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume_vel.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume_vel.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume_vel.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume_vel.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume_vel.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Exx | 6.263107e-07 | 7.580476e-07 | PASS (<=5e-5) |
 | SAC station: Exz | 2.486996e-06 | 2.563482e-06 | PASS (<=5e-5) |
 | SAC station: Ezz | 2.699202e-06 | 2.090915e-06 | PASS (<=5e-5) |
@@ -450,9 +450,9 @@ Candidate: `benchmark/output/b09_import_ablexp_discrete_layer_media`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume_vel.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume_vel.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume_vel.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume_vel.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume_vel.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume_vel.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Exx | 6.127856e-07 | 8.914491e-07 | PASS (<=5e-5) |
 | SAC station: Exz | 2.611629e-06 | 2.644598e-06 | PASS (<=5e-5) |
 | SAC station: Ezz | 1.862422e-06 | 1.993008e-06 | PASS (<=5e-5) |
@@ -485,10 +485,10 @@ Candidate: `benchmark/output/p2_acoustic_code_loc_ablexp_analytic`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tii | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tii | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: P | 3.161368e-07 | 1.806880e-07 | PASS (<=5e-5) |
 | SAC station: Vx | 3.371359e-07 | 2.768372e-07 | PASS (<=5e-5) |
 | SAC station: Vz | 8.708796e-07 | 4.960071e-07 | PASS (<=5e-5) |
@@ -514,10 +514,10 @@ Candidate: `benchmark/output/p2_acoustic_code_loc_ablexp_discrete`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tii | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tii | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: P | 2.990258e-07 | 1.988009e-07 | PASS (<=5e-5) |
 | SAC station: Vx | 2.943584e-07 | 2.479419e-07 | PASS (<=5e-5) |
 | SAC station: Vz | 7.128541e-07 | 3.639017e-07 | PASS (<=5e-5) |
@@ -543,10 +543,10 @@ Candidate: `benchmark/output/p2_acoustic_code_loc_ablexp_discrete_force`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tii | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tii | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: P | 6.612177e-07 | 4.128716e-07 | PASS (<=5e-5) |
 | SAC station: Vx | 2.992128e-07 | 2.141170e-07 | PASS (<=5e-5) |
 | SAC station: Vz | 5.712712e-07 | 4.128054e-07 | PASS (<=5e-5) |
@@ -572,10 +572,10 @@ Candidate: `benchmark/output/p2_acoustic_code_loc_cfspml_analytic`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tii | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tii | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: P | 4.742052e-07 | 2.080077e-07 | PASS (<=5e-5) |
 | SAC station: Vx | 3.034223e-07 | 2.803173e-07 | PASS (<=5e-5) |
 | SAC station: Vz | 7.620192e-07 | 4.277075e-07 | PASS (<=5e-5) |
@@ -601,10 +601,10 @@ Candidate: `benchmark/output/p2_acoustic_code_loc_cfspml_analytic_force`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tii | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tii | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: P | 5.679816e-07 | 3.734959e-07 | PASS (<=5e-5) |
 | SAC station: Vx | 3.212772e-07 | 1.974227e-07 | PASS (<=5e-5) |
 | SAC station: Vz | 5.608210e-07 | 2.799969e-07 | PASS (<=5e-5) |
@@ -630,10 +630,10 @@ Candidate: `benchmark/output/p2_acoustic_code_loc_cfspml_discrete`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tii | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tii | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: P | 2.760237e-07 | 1.962831e-07 | PASS (<=5e-5) |
 | SAC station: Vx | 2.747345e-07 | 2.515965e-07 | PASS (<=5e-5) |
 | SAC station: Vz | 8.554249e-07 | 4.770206e-07 | PASS (<=5e-5) |
@@ -659,10 +659,10 @@ Candidate: `benchmark/output/p2_acoustic_grid_ari_ablexp_discrete`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tii | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tii | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: P | 2.940917e-07 | 1.886260e-07 | PASS (<=5e-5) |
 | SAC station: Vx | 2.354459e-07 | 1.975588e-07 | PASS (<=5e-5) |
 | SAC station: Vz | 5.670083e-07 | 3.255390e-07 | PASS (<=5e-5) |
@@ -688,10 +688,10 @@ Candidate: `benchmark/output/p2_acoustic_grid_ari_cfspml_analytic`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tii | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tii | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: P | 3.368305e-07 | 1.737603e-07 | PASS (<=5e-5) |
 | SAC station: Vx | 3.707853e-07 | 2.750119e-07 | PASS (<=5e-5) |
 | SAC station: Vz | 6.198859e-07 | 3.849915e-07 | PASS (<=5e-5) |
@@ -717,10 +717,10 @@ Candidate: `benchmark/output/p2_acoustic_grid_har_ablexp_analytic`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tii | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tii | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: P | 3.374008e-07 | 1.801183e-07 | PASS (<=5e-5) |
 | SAC station: Vx | 3.455771e-07 | 2.428865e-07 | PASS (<=5e-5) |
 | SAC station: Vz | 6.187699e-07 | 4.095263e-07 | PASS (<=5e-5) |
@@ -746,10 +746,10 @@ Candidate: `benchmark/output/p2_acoustic_grid_har_cfspml_discrete`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tii | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tii | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: P | 2.945897e-07 | 1.814686e-07 | PASS (<=5e-5) |
 | SAC station: Vx | 1.569969e-07 | 1.723614e-07 | PASS (<=5e-5) |
 | SAC station: Vz | 7.589287e-07 | 4.289808e-07 | PASS (<=5e-5) |
@@ -775,10 +775,10 @@ Candidate: `benchmark/output/p2_acoustic_grid_loc_ablexp_discrete`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tii | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tii | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: P | 2.942803e-07 | 1.818735e-07 | PASS (<=5e-5) |
 | SAC station: Vx | 2.550824e-07 | 1.885550e-07 | PASS (<=5e-5) |
 | SAC station: Vz | 5.892284e-07 | 3.265059e-07 | PASS (<=5e-5) |
@@ -804,10 +804,10 @@ Candidate: `benchmark/output/p2_acoustic_grid_loc_cfspml_analytic`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tii | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tii | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: P | 3.159811e-07 | 1.909553e-07 | PASS (<=5e-5) |
 | SAC station: Vx | 2.696790e-07 | 2.093423e-07 | PASS (<=5e-5) |
 | SAC station: Vz | 8.408015e-07 | 5.073406e-07 | PASS (<=5e-5) |
@@ -833,10 +833,10 @@ Candidate: `benchmark/output/p2_acoustic_import_loc_ablexp_analytic`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tii | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tii | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: P | 4.180481e-07 | 2.063364e-07 | PASS (<=5e-5) |
 | SAC station: Vx | 5.240030e-07 | 3.022472e-07 | PASS (<=5e-5) |
 | SAC station: Vz | 5.359451e-07 | 3.725665e-07 | PASS (<=5e-5) |
@@ -862,10 +862,10 @@ Candidate: `benchmark/output/p2_acoustic_import_loc_ablexp_discrete`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tii | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tii | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: P | 2.920033e-07 | 2.174165e-07 | PASS (<=5e-5) |
 | SAC station: Vx | 2.403109e-07 | 1.919462e-07 | PASS (<=5e-5) |
 | SAC station: Vz | 7.130537e-07 | 3.731949e-07 | PASS (<=5e-5) |
@@ -891,10 +891,10 @@ Candidate: `benchmark/output/p2_acoustic_import_loc_cfspml_analytic`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tii | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tii | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: P | 3.344385e-07 | 1.870718e-07 | PASS (<=5e-5) |
 | SAC station: Vx | 3.175776e-07 | 2.753184e-07 | PASS (<=5e-5) |
 | SAC station: Vz | 5.104652e-07 | 3.576433e-07 | PASS (<=5e-5) |
@@ -920,10 +920,10 @@ Candidate: `benchmark/output/p2_acoustic_import_loc_cfspml_discrete`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tii | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tii | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: P | 2.920032e-07 | 1.984713e-07 | PASS (<=5e-5) |
 | SAC station: Vx | 5.175926e-07 | 2.617106e-07 | PASS (<=5e-5) |
 | SAC station: Vz | 5.348340e-07 | 3.308905e-07 | PASS (<=5e-5) |
@@ -949,10 +949,10 @@ Candidate: `benchmark/output/p2_acoustic_layer_ari_ablexp_discrete`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tii | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tii | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: P | 3.731361e-07 | 1.811902e-07 | PASS (<=5e-5) |
 | SAC station: Vx | 3.877292e-07 | 2.783732e-07 | PASS (<=5e-5) |
 | SAC station: Vz | 5.645734e-07 | 3.545853e-07 | PASS (<=5e-5) |
@@ -978,10 +978,10 @@ Candidate: `benchmark/output/p2_acoustic_layer_ari_cfspml_analytic`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tii | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tii | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: P | 2.403911e-07 | 1.801241e-07 | PASS (<=5e-5) |
 | SAC station: Vx | 4.329739e-07 | 3.507073e-07 | PASS (<=5e-5) |
 | SAC station: Vz | 6.172252e-07 | 3.736612e-07 | PASS (<=5e-5) |
@@ -1007,10 +1007,10 @@ Candidate: `benchmark/output/p2_acoustic_layer_har_ablexp_analytic`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tii | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tii | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: P | 2.807888e-07 | 1.894515e-07 | PASS (<=5e-5) |
 | SAC station: Vx | 4.164389e-07 | 2.178703e-07 | PASS (<=5e-5) |
 | SAC station: Vz | 4.834100e-07 | 3.542563e-07 | PASS (<=5e-5) |
@@ -1036,10 +1036,10 @@ Candidate: `benchmark/output/p2_acoustic_layer_har_cfspml_discrete`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tii | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tii | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: P | 2.801839e-07 | 1.877693e-07 | PASS (<=5e-5) |
 | SAC station: Vx | 2.714872e-07 | 2.394764e-07 | PASS (<=5e-5) |
 | SAC station: Vz | 5.116011e-07 | 3.620354e-07 | PASS (<=5e-5) |
@@ -1065,10 +1065,10 @@ Candidate: `benchmark/output/p2_acoustic_layer_loc_ablexp_discrete`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tii | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tii | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: P | 2.804841e-07 | 1.868104e-07 | PASS (<=5e-5) |
 | SAC station: Vx | 5.445357e-07 | 2.653568e-07 | PASS (<=5e-5) |
 | SAC station: Vz | 5.110727e-07 | 3.320553e-07 | PASS (<=5e-5) |
@@ -1094,10 +1094,10 @@ Candidate: `benchmark/output/p2_acoustic_layer_loc_cfspml_analytic`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tii | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tii | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: P | 4.015567e-07 | 1.971070e-07 | PASS (<=5e-5) |
 | SAC station: Vx | 3.341090e-07 | 1.993270e-07 | PASS (<=5e-5) |
 | SAC station: Vz | 6.146176e-07 | 3.122168e-07 | PASS (<=5e-5) |
@@ -1128,12 +1128,12 @@ Candidate: `benchmark/output/p2_aniso_code_loc_ablexp_analytic`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 7.553219e-07 | 3.251808e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 2.392979e-06 | 1.181994e-06 | PASS (<=5e-5) |
 | SAC station: Tzz | 2.404574e-07 | 1.606982e-07 | PASS (<=5e-5) |
@@ -1168,12 +1168,12 @@ Candidate: `benchmark/output/p2_aniso_code_loc_ablexp_discrete`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 6.839079e-07 | 4.188588e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 2.209424e-06 | 1.019181e-06 | PASS (<=5e-5) |
 | SAC station: Tzz | 2.099470e-07 | 1.334593e-07 | PASS (<=5e-5) |
@@ -1208,12 +1208,12 @@ Candidate: `benchmark/output/p2_aniso_code_loc_ablexp_discrete_force`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 3.037032e-07 | 1.873189e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 4.117306e-07 | 2.796116e-07 | PASS (<=5e-5) |
 | SAC station: Tzz | 7.823876e-07 | 5.379569e-07 | PASS (<=5e-5) |
@@ -1248,12 +1248,12 @@ Candidate: `benchmark/output/p2_aniso_code_loc_cfspml_analytic`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 6.714338e-07 | 3.295738e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 2.458666e-06 | 1.264926e-06 | PASS (<=5e-5) |
 | SAC station: Tzz | 3.608132e-07 | 2.581532e-07 | PASS (<=5e-5) |
@@ -1288,12 +1288,12 @@ Candidate: `benchmark/output/p2_aniso_code_loc_cfspml_analytic_force`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 2.347911e-07 | 1.774207e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 4.577950e-07 | 2.514994e-07 | PASS (<=5e-5) |
 | SAC station: Tzz | 5.678439e-07 | 3.009678e-07 | PASS (<=5e-5) |
@@ -1328,12 +1328,12 @@ Candidate: `benchmark/output/p2_aniso_code_loc_cfspml_discrete`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 1.465597e-06 | 8.297669e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 2.218254e-06 | 1.003203e-06 | PASS (<=5e-5) |
 | SAC station: Tzz | 3.500349e-07 | 2.636257e-07 | PASS (<=5e-5) |
@@ -1368,12 +1368,12 @@ Candidate: `benchmark/output/p2_aniso_grid_cij_ari_cfspml_discrete`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 5.249658e-07 | 2.865694e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 1.713988e-06 | 9.119579e-07 | PASS (<=5e-5) |
 | SAC station: Tzz | 3.827499e-07 | 1.945554e-07 | PASS (<=5e-5) |
@@ -1408,12 +1408,12 @@ Candidate: `benchmark/output/p2_aniso_grid_cij_har_ablexp_discrete`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 7.874971e-07 | 3.206055e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 1.412975e-06 | 7.160636e-07 | PASS (<=5e-5) |
 | SAC station: Tzz | 1.913554e-07 | 1.239890e-07 | PASS (<=5e-5) |
@@ -1448,12 +1448,12 @@ Candidate: `benchmark/output/p2_aniso_grid_cij_loc_cfspml_analytic`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 4.510296e-07 | 2.688867e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 1.054349e-06 | 7.726120e-07 | PASS (<=5e-5) |
 | SAC station: Tzz | 4.385887e-07 | 2.339368e-07 | PASS (<=5e-5) |
@@ -1488,12 +1488,12 @@ Candidate: `benchmark/output/p2_aniso_grid_iso_ari_cfspml_discrete`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 3.324223e-07 | 2.185291e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 1.833949e-06 | 9.205663e-07 | PASS (<=5e-5) |
 | SAC station: Tzz | 1.836106e-07 | 1.375640e-07 | PASS (<=5e-5) |
@@ -1528,12 +1528,12 @@ Candidate: `benchmark/output/p2_aniso_grid_iso_har_ablexp_discrete`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 6.647718e-07 | 4.187902e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 2.343916e-06 | 1.200772e-06 | PASS (<=5e-5) |
 | SAC station: Tzz | 2.443275e-07 | 1.635103e-07 | PASS (<=5e-5) |
@@ -1568,12 +1568,12 @@ Candidate: `benchmark/output/p2_aniso_grid_iso_loc_cfspml_analytic`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 4.284449e-07 | 2.238131e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 2.010465e-06 | 9.219927e-07 | PASS (<=5e-5) |
 | SAC station: Tzz | 3.151635e-07 | 1.648767e-07 | PASS (<=5e-5) |
@@ -1608,12 +1608,12 @@ Candidate: `benchmark/output/p2_aniso_grid_iso_tti_ablexp_analytic`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 4.996553e-07 | 2.468611e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 1.783305e-06 | 9.454301e-07 | PASS (<=5e-5) |
 | SAC station: Tzz | 4.197514e-07 | 1.789164e-07 | PASS (<=5e-5) |
@@ -1648,12 +1648,12 @@ Candidate: `benchmark/output/p2_aniso_grid_tti_bond_ari_cfspml_analytic`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 6.076676e-07 | 3.121977e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 2.253473e-06 | 1.181272e-06 | PASS (<=5e-5) |
 | SAC station: Tzz | 2.698637e-07 | 1.414818e-07 | PASS (<=5e-5) |
@@ -1688,12 +1688,12 @@ Candidate: `benchmark/output/p2_aniso_grid_tti_bond_har_ablexp_analytic`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 6.944927e-07 | 4.109543e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 1.653396e-06 | 8.866551e-07 | PASS (<=5e-5) |
 | SAC station: Tzz | 2.158761e-07 | 1.678338e-07 | PASS (<=5e-5) |
@@ -1728,12 +1728,12 @@ Candidate: `benchmark/output/p2_aniso_grid_tti_bond_loc_cfspml_discrete`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 6.059637e-07 | 3.992723e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 2.010370e-06 | 1.099789e-06 | PASS (<=5e-5) |
 | SAC station: Tzz | 5.032632e-07 | 3.211971e-07 | PASS (<=5e-5) |
@@ -1768,12 +1768,12 @@ Candidate: `benchmark/output/p2_aniso_grid_tti_thomsen_ari_ablexp_discrete`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 6.333069e-07 | 3.270081e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 1.447026e-06 | 7.195876e-07 | PASS (<=5e-5) |
 | SAC station: Tzz | 2.505211e-07 | 1.492303e-07 | PASS (<=5e-5) |
@@ -1808,12 +1808,12 @@ Candidate: `benchmark/output/p2_aniso_grid_tti_thomsen_har_cfspml_analytic`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 5.858827e-07 | 3.196619e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 1.629716e-06 | 9.918867e-07 | PASS (<=5e-5) |
 | SAC station: Tzz | 4.298419e-07 | 2.558078e-07 | PASS (<=5e-5) |
@@ -1848,12 +1848,12 @@ Candidate: `benchmark/output/p2_aniso_grid_tti_thomsen_loc_ablexp_analytic`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 9.197521e-07 | 4.656106e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 1.427368e-06 | 8.342565e-07 | PASS (<=5e-5) |
 | SAC station: Tzz | 3.228433e-07 | 1.848711e-07 | PASS (<=5e-5) |
@@ -1888,12 +1888,12 @@ Candidate: `benchmark/output/p2_aniso_grid_vti_ari_cfspml_discrete`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 3.290255e-07 | 2.226368e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 1.913143e-06 | 1.036434e-06 | PASS (<=5e-5) |
 | SAC station: Tzz | 2.489514e-07 | 1.576032e-07 | PASS (<=5e-5) |
@@ -1928,12 +1928,12 @@ Candidate: `benchmark/output/p2_aniso_grid_vti_har_ablexp_discrete`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 9.869440e-07 | 5.210565e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 1.337068e-06 | 7.259448e-07 | PASS (<=5e-5) |
 | SAC station: Tzz | 3.106476e-07 | 2.246320e-07 | PASS (<=5e-5) |
@@ -1968,12 +1968,12 @@ Candidate: `benchmark/output/p2_aniso_grid_vti_loc_cfspml_analytic`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 5.648376e-07 | 2.909774e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 2.021221e-06 | 9.518016e-07 | PASS (<=5e-5) |
 | SAC station: Tzz | 3.206943e-07 | 1.344259e-07 | PASS (<=5e-5) |
@@ -2008,12 +2008,12 @@ Candidate: `benchmark/output/p2_aniso_import_loc_ablexp_analytic`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 5.834061e-07 | 3.664434e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 1.411191e-06 | 9.007527e-07 | PASS (<=5e-5) |
 | SAC station: Tzz | 2.141027e-07 | 1.382160e-07 | PASS (<=5e-5) |
@@ -2048,12 +2048,12 @@ Candidate: `benchmark/output/p2_aniso_import_loc_ablexp_discrete`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 5.518289e-07 | 2.603675e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 2.357121e-06 | 1.349549e-06 | PASS (<=5e-5) |
 | SAC station: Tzz | 2.492483e-07 | 1.743092e-07 | PASS (<=5e-5) |
@@ -2088,12 +2088,12 @@ Candidate: `benchmark/output/p2_aniso_import_loc_cfspml_analytic`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 8.021919e-07 | 4.673467e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 2.803585e-06 | 1.151102e-06 | PASS (<=5e-5) |
 | SAC station: Tzz | 1.606132e-07 | 1.342984e-07 | PASS (<=5e-5) |
@@ -2128,12 +2128,12 @@ Candidate: `benchmark/output/p2_aniso_import_loc_cfspml_discrete`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 5.093861e-07 | 2.881240e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 2.554275e-06 | 1.586226e-06 | PASS (<=5e-5) |
 | SAC station: Tzz | 3.116306e-07 | 1.879375e-07 | PASS (<=5e-5) |
@@ -2168,12 +2168,12 @@ Candidate: `benchmark/output/p2_aniso_layer_cij_ari_cfspml_discrete`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 5.619454e-07 | 3.132282e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 1.331008e-06 | 8.421099e-07 | PASS (<=5e-5) |
 | SAC station: Tzz | 2.536263e-07 | 1.769894e-07 | PASS (<=5e-5) |
@@ -2208,12 +2208,12 @@ Candidate: `benchmark/output/p2_aniso_layer_cij_har_ablexp_discrete`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 3.458159e-07 | 2.327145e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 1.333812e-06 | 6.581363e-07 | PASS (<=5e-5) |
 | SAC station: Tzz | 2.536047e-07 | 1.459267e-07 | PASS (<=5e-5) |
@@ -2248,12 +2248,12 @@ Candidate: `benchmark/output/p2_aniso_layer_cij_loc_cfspml_analytic`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 3.712004e-07 | 2.359762e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 1.370359e-06 | 7.941655e-07 | PASS (<=5e-5) |
 | SAC station: Tzz | 4.356166e-07 | 2.085962e-07 | PASS (<=5e-5) |
@@ -2288,12 +2288,12 @@ Candidate: `benchmark/output/p2_aniso_layer_iso_ari_cfspml_discrete`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 4.953719e-07 | 2.609216e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 2.020228e-06 | 9.360729e-07 | PASS (<=5e-5) |
 | SAC station: Tzz | 2.474910e-07 | 1.480189e-07 | PASS (<=5e-5) |
@@ -2328,12 +2328,12 @@ Candidate: `benchmark/output/p2_aniso_layer_iso_har_ablexp_discrete`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 5.782821e-07 | 3.604796e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 1.870717e-06 | 8.766308e-07 | PASS (<=5e-5) |
 | SAC station: Tzz | 3.092984e-07 | 1.629445e-07 | PASS (<=5e-5) |
@@ -2368,12 +2368,12 @@ Candidate: `benchmark/output/p2_aniso_layer_iso_loc_cfspml_analytic`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 7.092704e-07 | 3.294881e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 1.863824e-06 | 9.592257e-07 | PASS (<=5e-5) |
 | SAC station: Tzz | 2.126229e-07 | 1.336164e-07 | PASS (<=5e-5) |
@@ -2408,12 +2408,12 @@ Candidate: `benchmark/output/p2_aniso_layer_iso_tti_ablexp_analytic`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 6.386257e-07 | 2.721130e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 2.500333e-06 | 1.344365e-06 | PASS (<=5e-5) |
 | SAC station: Tzz | 3.720246e-07 | 2.443700e-07 | PASS (<=5e-5) |
@@ -2448,12 +2448,12 @@ Candidate: `benchmark/output/p2_aniso_layer_tti_bond_ari_cfspml_analytic`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 7.738578e-07 | 4.996554e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 2.361359e-06 | 1.433859e-06 | PASS (<=5e-5) |
 | SAC station: Tzz | 2.149812e-07 | 1.358810e-07 | PASS (<=5e-5) |
@@ -2488,12 +2488,12 @@ Candidate: `benchmark/output/p2_aniso_layer_tti_bond_har_ablexp_analytic`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 3.440119e-07 | 2.322407e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 1.665003e-06 | 9.870114e-07 | PASS (<=5e-5) |
 | SAC station: Tzz | 3.225036e-07 | 1.419901e-07 | PASS (<=5e-5) |
@@ -2528,12 +2528,12 @@ Candidate: `benchmark/output/p2_aniso_layer_tti_bond_loc_cfspml_discrete`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 5.001830e-07 | 2.977432e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 1.829028e-06 | 1.033675e-06 | PASS (<=5e-5) |
 | SAC station: Tzz | 2.502221e-07 | 1.373228e-07 | PASS (<=5e-5) |
@@ -2568,12 +2568,12 @@ Candidate: `benchmark/output/p2_aniso_layer_tti_thomsen_ari_ablexp_discrete`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 4.818650e-07 | 2.519911e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 1.858458e-06 | 1.156811e-06 | PASS (<=5e-5) |
 | SAC station: Tzz | 2.203490e-07 | 1.727352e-07 | PASS (<=5e-5) |
@@ -2608,12 +2608,12 @@ Candidate: `benchmark/output/p2_aniso_layer_tti_thomsen_har_cfspml_analytic`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 7.455126e-07 | 4.458729e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 1.826539e-06 | 1.291859e-06 | PASS (<=5e-5) |
 | SAC station: Tzz | 1.892359e-07 | 1.399093e-07 | PASS (<=5e-5) |
@@ -2648,12 +2648,12 @@ Candidate: `benchmark/output/p2_aniso_layer_tti_thomsen_loc_ablexp_analytic`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 4.963477e-07 | 2.896514e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 2.574010e-06 | 1.262478e-06 | PASS (<=5e-5) |
 | SAC station: Tzz | 3.244313e-07 | 2.337291e-07 | PASS (<=5e-5) |
@@ -2688,12 +2688,12 @@ Candidate: `benchmark/output/p2_aniso_layer_vti_ari_cfspml_discrete`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 7.423605e-07 | 4.774501e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 1.760752e-06 | 9.944265e-07 | PASS (<=5e-5) |
 | SAC station: Tzz | 1.886644e-07 | 1.271183e-07 | PASS (<=5e-5) |
@@ -2728,12 +2728,12 @@ Candidate: `benchmark/output/p2_aniso_layer_vti_har_ablexp_discrete`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 6.501058e-07 | 3.892592e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 1.604121e-06 | 9.160832e-07 | PASS (<=5e-5) |
 | SAC station: Tzz | 3.771547e-07 | 2.654599e-07 | PASS (<=5e-5) |
@@ -2768,12 +2768,12 @@ Candidate: `benchmark/output/p2_aniso_layer_vti_loc_cfspml_analytic`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 7.971562e-07 | 3.455943e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 2.249227e-06 | 9.597959e-07 | PASS (<=5e-5) |
 | SAC station: Tzz | 3.239759e-07 | 1.750496e-07 | PASS (<=5e-5) |
@@ -2808,12 +2808,12 @@ Candidate: `benchmark/output/p2_aniso_layer_vti_tti_ablexp_analytic`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 3.989658e-07 | 2.534067e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 3.173567e-06 | 1.336179e-06 | PASS (<=5e-5) |
 | SAC station: Tzz | 3.241472e-07 | 1.897297e-07 | PASS (<=5e-5) |
@@ -2846,12 +2846,12 @@ Candidate: `benchmark/output/p2_vti_code_loc_ablexp_analytic`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 7.553219e-07 | 3.251808e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 2.392979e-06 | 1.181994e-06 | PASS (<=5e-5) |
 | SAC station: Tzz | 2.404574e-07 | 1.606982e-07 | PASS (<=5e-5) |
@@ -2884,12 +2884,12 @@ Candidate: `benchmark/output/p2_vti_code_loc_ablexp_discrete`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 6.839079e-07 | 4.188588e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 2.209424e-06 | 1.019181e-06 | PASS (<=5e-5) |
 | SAC station: Tzz | 2.099470e-07 | 1.334593e-07 | PASS (<=5e-5) |
@@ -2922,12 +2922,12 @@ Candidate: `benchmark/output/p2_vti_code_loc_ablexp_discrete_force`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 3.037032e-07 | 1.873189e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 4.117306e-07 | 2.796116e-07 | PASS (<=5e-5) |
 | SAC station: Tzz | 7.823876e-07 | 5.379569e-07 | PASS (<=5e-5) |
@@ -2960,12 +2960,12 @@ Candidate: `benchmark/output/p2_vti_code_loc_cfspml_analytic`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 6.714338e-07 | 3.295738e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 2.458666e-06 | 1.264926e-06 | PASS (<=5e-5) |
 | SAC station: Tzz | 3.608132e-07 | 2.581532e-07 | PASS (<=5e-5) |
@@ -2998,12 +2998,12 @@ Candidate: `benchmark/output/p2_vti_code_loc_cfspml_analytic_force`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 2.347911e-07 | 1.774207e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 4.577950e-07 | 2.514994e-07 | PASS (<=5e-5) |
 | SAC station: Tzz | 5.678439e-07 | 3.009678e-07 | PASS (<=5e-5) |
@@ -3036,12 +3036,12 @@ Candidate: `benchmark/output/p2_vti_code_loc_cfspml_discrete`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 1.465597e-06 | 8.297669e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 2.218254e-06 | 1.003203e-06 | PASS (<=5e-5) |
 | SAC station: Tzz | 3.500349e-07 | 2.636257e-07 | PASS (<=5e-5) |
@@ -3074,12 +3074,12 @@ Candidate: `benchmark/output/p2_vti_grid_cij_ari_cfspml_analytic`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 6.882954e-07 | 3.248504e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 1.540702e-06 | 9.567715e-07 | PASS (<=5e-5) |
 | SAC station: Tzz | 3.229214e-07 | 1.487724e-07 | PASS (<=5e-5) |
@@ -3112,12 +3112,12 @@ Candidate: `benchmark/output/p2_vti_grid_cij_har_ablexp_analytic`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 4.301786e-07 | 2.675068e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 1.638010e-06 | 8.108295e-07 | PASS (<=5e-5) |
 | SAC station: Tzz | 3.227639e-07 | 1.458675e-07 | PASS (<=5e-5) |
@@ -3150,12 +3150,12 @@ Candidate: `benchmark/output/p2_vti_grid_cij_loc_cfspml_discrete`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 8.505544e-07 | 3.948343e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 1.816411e-06 | 9.071280e-07 | PASS (<=5e-5) |
 | SAC station: Tzz | 5.644802e-07 | 2.743837e-07 | PASS (<=5e-5) |
@@ -3188,12 +3188,12 @@ Candidate: `benchmark/output/p2_vti_grid_prem_ari_cfspml_discrete`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 4.137885e-07 | 2.244809e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 1.907553e-06 | 9.999146e-07 | PASS (<=5e-5) |
 | SAC station: Tzz | 1.542197e-07 | 1.328046e-07 | PASS (<=5e-5) |
@@ -3226,12 +3226,12 @@ Candidate: `benchmark/output/p2_vti_grid_prem_har_ablexp_discrete`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 5.517141e-07 | 2.948756e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 1.690691e-06 | 7.708042e-07 | PASS (<=5e-5) |
 | SAC station: Tzz | 2.156541e-07 | 1.391771e-07 | PASS (<=5e-5) |
@@ -3264,12 +3264,12 @@ Candidate: `benchmark/output/p2_vti_grid_prem_loc_cfspml_analytic`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 4.736948e-07 | 2.714387e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 2.236173e-06 | 1.193630e-06 | PASS (<=5e-5) |
 | SAC station: Tzz | 2.119625e-07 | 1.522393e-07 | PASS (<=5e-5) |
@@ -3302,12 +3302,12 @@ Candidate: `benchmark/output/p2_vti_grid_thomsen_ari_ablexp_discrete`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 5.640434e-07 | 3.351550e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 1.562952e-06 | 8.682340e-07 | PASS (<=5e-5) |
 | SAC station: Tzz | 3.111931e-07 | 1.850444e-07 | PASS (<=5e-5) |
@@ -3340,12 +3340,12 @@ Candidate: `benchmark/output/p2_vti_grid_thomsen_har_cfspml_analytic`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 8.881492e-07 | 6.073560e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 3.127130e-06 | 1.431454e-06 | PASS (<=5e-5) |
 | SAC station: Tzz | 3.202090e-07 | 1.955689e-07 | PASS (<=5e-5) |
@@ -3378,12 +3378,12 @@ Candidate: `benchmark/output/p2_vti_grid_thomsen_loc_ablexp_analytic`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 4.438008e-07 | 2.471917e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 1.166278e-06 | 7.425663e-07 | PASS (<=5e-5) |
 | SAC station: Tzz | 4.275987e-07 | 2.618910e-07 | PASS (<=5e-5) |
@@ -3416,12 +3416,12 @@ Candidate: `benchmark/output/p2_vti_import_loc_ablexp_analytic`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 3.582741e-07 | 2.401853e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 3.967279e-06 | 1.564978e-06 | PASS (<=5e-5) |
 | SAC station: Tzz | 2.108456e-07 | 1.440550e-07 | PASS (<=5e-5) |
@@ -3454,12 +3454,12 @@ Candidate: `benchmark/output/p2_vti_import_loc_ablexp_discrete`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 3.336689e-07 | 2.485820e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 4.052985e-06 | 1.586049e-06 | PASS (<=5e-5) |
 | SAC station: Tzz | 4.295489e-07 | 2.266223e-07 | PASS (<=5e-5) |
@@ -3492,12 +3492,12 @@ Candidate: `benchmark/output/p2_vti_import_loc_cfspml_analytic`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 5.016047e-07 | 2.779331e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 4.163622e-06 | 1.722296e-06 | PASS (<=5e-5) |
 | SAC station: Tzz | 4.216704e-07 | 2.468290e-07 | PASS (<=5e-5) |
@@ -3530,12 +3530,12 @@ Candidate: `benchmark/output/p2_vti_import_loc_cfspml_discrete`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 4.171033e-07 | 2.322859e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 2.889615e-06 | 1.461620e-06 | PASS (<=5e-5) |
 | SAC station: Tzz | 2.454445e-07 | 1.697716e-07 | PASS (<=5e-5) |
@@ -3568,12 +3568,12 @@ Candidate: `benchmark/output/p2_vti_layer_cij_ari_cfspml_analytic`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 7.651573e-07 | 4.185385e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 2.394733e-06 | 1.389993e-06 | PASS (<=5e-5) |
 | SAC station: Tzz | 2.145867e-07 | 1.408050e-07 | PASS (<=5e-5) |
@@ -3606,12 +3606,12 @@ Candidate: `benchmark/output/p2_vti_layer_cij_har_ablexp_analytic`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 5.953009e-07 | 2.974568e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 3.447339e-06 | 1.323167e-06 | PASS (<=5e-5) |
 | SAC station: Tzz | 2.145697e-07 | 1.255141e-07 | PASS (<=5e-5) |
@@ -3644,12 +3644,12 @@ Candidate: `benchmark/output/p2_vti_layer_cij_loc_cfspml_discrete`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 3.957500e-07 | 2.593012e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 1.689116e-06 | 8.391478e-07 | PASS (<=5e-5) |
 | SAC station: Tzz | 1.873341e-07 | 1.461047e-07 | PASS (<=5e-5) |
@@ -3682,12 +3682,12 @@ Candidate: `benchmark/output/p2_vti_layer_prem_ari_cfspml_discrete`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 7.288165e-07 | 4.190554e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 3.505852e-06 | 1.171447e-06 | PASS (<=5e-5) |
 | SAC station: Tzz | 2.486075e-07 | 1.555371e-07 | PASS (<=5e-5) |
@@ -3720,12 +3720,12 @@ Candidate: `benchmark/output/p2_vti_layer_prem_har_ablexp_discrete`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 4.558735e-07 | 2.670075e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 1.583331e-06 | 7.870557e-07 | PASS (<=5e-5) |
 | SAC station: Tzz | 2.485243e-07 | 1.864998e-07 | PASS (<=5e-5) |
@@ -3758,12 +3758,12 @@ Candidate: `benchmark/output/p2_vti_layer_prem_loc_cfspml_analytic`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 4.694388e-07 | 2.535903e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 1.891169e-06 | 1.134696e-06 | PASS (<=5e-5) |
 | SAC station: Tzz | 2.668248e-07 | 1.648834e-07 | PASS (<=5e-5) |
@@ -3796,12 +3796,12 @@ Candidate: `benchmark/output/p2_vti_layer_thomsen_ari_ablexp_discrete`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 4.639735e-07 | 3.066070e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 1.601536e-06 | 8.640387e-07 | PASS (<=5e-5) |
 | SAC station: Tzz | 1.886667e-07 | 1.387004e-07 | PASS (<=5e-5) |
@@ -3834,12 +3834,12 @@ Candidate: `benchmark/output/p2_vti_layer_thomsen_har_cfspml_analytic`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 5.983270e-07 | 3.417179e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 1.798111e-06 | 1.029807e-06 | PASS (<=5e-5) |
 | SAC station: Tzz | 3.779653e-07 | 2.087900e-07 | PASS (<=5e-5) |
@@ -3872,12 +3872,12 @@ Candidate: `benchmark/output/p2_vti_layer_thomsen_loc_ablexp_analytic`
 | metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
 | metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: new time = baseline time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - baseline snapshots store pre-RK states (S0, S_{stride-1}, ...); new outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
+| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
+| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
 | SAC station: Txx | 4.782923e-07 | 2.701378e-07 | PASS (<=5e-5) |
 | SAC station: Txz | 1.690846e-06 | 7.778791e-07 | PASS (<=5e-5) |
 | SAC station: Tzz | 2.699881e-07 | 1.914069e-07 | PASS (<=5e-5) |

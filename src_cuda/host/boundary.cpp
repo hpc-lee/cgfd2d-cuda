@@ -225,7 +225,7 @@ void Boundary::init(const Grid& gd, const BoundaryConfig& cfg, float dt,
     }
   }
 
-  // Allocate auxiliary variables for all sides (matching original layout).
+  // Allocate auxiliary variables for all sides.
   for (int idim = 0; idim < 2; idim++) {
     for (int iside = 0; iside < 2; iside++) {
       PmlSide& ps = pml[idim][iside];

@@ -1,6 +1,5 @@
 /*
- * Additional CUDA kernels ported from wav_t.cu and bdry_t.cu of the
- * original CUDA solver (RK level updates and ABLEXP damping).
+ * Additional CUDA kernels for RK level updates and ABLEXP damping.
  */
 
 #include <stdio.h>

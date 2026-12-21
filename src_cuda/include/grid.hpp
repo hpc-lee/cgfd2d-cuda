@@ -84,7 +84,7 @@ struct Grid {
   }
 
   // Convert physical coordinate to local grid index and fractional offset.
-  // Returns 1 if inside, 0 otherwise (same semantics as original code).
+  // Returns 1 if inside, 0 otherwise.
   int coord_to_local_indx(float sx, float sz, int& si, int& sk,
                           float& sx_inc, float& sz_inc) const;
 
