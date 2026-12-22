@@ -81,6 +81,7 @@ ext_modules = [
     Extension(
         "cgfd2d._cuda",
         sources=HOST_SOURCES,
+        depends=CUDA_SOURCES,
         include_dirs=[
             "src_cuda/include",
             "src_cuda/host",

@@ -234,56 +234,121 @@ def _free_surface_matrix(inputs, md, nx):
         )
         return vec.contiguous()
 
+    if "c15" in comps:
+        # Match the compiled CUDA kernel arithmetic (including FMA
+        # contraction and Gauss-Jordan operation order) bit for bit.
+        c11_all = comps["c11"][-1, :].tolist()
+        c13_all = comps["c13"][-1, :].tolist()
+        c15_all = comps["c15"][-1, :].tolist()
+        c33_all = comps["c33"][-1, :].tolist()
+        c35_all = comps["c35"][-1, :].tolist()
+        c55_all = comps["c55"][-1, :].tolist()
+        vals = []
+        for idx in range(ni2 - ni1 + 1):
+            e11 = float(xi_x[idx])
+            e12 = float(xi_z[idx])
+            e21 = float(zeta_x[idx])
+            e22 = float(zeta_z[idx])
+            c11 = float(c11_all[idx])
+            c13 = float(c13_all[idx])
+            c15 = float(c15_all[idx])
+            c33 = float(c33_all[idx])
+            c35 = float(c35_all[idx])
+            c55 = float(c55_all[idx])
+
+            t1 = f32(e21 * c15)
+            t2 = f32(c15 * e22)
+            t3 = _fmaf(e22, c55, t1)
+            t4 = _fmaf(c11, e21, t2)
+            t5 = f32(e22 * t3)
+            a00 = _fmaf(e21, t4, t5)
+
+            t6 = f32(e21 * c55)
+            t6 = _fmaf(e22, c35, t6)
+            t7 = _fmaf(e22, c13, t1)
+            t8 = f32(e22 * t6)
+            a01 = _fmaf(e21, t7, t8)
+
+            r19 = f32(e21 * c55)
+            r23 = f32(e21 * c15)
+            r22 = f32(e22 * c35)
+            r26 = _fmaf(e22, c35, r19)
+            r25 = _fmaf(e21, c13, r22)
+            r4 = f32(e21 * c35)
+            r21 = _fmaf(e22, c33, r4)
+            r4 = _fmaf(e22, c55, r23)
+            r23 = f32(e21 * r26)
+            r4 = f32(e21 * r4)
+            a11 = _fmaf(e22, r21, r23)
+            a10 = _fmaf(e22, r25, r4)
+
+            r0 = f32(1.0 / a00)
+            r13 = f32(a01 / a00)
+            det = _fmaf(r13, -a10, a11)
+            r2 = _fmaf(r0, -a10, 0.0)
+            inv10 = f32(r2 / det)
+            inv11 = f32(1.0 / det)
+            inv00 = _fmaf(inv10, -r13, r0)
+            inv01 = _fmaf(inv11, -r13, 0.0)
+
+            r7 = f32(c15 * e11)
+            r4 = f32(c55 * e11)
+            r6 = f32(c35 * e11)
+            r3 = f32(c15 * e12)
+            r21 = f32(c35 * e12)
+            r18 = _fmaf(c55, e12, r7)
+            r17 = _fmaf(c35, e12, r4)
+            r16 = _fmaf(c11, e11, r3)
+            r21 = _fmaf(c13, e11, r21)
+            r4 = f32(e22 * r18)
+            r14 = _fmaf(c13, e12, r7)
+            r9 = f32(e22 * r17)
+            r7 = f32(e21 * r18)
+            b00 = _fmaf(e21, r16, r4)
+            r17 = f32(e21 * r17)
+            b01 = _fmaf(e21, r14, r9)
+            r6 = _fmaf(c33, e12, r6)
+            r4 = _fmaf(inv00, b00, 0.0)
+            r7 = _fmaf(e22, r21, r7)
+            r9 = _fmaf(inv00, b01, 0.0)
+            r6 = _fmaf(e22, r6, r17)
+            r0 = _fmaf(b00, inv10, 0.0)
+            r5 = _fmaf(b01, inv10, 0.0)
+            c00 = _fmaf(inv01, r7, r4)
+            c01 = _fmaf(inv01, r6, r9)
+            c10 = _fmaf(r7, inv11, r0)
+            c11 = _fmaf(r6, inv11, r5)
+            vals.extend(
+                (
+                    f32(-c00),
+                    f32(-c01),
+                    f32(-c10),
+                    f32(-c11),
+                )
+            )
+        vec = torch.zeros(nx * 4, dtype=torch.float32)
+        vec[ni1 * 4:(ni2 + 1) * 4] = torch.tensor(
+            vals, dtype=torch.float32
+        )
+        return vec.contiguous()
+
     e11 = torch.tensor(xi_x, dtype=torch.float32)
     e12 = torch.tensor(xi_z, dtype=torch.float32)
     e21 = torch.tensor(zeta_x, dtype=torch.float32)
     e22 = torch.tensor(zeta_z, dtype=torch.float32)
-    if "c15" in comps:
-        c11 = comps["c11"][-1, :]
-        c13 = comps["c13"][-1, :]
-        c15 = comps["c15"][-1, :]
-        c33 = comps["c33"][-1, :]
-        c35 = comps["c35"][-1, :]
-        c55 = comps["c55"][-1, :]
-        A00 = (c11 * e21 + c15 * e22) * e21 + (
-            c15 * e21 + c55 * e22
-        ) * e22
-        A10 = (c15 * e21 + c55 * e22) * e21 + (
-            c13 * e21 + c35 * e22
-        ) * e22
-        A01 = (c15 * e21 + c13 * e22) * e21 + (
-            c55 * e21 + c35 * e22
-        ) * e22
-        A11 = (c55 * e21 + c35 * e22) * e21 + (
-            c35 * e21 + c33 * e22
-        ) * e22
-        B00 = (c11 * e11 + c15 * e12) * e21 + (
-            c15 * e11 + c55 * e12
-        ) * e22
-        B10 = (c15 * e11 + c55 * e12) * e21 + (
-            c13 * e11 + c35 * e12
-        ) * e22
-        B01 = (c15 * e11 + c13 * e12) * e21 + (
-            c55 * e11 + c35 * e12
-        ) * e22
-        B11 = (c55 * e11 + c35 * e12) * e21 + (
-            c35 * e11 + c33 * e12
-        ) * e22
-        sign = _t(-1.0)
-    else:
-        c11 = comps["c11"][-1, :]
-        c13 = comps["c13"][-1, :]
-        c33 = comps["c33"][-1, :]
-        c55 = comps["c55"][-1, :]
-        A00 = (c11 * e21) * e21 + (c55 * e22) * e22
-        A10 = (c55 * e22) * e21 + (c13 * e21) * e22
-        A01 = (c13 * e22) * e21 + (c55 * e21) * e22
-        A11 = (c55 * e21) * e21 + (c33 * e22) * e22
-        B00 = (c11 * e11) * e21 + (c55 * e12) * e22
-        B10 = (c55 * e12) * e21 + (c13 * e11) * e22
-        B01 = (c13 * e12) * e21 + (c55 * e11) * e22
-        B11 = (c55 * e11) * e21 + (c33 * e12) * e22
-        sign = _t(-1.0)
+    c11 = comps["c11"][-1, :]
+    c13 = comps["c13"][-1, :]
+    c33 = comps["c33"][-1, :]
+    c55 = comps["c55"][-1, :]
+    A00 = (c11 * e21) * e21 + (c55 * e22) * e22
+    A10 = (c55 * e22) * e21 + (c13 * e21) * e22
+    A01 = (c13 * e22) * e21 + (c55 * e21) * e22
+    A11 = (c55 * e21) * e21 + (c33 * e22) * e22
+    B00 = (c11 * e11) * e21 + (c55 * e12) * e22
+    B10 = (c55 * e12) * e21 + (c13 * e11) * e22
+    B01 = (c13 * e12) * e21 + (c55 * e11) * e22
+    B11 = (c55 * e11) * e21 + (c33 * e12) * e22
+    sign = _t(-1.0)
 
     A = [[A00, A01], [A10, A11]]
     B = [[B00, B01], [B10, B11]]

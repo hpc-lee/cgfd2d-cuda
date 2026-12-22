@@ -2,6 +2,7 @@
 """Run all benchmark cases serially with cgfd2d."""
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -20,12 +21,20 @@ def main():
         if os.path.isdir(os.path.join(CASES, d))
     )
     failed = []
+    skipped = []
+    completed = 0
     for case in cases:
+        cfg = os.path.join("benchmark", "cases", case, "config.json")
+        raw = json.load(open(os.path.join(REPO, cfg), "r",
+                             encoding="utf-8"))
+        if raw.get("medium", {}).get("equivalent_method") == "tti":
+            print(f"=== {case}: SKIP (tti equivalent method)")
+            skipped.append(case)
+            continue
         out_dir = os.path.join(OUT, case)
         if os.path.isdir(out_dir):
             shutil.rmtree(out_dir)
         os.makedirs(out_dir, exist_ok=True)
-        cfg = os.path.join("benchmark", "cases", case, "config.json")
         log = os.path.join(LOGS, case + ".log")
         print(f"=== {case}", flush=True)
         with open(log, "w", encoding="utf-8") as f:
@@ -36,10 +45,15 @@ def main():
         if proc.returncode != 0:
             print(f"FAILED {case}, exit={proc.returncode}; see {log}")
             failed.append(case)
+        else:
+            completed += 1
     if failed:
         print(f"{len(failed)} failed: {failed}")
         return 1
-    print(f"all {len(cases)} benchmark cases completed serially")
+    print(
+        f"{completed} benchmark cases completed serially"
+        + (f"; skipped {len(skipped)}: {skipped}" if skipped else "")
+    )
     return 0
 
 

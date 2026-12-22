@@ -5,3 +5,4 @@ __pycache__/
 *.pyc
 benchmark/output/
 benchmark/logs/
+example/*/output/

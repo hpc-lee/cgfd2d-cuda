@@ -1,10 +1,14 @@
 # cgfd2d-cuda
 
 `cgfd2d-cuda` is a GPU simulator for 2D elastic/acoustic wave propagation on
-Cartesian or curvilinear finite-difference grids. It combines a Python
-package (`cgfd2d`) for configuration, I/O, orchestration, and post-processing
-with a pybind11 CUDA/C++17 extension (`cgfd2d_cuda`) for host setup and GPU
-time stepping.
+Cartesian or curvilinear finite-difference grids. Its overall structure
+matches `cgfd2d-cpu`: a Python package (`cgfd2d`) handles the configuration,
+CLI, I/O, all one-time preprocessing, the time-step loop, and
+post-processing, while a pybind11 CUDA/C++17 extension (`cgfd2d._cuda`)
+provides the per-step CUDA operators and the one-time pointwise medium
+evaluation. Inter-process halo exchange uses CUDA-aware MPI in C++ with the
+same partition rule and RK-stage exchange order as the CPU package. Serial
+runs never initialize MPI.
 
 ## Features
 
@@ -18,24 +22,45 @@ time stepping.
   - `elastic_iso`
   - `elastic_vti`
   - `elastic_aniso` (including TTI Bond rotation)
-- Media input methods: code-generated, NetCDF import, layer files
-  (`.md2lay`), and grid files (`.md2grd`).
-- Equivalent-medium methods for layer/grid media: `loc`, `har`, `ari`, and
-  `tti` where supported.
+- Media input methods: `code`, `import` (NetCDF on the computation grid),
+  and `grid` (`.md2grd` layered regular-grid table). Layered `.md2lay` files
+  are converted to `.md2grd` offline with `cgfd2d.prepare_medium`.
+- Grid-media equivalent methods: `loc`, `har`, and `ari`; the `tti`
+  equivalent method is not present.
 - Sources: analytic wavelets (Ricker, Ricker derivative, Gaussian, Gaussian
-  derivative) and discrete source time functions, with force and moment
-  mechanisms.
-- Outputs: NetCDF coordinates/metric/media/snapshots and SAC seismograms for
-  stations and receiver lines.
-- Post-processing helpers in `cgfd2d.post` for gathering and plotting
-  grids, media, metrics, snapshots, and seismograms.
+  derivative) and discrete source-time functions, with force and moment
+  mechanisms. Source and station inputs use the JSON formats of
+  `cgfd2d-cpu`.
+- Outputs: NetCDF coordinates, metric, media, snapshots, station traces, and
+  receiver-line traces, written incrementally during time stepping in the
+  same format as `cgfd2d-cpu`.
+- Optional 2D MPI execution over an x/z process grid, with halo slabs
+  exchanged directly between GPUs by CUDA-aware MPI; output files match the
+  serial format.
+- Post-processing helpers in `cgfd2d.post` for gathering and plotting grids,
+  media, metrics, snapshots, and seismograms.
+
+Not supported by this GPU implementation:
+
+- `elastic_viscoelastic_iso` (Graves Qs and GMB attenuation): no
+  viscoelastic CUDA kernels are implemented. Such configurations fail early
+  with an explicit error message.
+- The removed `tti` equivalent-medium method; the three historical benchmark
+  cases that used it are skipped by the benchmark runner.
+- Snapshot `save_strain` for VTI/anisotropic media and acoustic `Eii`
+  snapshot strain.
 
 ## Requirements and installation
 
-- Python >= 3.8 with `numpy`, `netCDF4`, `pybind11`
-- CUDA toolkit (11.8 tested) with a supported GPU architecture (default
-  `sm_86`)
-- `matplotlib`, `Pillow`, `scipy` for post-processing/plotting
+- Python >= 3.8 with `torch`, `netCDF4`, `pybind11`, and (for tests)
+  `numpy`; `matplotlib` and `Pillow` for plotting.
+- CUDA toolkit 11.8 and a supported GPU architecture (default `sm_86`).
+- For MPI runs: a CUDA-aware OpenMPI installation (tested with
+  `/data/apps/openmpi/4.1.5-cuda-aware`) and the Python package `mpi4py`
+  for output gathering and preprocessing reductions. The C++ extension
+  links `libmpi` and passes device pointers directly to MPI; serial
+  configurations have `parallel.process_grid = [1, 1]` and never call
+  `MPI_Init`.
 
 Build the extension in place from the repository root:
 
@@ -43,191 +68,271 @@ Build the extension in place from the repository root:
 python3 setup.py build_ext --inplace
 ```
 
-Environment variables `CUDAHOME` (default `/usr/local/cuda-11.8`) and
-`SMCODE` (default `sm_86`) can be overridden; the host code is compiled with
-`-std=c++17 -O3`.
+Environment variables can override the defaults:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `CUDAHOME` | `/usr/local/cuda-11.8` | CUDA toolkit root |
+| `SMCODE` | `sm_86` | CUDA architecture passed to `nvcc` |
+| `MPI_HOME` | `/data/apps/openmpi/4.1.5-cuda-aware` | MPI include/library root |
+
+The host C++ code is compiled with `-std=c++17 -O3`; CUDA kernels are
+compiled with `-O3`.
+
+## Architecture: Python, CUDA, and C++ MPI
+
+The division follows `cgfd2d-cpu`: control flow and all one-time setup live
+in Python; only operations paid every RK stage/time step or at every grid
+point are compiled. The split is:
+
+| Component | Language | Location | Why |
+|---|---|---|---|
+| Configuration, CLI, progress, chunked NetCDF writers, post-processing | Python | `cgfd2d/config`, `__main__.py`, `solver/outputs.py`, `post/` | Control/I/O logic, low cost |
+| Grid/metric generation and import, coordinate export | Python (torch FP32) | `grid.py` | One-time setup |
+| Station/source localization, depth conversion, FD tables, source wavelets and injection coefficients | Python (torch FP32/NumPy-compatible scalar FP32) | `locate.py`, `fd.py`, `source.py` | One-time setup; keeps FP32 results identical to the reference |
+| Source/station JSON, `.md2grd` text reading and validation | Python | `io/source.py`, `io/station.py`, `io/media.py` | One-time file parsing |
+| Imported medium NetCDF reading (local slice + ghost symmetry) | Python (`netCDF4`, torch) | `io/netcdf.py` | One-time I/O |
+| Boundary coefficients (CFSPML profiles, ABLEXP masks, free-surface conversion matrices) | Python (torch/scalar FP32; MPI geometry reductions) | `boundary.py` | One-time setup |
+| GMB viscoelastic coefficient preparation | Python | `gmb.py` | Present for format compatibility; GPU solver rejects viscoelastic runs |
+| Time-step/RK-stage/chunk orchestration | Python | `solver/runner.py` (`run_rk_stage`, `run_time_step`, `run_simulation`) | Keeps the control flow in Python, same structure as CPU |
+| MPI halo transport (`MPI_Irecv`/`MPI_Isend` on device buffers) | C++ / CUDA-aware MPI | `src_cuda/solver_cuda.cu` | Device-to-device halo exchange without host staging; see below |
+| Medium container and per-point evaluation (`loc`/`har`/`ari`, formula media, Thomsen/Bond stiffness conversion) | C++/CUDA | `src_cuda/host/medium.cpp`, `src_cuda/host/media_dispatch.cpp`, bindings | Evaluated at every grid point |
+| Spatial stencils, free surface, CFSPML kernels, ABLEXP damping, source injection, RK updates, sampling | CUDA | `src_cuda/cuda/*.cu`, `src_cuda/solver_cuda.cu` | Called every RK stage/time step |
+| Halo slab pack/unpack and sample gathering | CUDA | `src_cuda/cuda/kernels_extra.cu` | Small kernels that read/write the persistent device wavefield |
+
+Prepared grid/metric/source inputs are assembled in Python
+(`cgfd2d/solver/inputs.py`) and passed to the extension once. Python builds
+boundary coefficient arrays in `boundary.py`; the extension stores them in
+its persistent `Simulation`/`Boundary` state. The `Simulation` object owns
+the GPU wavefields and exposes:
+
+- `metadata()`, `halo_plan()`
+- non-looping operators `.onestage(it, istage)`,
+  `.rk_combine(coef_a, coef_b, stage_kind)`, `.apply_ablexp()`,
+  `.zero_edge()`, `.rotate_levels()`, `.sample_step(it)`,
+  `.finish_chunk()`
+- halo helpers `.halo_begin()`, `.halo_send(stage_kind)`,
+  `.halo_finish(stage_kind)`, and host/device `halo_pack/unpack_x/z` helpers
+- `_debug_wavefield(...)` for tests
+
+`build_medium(inputs, params)` performs the expensive pointwise medium
+evaluation and stiffness conversion on the GPU. `Simulation(inputs, medium,
+params)` sets up the GPU problem once; Python's `solver/runner.py` performs
+every stage and time step by calling the operators above, exactly as it does
+for `_core` in `cgfd2d-cpu`.
+
+Sampling in `sample_step` gathers only station corners and receiver-line
+points into a compact device buffer on ordinary steps, then copies that small
+buffer to host. A full wavefield copy is made only on steps where a snapshot
+frame is actually due.
+
+### Why halo communication is in C++
+
+The process partition (`parallel.py`), process grid, and RK-stage timing are
+the same as in the CPU package. On the GPU, the wavefield lives persistently
+in device memory, so the periodic halo exchange moves slabs between device
+buffers:
+
+- `solver/distributed.py:HaloExchange` is a thin Python wrapper that calls
+  `sim.halo_begin`, `sim.halo_send`, and `sim.halo_finish`; the partition and
+  claim rules, metadata reductions, and output gathering remain in Python.
+- The C++/CUDA layer knows the local block layout and owns the wavefield
+  pointers, so pack/unpack kernels and `MPI_Irecv`/`MPI_Isend` operate on
+  device buffers directly. This avoids staging each halo slab through host
+  memory and keeps CUDA-aware MPI transfers asynchronous; doing the same
+  through Python would require exporting wavefield pointers and synchronizing
+  intermediate buffers at every stage.
+- The exchange order matches the CPU package: for each RK stage, receive
+  requests are posted before the stage update, followed by the x-face
+  exchange and then the z-face exchange. The z phase includes the updated x
+  ghost columns, which populates the corner ghost cells needed by bilinear
+  station interpolation. Requests are nonblocking: x-face receives are
+  posted before the stage update so transfers can overlap local computation,
+  and sends use `MPI_Isend` on the device halo buffers.
+- Device selection follows the process rank (`cudaSetDevice(rank)` when the
+  rank is a valid device index). `MPI_Init_thread` is called only when
+  `process_grid` has more than one process.
 
 ## Quick start
 
-Run a benchmark configuration:
+A complete runnable example is in `example/elastic_iso_cfspml_code_analytic/`:
 
 ```bash
-python3 -m cgfd2d benchmark/cases/b01_cart_cfspml_analytic_code/config.json --quiet
+python3 -m cgfd2d example/elastic_iso_cfspml_code_analytic/config.json
+python3 example/elastic_iso_cfspml_code_analytic/plot.py
 ```
 
-Run all 93 media cases serially:
+The example writes output to `example/elastic_iso_cfspml_code_analytic/output/`
+and creates `figure.png`. See `example/README.md` and
+[`docs/configuration.md`](docs/configuration.md) for the configuration schema,
+media input methods, boundary options, and source/station formats.
+
+CLI usage:
 
 ```bash
-python3 benchmark/run_phase2_cases.py
+python3 -m cgfd2d <config.json> [--verbose LEVEL]
 ```
 
-Outputs are written to the directory specified by `output_dir` in the JSON
-configuration (for benchmark cases, `benchmark/output/<case>/`).
+`--verbose LEVEL` controls progress output; the default is `1`. Errors return
+a non-zero exit status with a message on stderr.
 
-Post-processing example:
+## Configuration and input/output
 
-```python
-from cgfd2d.post import draw_media, draw_snap
-draw_media("benchmark/output/b01_cart_cfspml_analytic_code",
-           varnm="Vs", flag_print=1, output_path="Vs.png")
-draw_snap("benchmark/cases/b01_cart_cfspml_analytic_code/config.json",
-          "benchmark/output/b01_cart_cfspml_analytic_code",
-          varnm="Vx", ns=1, ne=5, savegif=1, save_dir=".")
+The JSON configuration schema, input formats, and output conventions are the
+same as `cgfd2d-cpu`; see [`docs/configuration.md`](docs/configuration.md)
+and [`docs/numerical_methods.md`](docs/numerical_methods.md).
+
+- Mediums: `acoustic_iso`, `elastic_iso`, `elastic_vti`, `elastic_aniso`;
+  input via `code`, `import`, or `grid`.
+- Boundaries: `cfspml`, `ablexp`, and `free` on the top side.
+- Sources and stations use JSON files; station traces and receiver-line
+  traces are NetCDF files (`<event>.stations.nc`, `<event>.<line>.nc`); no
+  SAC output is produced.
+- Each run writes `coord_px0_pz0.nc`, `metric_px0_pz0.nc`, and
+  `media_px0_pz0.nc` when the corresponding export flags are enabled, plus
+  snapshot files `<snapshot.name>.nc`.
+- Output timing follows the CPU package: the solver samples after each RK
+  step and boundary damping, so no `t=0` frame is written and the first sample
+  time is `t0 + dt` (snapshots) or `t0 + dt` (station/line traces).
+
+## MPI parallel runs
+
+Example command (OpenMPI 4.1.5 CUDA-aware):
+
+```bash
+mpirun -np 4 python3 -m cgfd2d config.json
 ```
 
-## Configuration reference
+The process split is configured in JSON with
+`parallel.process_grid = [npx, npz]` (for example `[2, 2]` for four
+processes); its product must equal the MPI process count. The partition
+rule, local block sizing, 3-cell ghost layers, source/station ownership, and
+x-then-z RK-stage exchange order match `cgfd2d-cpu`. Each process uses the
+GPU whose index equals its rank. Multi-process timings have not been measured
+on this machine with the CUDA-aware MPI path yet; the performance numbers
+below are for a single GPU.
 
-The solver reads a JSON configuration. Keys beginning with `#` are ignored as
-comments at any nesting level. Main sections:
+## Performance
 
-| Key | Meaning |
-|---|---|
-| `number_of_total_grid_points_x/z` | Physical grid dimensions `ni`, `nk` (required). |
-| `size_of_time_step` | Time step `dt` in seconds; negative values trigger stability-based estimation when `check_stability=1`. |
-| `number_of_time_steps` | Number of time steps; total sampled states are `number_of_time_steps + 1`. |
-| `time_window_length` | Time window used to derive `number_of_time_steps` or `dt`. |
-| `time_start` | Initial time `t0` (default 0). |
-| `check_stability` | 1 to estimate maximum stable `dt` and validate the chosen step. |
-| `boundary_x_left`, `boundary_x_right`, `boundary_z_bottom`, `boundary_z_top` | Boundary blocks: `cfspml` (`number_of_layers`, `alpha_max`, `beta_max`, `ref_vel`), `ablexp` (`number_of_layers`, `ref_vel`), or `free` (top only). |
-| `grid_generation_method` | `{"cartesian": {"origin": [x, z], "inteval": [dx, dz]}}` or `{"import": "dir"}` containing `coord_px0_pz0.nc`. |
-| `metric_calculation_method` | `{"calculate": 1}` or `{"import": "dir"}`. |
-| `is_export_grid`, `grid_export_dir` | Export coordinate/metric files when enabled. |
-| `is_export_metric` | Export metric file when enabled. |
-| `medium` | `type` (`acoustic_iso`, `elastic_iso`, `elastic_vti`, `elastic_aniso`), `input_way` (`code`, `import`, `infile_layer`, `infile_grid`), `import`, `infile_layer`, `infile_grid`, and `equivalent_medium_method` (`loc`, `har`, `ari`, `tti`). |
-| `is_export_media`, `media_export_dir` | Export discrete media components when enabled. |
-| `in_source_file` | Path to source file (`.src`). |
-| `in_station_file` | Path to station list (optional). |
-| `output_dir` | Output directory for snapshots and SAC files. |
-| `receiver_line` | List of line definitions with `name`, `grid_index_start: [i, k]` (1-based), `grid_index_incre: [di, dk]`, `grid_index_count`. |
-| `snapshot` | List of snapshot definitions with `name`, `grid_index_start` (1-based), `grid_index_count`, `grid_index_incre`, `time_index_start`, `time_index_incre`, `save_velocity`, `save_stress`, `save_strain`. |
+The large benchmark case
+`benchmark/cases_large/large_cart_5000x3000/config.json` uses a 5000 x 3000
+Cartesian grid (origin `[0, -29990]`, spacing 10 m, `dt = 0.002 s`,
+5001 steps, CFSPML sides with a free top surface, one source, five stations,
+two receiver lines, and one velocity snapshot). It has no reference output
+and is used only for single-GPU timing and GPU memory measurements.
 
-For GPU compatibility, `receiver_line` and `snapshot` `grid_index_start`
-values are interpreted as 1-based and converted internally to 0-based grid
-indices.
+Measured on the available A40 GPU (`CUDA_VISIBLE_DEVICES=3`, single process):
 
-## Input and output formats
+| Version | Wall time (s) | Solve time (s) | Peak GPU memory (MiB) | Peak RSS (MiB) |
+|---|---:|---:|---:|---:|
+| This version (Python loop, `cgfd2d-cuda`) | 121.390 | 114.134 | 1934 | 2591.3 |
+| Original CUDA program (`gpu-CGFD2D-elastic`, standalone C++) | 119.355 | 116.000 | 1934 | 1855.0 |
 
-### Inputs
-
-- **Source `.src`**: event name, number of sources, source-time-function
-  mode (`0` analytic or `1` discrete), component/mechanism type, coordinate/
-  depth flags, source positions, wavelet/coeffs or discrete samples, and
-  force/moment values.
-- **Station list**: number of stations followed by
-  `name is_coord is_depth x z` entries.
-- **Layer media `.md2lay`**: media type name, number of interfaces `NI`, and
-  per-interface point data `x elevation prop prop_grad prop_pow ...`.
-- **Grid media `.md2grd`**: media type name, number of layers `NL`, layer
-  vertical counts `NGz`, `NX MINX DX`, and per-surface grid rows with
-  `elevation` followed by media fields.
-- **NetCDF import**: `coord_px0_pz0.nc` (`x`, `z`),
-  `metric_px0_pz0.nc` (`jac`, `xi_x`, `xi_z`, `zeta_x`, `zeta_z`), and
-  `media_px0_pz0.nc` (component variables for the selected media type).
-- **Grid import**: coordinates for curvilinear grids are supplied as
-  `coord_px0_pz0.nc` (dimensions `(k, i)` with attribute
-  `count_of_physical_points = [ni, nk]`); an example is under
-  `example/grid_import/`.
-
-### Outputs
-
-Each run writes to `output_dir`:
-
-- `coord_px0_pz0.nc` and `metric_px0_pz0.nc` when export flags are enabled.
-- `media_px0_pz0.nc` when media export is enabled.
-- `<snapshot.name>.nc` with dimensions `(time, k, i)`, variable `time`
-  (actual saved times in seconds), and requested velocity/stress/snapshot
-  strain variables.
-- Station SAC files `<evt>.<station>.<component>.sac` and receiver-line SAC
-  files `<evt>.<line>.no<record>.<component>.sac` (components include `Vx`,
-  `Vz`, stress components or `P`; `Exx/Ezz/Exz` are written for elastic
-  isotropic station traces).
-
-Output time convention: the solver samples after each RK step and boundary
-damping. No `t=0` state is written. Snapshot times start at `dt` (saved time
-`t_end = (it + 1)*dt + t0`), and SAC traces contain `nt_total =
-number_of_time_steps + 1` samples corresponding to states after time steps
-`1..nt_total`; sample index 0 is the state after the first time step. SAC
-headers follow `delta = dt`, `b = 0`, `e = delta*(npts - 1)`.
+The large-case output was also compared numerically against the original
+program's output with the same FP32 criteria as the 102-case benchmark:
+overall PASS, worst `max_abs/max|ref| = 2.455974e-05`, worst `rel_L2 =
+7.044458e-06` (station/line traces aligned by offset 2; snapshot field
+variables are structurally checked and N/A because the reference saves
+pre-step frames while this version saves post-step frames). The original
+program cannot be run with the CPU JSON configuration directly, so the
+reference run was produced with an equivalent input converted for the
+original program and its output was compared with `tests/compare_baselines.py`.
 
 ## Tests and validation
 
-Run unit tests serially:
+Run the unit tests serially:
 
 ```bash
 MPLBACKEND=Agg python3 -m unittest discover -s tests -p 'test_*.py' -v
 ```
 
-The suite contains 37 unit, smoke, and post-processing tests, including
-checks that no `t=0` snapshot is written, snapshot times start at `dt`,
-SAC sample counts and header/first-step conventions are correct, and all
-supported media types run end-to-end.
+The suite has 91 tests (1 skipped: the MPI corner test is enabled only with
+`CGFD2D_RUN_MPI_TESTS=1`) covering configuration, grid/metric localization,
+CSR/stencil operators, the Python time loop, Python preprocessing, media
+evaluation, output contracts, and post-processing.
 
-Benchmark verification compares output directories with
-`tests/compare_baselines.py`, reporting per-component
-`max_abs / max|ref|` and relative L2 `||err||_2 / ||ref||_2` with target
-`<= 5e-5` and upper limit `<= 1e-4`:
+### Comparison with the old CUDA baseline
 
-```bash
-python3 tests/compare_baselines.py --all \
-    --ref-root /data/lihl/code/gpu-CGFD2D-elastic/benchmark/gpu_baseline \
-    --new-root benchmark/output \
-    --report benchmark/COMPARISON.md
+The 102 benchmark configurations in `benchmark/cases/` are the same cases
+used for the original CUDA baseline (`07c56c4`). Three cases that used the
+removed `tti` equivalent-medium method are no longer valid under the CPU
+configuration schema and are skipped:
+
+- `p2_aniso_grid_iso_tti_ablexp_analytic`
+- `p2_aniso_layer_iso_tti_ablexp_analytic`
+- `p2_aniso_layer_vti_tti_ablexp_analytic`
+
+The remaining 99 serial outputs are bitwise identical to the saved
+`07c56c4` outputs (all static files, snapshots, station traces, and receiver
+line traces):
+
+```text
+baseline_cases=102 compared=99 bitwise_ok=99 failed=3
 ```
 
-The repository contains 102 benchmark cases: 9 elastic isotropic `b01`-`b09`
-cases and 93 media `p2_*` cases covering `acoustic_iso`,
-`elastic_vti`, and `elastic_aniso` across code/import/layer/grid media,
-equivalent methods, boundaries, and sources. All 102 cases pass structural
-checks and the FP32 criteria; elastic isotropic worst errors are
-`max_abs/max|ref| = 3.588474e-05` and `rel_L2 = 1.767434e-05`; media
-per-medium worst errors are:
+### Comparison with the GPU reference baseline
+
+Run all supported cases serially and compare against the precomputed
+`gpu-CGFD2D-elastic/benchmark/gpu_baseline` references:
+
+```bash
+python3 benchmark/run_all_cases.py
+python3 tests/compare_baselines.py --all --allow-missing \
+    --ref-root /data/lihl/code/gpu-CGFD2D-elastic/benchmark/gpu_baseline \
+    --new-root benchmark/output --report benchmark/COMPARISON.md
+```
+
+All 99 supported cases pass with FP32 target `5e-5` and upper limit `1e-4`.
+The worst compared errors are `max_abs/max|ref| = 3.588474e-05` and
+`rel_L2 = 1.767434e-05` (elastic isotropic b01/b02/b07/b08); by medium:
 
 | Medium | Cases | Worst max_abs/max|ref| | Worst rel_L2 | Failed |
-|---|---|---|---|---|
-| `acoustic_iso` | 22 | 4.124528e-06 | 1.650663e-06 | 0 |
-| `elastic_vti` | 28 | 6.740574e-06 | 3.859172e-06 | 0 |
-| `elastic_aniso` | 43 | 6.277926e-06 | 3.596506e-06 | 0 |
+|---|---:|---:|---:|---:|
+| acoustic_iso | 22 | 4.124528e-06 | 1.650663e-06 | 0 |
+| elastic_vti | 28 | 6.740574e-06 | 3.859172e-06 | 0 |
+| elastic_aniso | 40 | 6.277926e-06 | 2.859005e-06 | 0 |
 
-The comparison aligns SAC candidate sample `k` with reference sample `k+2`
-over the common `N-2` overlap, and shifts reference snapshot `time` by `+dt`;
-snapshot field variables are structurally checked and marked N/A because the
-reference frames and candidate frames save states separated by two time
-steps while the snapshot stride is larger than the alignment shift. Full
-details and per-component results are in `benchmark/COMPARISON.md`.
+The comparison aligns candidate trace sample `k` with reference sample
+`k + 2`, aligns snapshot `time` by `+dt`, and treats snapshot field
+variables as structural/N/A (pre-step vs post-step sampling; stride makes
+fields not index-alignable). Full per-case results are in
+`benchmark/COMPARISON.md`.
 
-## Unsupported features
+### Comparison with the CPU package
 
-- `elastic_viscoelastic_iso` (Graves Qs / GMB): no attenuation kernels are
-  implemented in the CUDA solver; viscoelastic configurations are rejected.
-- Snapshot `save_strain` for non-elastic-isotropic media: strain is computed
-  only for `elastic_iso`; acoustic `Eii` snapshot output is not implemented
-  and VTI/anisotropic snapshot strain is not implemented.
-- Direct anisotropic layer/grid inputs with
-  `equivalent_medium_method="tti"`: no-op/unimplemented.
-- `elastic_vti` media type with `equivalent_medium_method="tti"`: rejected.
-- `elastic_aniso` with VTI grid input and
-  `equivalent_medium_method="tti"`: rejected/unsupported.
-- Binary media input (`medium.input_way="binfile"`): not implemented in
-  `cgfd2d-cuda`.
+Sixty-three of the 67 CPU benchmark configurations have compatible media and
+were run with this GPU package; the remaining four
+(`p2_visco_gmb_ablexp`, `p2_visco_gmb_code`, `p2_visco_gmb_import`,
+`p2_visco_graves_code`) are viscoelastic and are rejected because no
+viscoelastic kernels are implemented. Errors against the CPU package outputs
+are recorded for information only (no pass threshold) in
+`benchmark/CPU_COMPARISON.md`: across the 63 cases the worst per-variable
+`max_abs/max|ref|` is `3.307090e-01` and worst `rel_L2` is `2.791500e-01`,
+both on the nearly zero `Txz` component of the vertical receiver line in
+`p2_vti_code` / `p2_aniso_code`; absolute errors remain small.
 
 ## Repository layout
 
 ```text
 cgfd2d/                 Python package
-  config.py             configuration parsing/validation
-  solver.py             setup, solver invocation, and output writing
-  io_netcdf.py          NetCDF input/output
-  media_io.py           .md2lay/.md2grd parsers
-  source_io.py          .src parser
-  sac.py                SAC writer/reader
+  config/               configuration schema and validation
+  grid.py, locate.py    grid/metric setup and coordinate localization
+  source.py, boundary.py, gmb.py
+  io/                   JSON, .md2grd, and NetCDF I/O
+  solver/               preprocessing, Python time loop, distributed helpers, writers
+  parallel.py           MPI process partition rules
   post/                 gather/plot helpers
+  prepare_medium.py     standalone .md2lay/.bin -> .md2grd converter
+  prepare_physical_coordinates.py
 src_cuda/
-  include/              host C++ headers
-  host/                 grid/metric/media/source/boundary setup
+  include/              extension/declaration headers
+  host/                 C++ medium/grid/boundary helpers used by the extension
+  bindings/             pybind11 tensor and parameter converters
   cuda/                 CUDA kernels and device headers
-  solver_cuda.cu        CUDA time-stepping driver
-  pybind_module.cpp     pybind11 module
-tests/                  unit tests and comparison tool
-benchmark/              cases, assets, reference baselines, comparison report
-example/                example grid/config files
+  solver_cuda.cu        persistent GPU Simulation object, operators, C++ MPI halo exchange
+  pybind_module.cpp     `cgfd2d._cuda` pybind11 module
+tests/                  unit tests and baseline comparison tool
+benchmark/              cases, assets, comparison reports
+docs/                   configuration and numerical method references
+example/                single runnable example
 ```

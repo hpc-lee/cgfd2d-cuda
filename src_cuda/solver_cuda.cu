@@ -52,6 +52,8 @@ extern void halo_unpack_z_apply_device(float* w, int ncmp, int nx, int nz,
                                        size_t siz_iz, size_t siz_icmp,
                                        const float* low, const float* high,
                                        int has_low, int has_high);
+extern void gather_sample_apply_device(const float* w, const int* idx,
+                                       float* out, size_t total);
 
 namespace cgfd2d {
 
@@ -174,6 +176,10 @@ struct Simulation::Impl {
   float* w_rhs_d = nullptr;
   float* w_end_d = nullptr;
   std::vector<float> w_end_host;
+  std::vector<int> sample_raw_index;
+  std::vector<float> sample_raw_host;
+  int* sample_index_d = nullptr;
+  float* sample_raw_d = nullptr;
 
   bool halo_active_mpi = false;
   size_t halo_xcount = 0;
@@ -331,6 +337,41 @@ struct Simulation::Impl {
       }
       lines.push_back(std::move(line));
       local_line_samples.push_back(std::move(local));
+    }
+
+    //----------------------------------------------------------------------
+    // Compact sample index list (receiver corners and line points)
+    //----------------------------------------------------------------------
+    sample_raw_index.clear();
+    for (size_t ir = 0; ir < owned_receiver_indices.size(); ir++) {
+      const ReceiverInfo& r =
+          receivers[static_cast<size_t>(owned_receiver_indices[ir])];
+      for (int icmp = 0; icmp < ncmp; icmp++) {
+        size_t base = static_cast<size_t>(icmp) * siz_icmp;
+        for (int q = 0; q < 4; q++) {
+          sample_raw_index.push_back(
+              static_cast<int>(base + static_cast<size_t>(r.indx1d[q])));
+        }
+      }
+    }
+    for (size_t ln = 0; ln < local_line_samples.size(); ln++) {
+      for (const auto& sample : local_line_samples[ln]) {
+        for (int icmp = 0; icmp < ncmp; icmp++) {
+          sample_raw_index.push_back(static_cast<int>(
+              static_cast<size_t>(icmp) * siz_icmp +
+              static_cast<size_t>(sample.iptr)));
+        }
+      }
+    }
+    sample_raw_host.resize(sample_raw_index.size(), 0.0f);
+    if (!sample_raw_index.empty()) {
+      CUDACHECK(cudaMalloc(&sample_index_d,
+                           sample_raw_index.size() * sizeof(int)));
+      CUDACHECK(cudaMemcpy(sample_index_d, sample_raw_index.data(),
+                           sample_raw_index.size() * sizeof(int),
+                           cudaMemcpyHostToDevice));
+      CUDACHECK(cudaMalloc(&sample_raw_d,
+                           sample_raw_host.size() * sizeof(float)));
     }
 
     //----------------------------------------------------------------------
@@ -651,6 +692,8 @@ struct Simulation::Impl {
   }
 
   ~Impl() {
+    if (sample_index_d) cudaFree(sample_index_d);
+    if (sample_raw_d) cudaFree(sample_raw_d);
     if (halo_active_mpi) {
       for (int i = 0; i < 2; i++) {
         if (halo_send_x[i]) cudaFree(halo_send_x[i]);
@@ -936,13 +979,40 @@ struct Simulation::Impl {
     float t_cur = it * dt + t0;
     float t_end = t_cur + dt;
     chunk.times.push_back(t_end);
-    cudaError_t copy_err = cudaMemcpy(w_end_host.data(), w_end_d,
-                                      siz_ilevel * sizeof(float),
-                                      cudaMemcpyDeviceToHost);
-    CUDACHECK(copy_err);
-    const float* w_end = w_end_host.data();
+    bool need_snapshot = false;
+    for (const auto& snap : snapshots) {
+      if (it >= snap.it1) {
+        int snap_it_mod = (it - snap.it1) % snap.dit;
+        int snap_it_num = (it - snap.it1) / snap.dit;
+        int snap_steps = (nt_total - snap.it1) / snap.dit;
+        if (snap_it_num <= snap_steps && snap_it_mod == 0) {
+          need_snapshot = true;
+          break;
+        }
+      }
+    }
+    if (need_snapshot) {
+      cudaError_t copy_err = cudaMemcpy(w_end_host.data(), w_end_d,
+                                        siz_ilevel * sizeof(float),
+                                        cudaMemcpyDeviceToHost);
+      CUDACHECK(copy_err);
+      for (size_t k = 0; k < sample_raw_index.size(); k++) {
+        sample_raw_host[k] =
+            w_end_host[static_cast<size_t>(sample_raw_index[k])];
+      }
+    } else if (!sample_raw_index.empty()) {
+      gather_sample_apply_device(w_end_d, sample_index_d, sample_raw_d,
+                                 sample_raw_index.size());
+      CUDACHECK(cudaStreamSynchronize(0));
+      cudaError_t copy_err =
+          cudaMemcpy(sample_raw_host.data(), sample_raw_d,
+                     sample_raw_host.size() * sizeof(float),
+                     cudaMemcpyDeviceToHost);
+      CUDACHECK(copy_err);
+    }
 
     // Receiver sampling (locally owned stations only).
+    size_t raw = 0;
     for (size_t ir = 0; ir < owned_receiver_indices.size(); ir++) {
       const ReceiverInfo& r =
           receivers[static_cast<size_t>(owned_receiver_indices[ir])];
@@ -952,12 +1022,15 @@ struct Simulation::Impl {
       float Lz1 = 1.0f - Lz2;
       for (int icmp = 0; icmp < ncmp; icmp++) {
         size_t out_idx = (ir * ncmp + icmp) * cap + local;
-        size_t iptr_cmp = static_cast<size_t>(icmp) * siz_icmp;
+        float s0 = sample_raw_host[raw++];
+        float s1 = sample_raw_host[raw++];
+        float s2 = sample_raw_host[raw++];
+        float s3 = sample_raw_host[raw++];
         chunk.receivers[out_idx] =
-            w_end[iptr_cmp + r.indx1d[0]] * Lx1 * Lz1 +
-            w_end[iptr_cmp + r.indx1d[1]] * Lx2 * Lz1 +
-            w_end[iptr_cmp + r.indx1d[2]] * Lx1 * Lz2 +
-            w_end[iptr_cmp + r.indx1d[3]] * Lx2 * Lz2;
+            s0 * Lx1 * Lz1 +
+            s1 * Lx2 * Lz1 +
+            s2 * Lx1 * Lz2 +
+            s3 * Lx2 * Lz2;
       }
     }
 
@@ -966,14 +1039,13 @@ struct Simulation::Impl {
       const auto& samples = local_line_samples[ln];
       std::vector<float>& dst = chunk.lines[ln];
       for (size_t ir = 0; ir < samples.size(); ir++) {
-        int iptr = samples[ir].iptr;
         for (int icmp = 0; icmp < ncmp; icmp++) {
           size_t out_idx = (ir * ncmp + icmp) * cap + local;
-          dst[out_idx] =
-              w_end[static_cast<size_t>(icmp) * siz_icmp + iptr];
+          dst[out_idx] = sample_raw_host[raw++];
         }
       }
     }
+    const float* w_end = w_end_host.data();
 
     // Snapshots (local intersection block only).
     for (size_t sn = 0; sn < snapshots.size(); sn++) {

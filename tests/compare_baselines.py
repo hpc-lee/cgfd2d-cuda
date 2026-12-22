@@ -215,13 +215,22 @@ def _sac_group_and_component(filename: str):
     return group, comp
 
 
+def _read_sac_data(path: str) -> np.ndarray:
+    with open(path, "rb") as f:
+        raw = f.read()
+    return np.frombuffer(raw[632:], dtype="<f4").copy()
+
+
+def _decode_station_names(ds) -> list:
+    return [
+        row.tobytes().decode("utf-8").rstrip("\x00 ")
+        for row in np.asarray(ds["station_name"][:])
+    ]
+
+
 def _compare_sac_files(ref_dir: str, new_dir: str,
                        offset: int = DEFAULT_SAC_OFFSET):
-    """Compare SAC files grouped by station/line/component with index offset.
-
-    Candidate sample k is compared with reference sample k + offset over the
-    common overlap; headers are compared directly.
-    """
+    """Compare reference SAC traces with candidate station/line NetCDF."""
     if offset < 0:
         raise ValueError("SAC index offset must be non-negative")
     issues = []
@@ -237,73 +246,113 @@ def _compare_sac_files(ref_dir: str, new_dir: str,
     sac_ref = sorted(
         os.path.basename(p) for p in glob.glob(os.path.join(ref_dir, "*.sac"))
     )
-    sac_new = sorted(
-        os.path.basename(p) for p in glob.glob(os.path.join(new_dir, "*.sac"))
-    )
-    if sac_ref != sac_new:
-        missing = sorted(set(sac_ref) - set(sac_new))
-        extra = sorted(set(sac_new) - set(sac_ref))
-        issues.append(
-            f"SAC file set differs: missing={missing[:5]} extra={extra[:5]}"
-        )
-
+    station_cache = {}
+    line_cache = {}
     groups = {}
     for fn in sac_ref:
         group, comp = _sac_group_and_component(fn)
         if group is None:
             continue
-        groups.setdefault((group, comp), {"ref": [], "new": []})
-        groups[(group, comp)]["ref"].append(fn)
-        if fn in sac_new:
-            groups[(group, comp)]["new"].append(fn)
+        groups.setdefault((group, comp), []).append(fn)
 
-    header_diff_files = 0
+    def open_station_nc(event):
+        if event not in station_cache:
+            path = os.path.join(new_dir, f"{event}.stations.nc")
+            station_cache[event] = path if os.path.exists(path) else None
+        return station_cache[event]
+
+    def open_line_nc(event, line):
+        key = (event, line)
+        if key not in line_cache:
+            path = os.path.join(new_dir, f"{event}.{line}.nc")
+            line_cache[key] = path if os.path.exists(path) else None
+        return line_cache[key]
+
     for group in ("station", "line"):
         comps = sorted({c for (g, c) in groups if g == group})
         for comp in comps:
-            info = groups[(group, comp)]
             stats = Stats()
             structural_ok = True
             notes = []
-            if len(info["ref"]) != len(info["new"]):
-                structural_ok = False
-                notes.append("missing files")
-            for fn in sorted(info["ref"]):
-                new_path = os.path.join(new_dir, fn)
-                if not os.path.exists(new_path):
-                    structural_ok = False
-                    continue
-                with open(os.path.join(ref_dir, fn), "rb") as f:
-                    ba = f.read()
-                with open(new_path, "rb") as f:
-                    bb = f.read()
-                if len(ba) != len(bb):
-                    structural_ok = False
-                    notes.append(f"{fn}: length differs")
-                    continue
-                if ba[:632] != bb[:632]:
-                    structural_ok = False
-                    header_diff_files += 1
-                    notes.append(f"{fn}: header differs")
-                da = np.frombuffer(ba[632:], dtype="<f4")
-                db = np.frombuffer(bb[632:], dtype="<f4")
-                if da.size != db.size:
-                    structural_ok = False
-                    continue
-                if da.size <= offset:
+            for fn in sorted(groups[(group, comp)]):
+                base = fn[:-4]
+                parts = base.split(".")
+                ref = _read_sac_data(os.path.join(ref_dir, fn))
+                if group == "station":
+                    station = parts[-2]
+                    event = ".".join(parts[:-2])
+                    nc_path = open_station_nc(event)
+                    if nc_path is None:
+                        structural_ok = False
+                        notes.append(f"missing station NetCDF for event {event}")
+                        continue
+                    with Dataset(nc_path, "r") as ds:
+                        if comp not in ds.variables:
+                            structural_ok = False
+                            notes.append(f"missing station variable {comp}")
+                            continue
+                        names = _decode_station_names(ds)
+                        if station not in names:
+                            structural_ok = False
+                            notes.append(f"missing station {station}")
+                            continue
+                        idx = names.index(station)
+                        new = np.asarray(
+                            ds.variables[comp][:, idx], dtype=np.float32
+                        )
+                else:
+                    m = next((re.match(r"^no(\d+)$", x) for x in parts[:-1]
+                              if re.match(r"^no(\d+)$", x)), None)
+                    if m is None:
+                        structural_ok = False
+                        notes.append(f"{fn}: cannot parse line sequence")
+                        continue
+                    event = parts[0]
+                    pos = next(i for i, x in enumerate(parts[:-1])
+                               if re.match(r"^no\d+$", x))
+                    line_name = ".".join(parts[1:pos])
+                    seq = int(m.group(1))
+                    nc_path = open_line_nc(event, line_name)
+                    if nc_path is None:
+                        structural_ok = False
+                        notes.append(f"missing line NetCDF {event}.{line_name}.nc")
+                        continue
+                    with Dataset(nc_path, "r") as ds:
+                        if comp not in ds.variables:
+                            structural_ok = False
+                            notes.append(f"missing line variable {comp}")
+                            continue
+                        seqs = [int(v) for v in np.asarray(ds["seq"][:])]
+                        if seq not in seqs:
+                            structural_ok = False
+                            notes.append(
+                                f"{line_name}: missing seq {seq}"
+                            )
+                            continue
+                        idx = seqs.index(seq)
+                        new = np.asarray(
+                            ds.variables[comp][:, idx], dtype=np.float32
+                        )
+                if ref.shape != new.shape:
                     structural_ok = False
                     notes.append(
-                        f"{fn}: too few samples ({da.size}) for offset {offset}"
+                        f"{fn}: shape {new.shape} != {ref.shape}"
                     )
                     continue
-                common = da.size - offset
+                if ref.size <= offset:
+                    structural_ok = False
+                    notes.append(
+                        f"{fn}: too few samples ({ref.size}) for offset {offset}"
+                    )
+                    continue
+                common = ref.size - offset
                 stats.add_array(
-                    da[offset:offset + common].reshape(-1, 1),
-                    db[:common].reshape(-1, 1),
+                    ref[offset:offset + common].reshape(-1, 1),
+                    new[:common].reshape(-1, 1),
                 )
                 alignment["files"] += 1
                 if alignment["samples_per_file"] is None:
-                    alignment["samples_per_file"] = int(da.size)
+                    alignment["samples_per_file"] = int(ref.size)
                     alignment["samples_compared_per_file"] = int(common)
             if notes:
                 issues.extend(notes)
@@ -315,8 +364,7 @@ def _compare_sac_files(ref_dir: str, new_dir: str,
                 "na": False,
                 "na_reason": "",
             })
-    return issues, rows, header_diff_files, alignment
-
+    return issues, rows, 0, alignment
 
 def _infer_dt(case_name: str, new_dir: str, ref_dir: str):
     """Find dt from the benchmark config, falling back to SAC header delta."""
@@ -328,6 +376,8 @@ def _infer_dt(case_name: str, new_dir: str, ref_dir: str):
             import json as _json
             with open(cfg_path, "r", encoding="utf-8") as f:
                 cfg = _json.load(f)
+            if "time" in cfg and "dt" in cfg["time"]:
+                return float(np.float32(cfg["time"]["dt"]))
             if "size_of_time_step" in cfg:
                 return float(np.float32(cfg["size_of_time_step"]))
         except (OSError, ValueError):
@@ -354,9 +404,17 @@ def compare_case_dirs(ref_dir: str, new_dir: str,
     nc_ref = sorted(
         os.path.basename(p) for p in glob.glob(os.path.join(ref_dir, "*.nc"))
     )
-    nc_new = sorted(
+    all_new_nc = sorted(
         os.path.basename(p) for p in glob.glob(os.path.join(new_dir, "*.nc"))
     )
+    nc_new = []
+    for fn in all_new_nc:
+        if fn.endswith(".stations.nc"):
+            continue
+        with Dataset(os.path.join(new_dir, fn), "r") as ds:
+            if "record" in ds.dimensions and "seq" in ds.variables:
+                continue
+        nc_new.append(fn)
     if nc_ref != nc_new:
         nc_issues.append(
             f"file set differs: missing={sorted(set(nc_ref)-set(nc_new))} "
@@ -486,9 +544,9 @@ def write_markdown_report(results, path: str, ref_root: str, new_root: str,
         "Values > upper limit are FAIL."
     )
     lines.append(
-        "- SAC components are aggregated over all station files "
-        "(`SAC station: <cmp>`) and all receiver-line files "
-        "(`SAC line: <cmp>`) of the case; NetCDF rows are per variable."
+        "- Reference SAC traces are compared with candidate station/line "
+        "NetCDF variables, aggregated per component (`SAC station: <cmp>`, "
+        "`SAC line: <cmp>`); geometry/snapshot NetCDF rows are per variable."
     )
     lines.append("- All numbers below are computed by "
                  "`tests/compare_baselines.py` from the actual output files.")
@@ -518,9 +576,8 @@ def write_markdown_report(results, path: str, ref_root: str, new_root: str,
         f"`{DEFAULT_SAC_OFFSET}`). Only the common overlap of `N - "
         f"{DEFAULT_SAC_OFFSET}` samples is used for numeric error; the "
         f"reference's first {DEFAULT_SAC_OFFSET} samples and the candidate's "
-        f"last {DEFAULT_SAC_OFFSET} samples are unpaired and excluded. SAC "
-        "headers (`npts`, `delta`, `b`, `e`, etc.) are compared directly "
-        "and are identical."
+        f"last {DEFAULT_SAC_OFFSET} samples are unpaired and excluded. "
+        "Candidate station and line traces are stored as NetCDF variables."
     )
     lines.append(
         "- **Snapshot time alignment:** candidate `time` equals reference "
@@ -766,6 +823,10 @@ def main(argv=None) -> int:
     )
     parser.add_argument("--quiet", action="store_true")
     parser.add_argument(
+        "--allow-missing", action="store_true",
+        help="Skip cases without candidate output directories",
+    )
+    parser.add_argument(
         "--sac-offset", type=int, default=DEFAULT_SAC_OFFSET,
         help="Compare candidate SAC sample k with reference sample k+offset "
              f"(default {DEFAULT_SAC_OFFSET})",
@@ -788,6 +849,9 @@ def main(argv=None) -> int:
             ref_dir = _resolve_ref_dir(args.ref_root, case)
             new_dir = os.path.join(args.new_root, case)
             if not os.path.isdir(new_dir):
+                if args.allow_missing:
+                    print(f"== {case}: SKIP - missing candidate directory {new_dir}")
+                    continue
                 print(f"== {case}: FAIL - missing candidate directory {new_dir}")
                 all_ok = False
                 continue

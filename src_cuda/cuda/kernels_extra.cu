@@ -218,3 +218,18 @@ void halo_unpack_z_apply_device(float* w, int ncmp, int nx, int nz,
   halo_unpack_z_gpu<<<grid, block>>>(w, ncmp, nx, nz, siz_iz, siz_icmp,
                                      low, high, has_low, has_high);
 }
+
+__global__ void
+gather_sample_gpu(const float* w, const int* idx, float* out, size_t total) {
+  size_t i = static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+  if (i >= total) return;
+  out[i] = w[static_cast<size_t>(idx[i])];
+}
+
+void gather_sample_apply_device(const float* w, const int* idx, float* out,
+                                size_t total) {
+  if (total == 0) return;
+  dim3 block(256);
+  dim3 grid((total + block.x - 1) / block.x);
+  gather_sample_gpu<<<grid, block>>>(w, idx, out, total);
+}

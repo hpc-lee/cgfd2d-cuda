@@ -1,12 +1,12 @@
 # Numerical Comparison (cgfd2d-cuda vs Reference GPU Outputs)
 
-- Generated: 2026-12-21 02:18:13 UTC
+- Generated: 2026-12-22 16:46:52 UTC
 - Reference root: `/data/lihl/code/gpu-CGFD2D-elastic/benchmark/gpu_baseline`
 - Candidate root: `benchmark/output`
 - Precision: FP32 single precision end-to-end
 - Error measures per component: `max_abs/max|ref|` = max|new-ref| / max|ref|; `rel_L2` = ||new-ref||_2 / ||ref||_2
 - Acceptance criteria: target <= 5e-05, upper limit <= 1e-04 (both measures). Values > upper limit are FAIL.
-- SAC components are aggregated over all station files (`SAC station: <cmp>`) and all receiver-line files (`SAC line: <cmp>`) of the case; NetCDF rows are per variable.
+- Reference SAC traces are compared with candidate station/line NetCDF variables, aggregated per component (`SAC station: <cmp>`, `SAC line: <cmp>`); geometry/snapshot NetCDF rows are per variable.
 - All numbers below are computed by `tests/compare_baselines.py` from the actual output files.
 
 ## Output convention and index alignment
@@ -15,7 +15,7 @@ The solver (`cgfd2d-cuda`) samples outputs **after** the RK stages and ABLEXP da
 
 The precomputed reference outputs use pre-time-step sampling: a reference SAC trace of length `N` contains `[S0, S0, S1, ..., S_{N-2}]` (two leading zero/initial `t=0` samples; the final two states are absent), and reference snapshot frames contain pre-RK states at times `it*dt`.
 
-- **SAC index alignment:** candidate sample `k` is compared with reference sample `k + 2` (offset = `2`). Only the common overlap of `N - 2` samples is used for numeric error; the reference's first 2 samples and the candidate's last 2 samples are unpaired and excluded. SAC headers (`npts`, `delta`, `b`, `e`, etc.) are compared directly and are identical.
+- **SAC index alignment:** candidate sample `k` is compared with reference sample `k + 2` (offset = `2`). Only the common overlap of `N - 2` samples is used for numeric error; the reference's first 2 samples and the candidate's last 2 samples are unpaired and excluded. Candidate station and line traces are stored as NetCDF variables.
 - **Snapshot time alignment:** candidate `time` equals reference `time + dt` at the same frame index (`dt` is taken from each case config). The reference time array is shifted by `+dt` before computing the time error; the first saved time is `dt` instead of `0`.
 - **Snapshot field variables:** reference frames save pre-RK states `[S0, S_{stride-1}, ...]`; the candidate output saves post-step states `[S1, S_{stride+1}, ...]`. The saved states differ by two simulation steps while the snapshot stride is much larger than 2, so no constant frame-index offset maps reference snapshot frames to candidate frames. Snapshot field variables are therefore checked for structure (file set, dimensions, variable names, shapes, dtypes, attributes) and marked **N/A** for numeric comparison against the unchanged reference; they are excluded from the threshold columns. No threshold is relaxed for any compared component.
 - **SAC alignment used below:** offset = 2, `candidate[k]` vs `reference[k+2]` over the common overlap (`N-offset` samples per file).
@@ -67,7 +67,6 @@ The precomputed reference outputs use pre-time-step sampling: a reference SAC tr
 | p2_aniso_grid_iso_ari_cfspml_discrete | 25 | 5 | 2.625384e-06 | 1.950108e-06 | PASS | PASS |
 | p2_aniso_grid_iso_har_ablexp_discrete | 25 | 5 | 4.151453e-06 | 2.314390e-06 | PASS | PASS |
 | p2_aniso_grid_iso_loc_cfspml_analytic | 25 | 5 | 2.805191e-06 | 2.232018e-06 | PASS | PASS |
-| p2_aniso_grid_iso_tti_ablexp_analytic | 25 | 5 | 4.848827e-06 | 2.172013e-06 | PASS | PASS |
 | p2_aniso_grid_tti_bond_ari_cfspml_analytic | 25 | 5 | 2.532951e-06 | 1.705489e-06 | PASS | PASS |
 | p2_aniso_grid_tti_bond_har_ablexp_analytic | 25 | 5 | 2.506854e-06 | 1.263336e-06 | PASS | PASS |
 | p2_aniso_grid_tti_bond_loc_cfspml_discrete | 25 | 5 | 2.066598e-06 | 1.390042e-06 | PASS | PASS |
@@ -87,7 +86,6 @@ The precomputed reference outputs use pre-time-step sampling: a reference SAC tr
 | p2_aniso_layer_iso_ari_cfspml_discrete | 25 | 5 | 2.715813e-06 | 1.886551e-06 | PASS | PASS |
 | p2_aniso_layer_iso_har_ablexp_discrete | 25 | 5 | 3.107449e-06 | 1.849931e-06 | PASS | PASS |
 | p2_aniso_layer_iso_loc_cfspml_analytic | 25 | 5 | 1.933058e-06 | 1.480559e-06 | PASS | PASS |
-| p2_aniso_layer_iso_tti_ablexp_analytic | 25 | 5 | 5.768201e-06 | 3.596506e-06 | PASS | PASS |
 | p2_aniso_layer_tti_bond_ari_cfspml_analytic | 25 | 5 | 2.361359e-06 | 1.433859e-06 | PASS | PASS |
 | p2_aniso_layer_tti_bond_har_ablexp_analytic | 25 | 5 | 2.002546e-06 | 1.168874e-06 | PASS | PASS |
 | p2_aniso_layer_tti_bond_loc_cfspml_discrete | 25 | 5 | 2.346681e-06 | 1.784031e-06 | PASS | PASS |
@@ -97,7 +95,6 @@ The precomputed reference outputs use pre-time-step sampling: a reference SAC tr
 | p2_aniso_layer_vti_ari_cfspml_discrete | 25 | 5 | 2.194422e-06 | 1.476361e-06 | PASS | PASS |
 | p2_aniso_layer_vti_har_ablexp_discrete | 25 | 5 | 3.407118e-06 | 2.101740e-06 | PASS | PASS |
 | p2_aniso_layer_vti_loc_cfspml_analytic | 25 | 5 | 3.292100e-06 | 2.100623e-06 | PASS | PASS |
-| p2_aniso_layer_vti_tti_ablexp_analytic | 25 | 5 | 3.815823e-06 | 2.098526e-06 | PASS | PASS |
 | p2_vti_code_loc_ablexp_analytic | 23 | 5 | 6.277926e-06 | 2.859005e-06 | PASS | PASS |
 | p2_vti_code_loc_ablexp_discrete | 23 | 5 | 4.504623e-06 | 2.308201e-06 | PASS | PASS |
 | p2_vti_code_loc_ablexp_discrete_force | 23 | 5 | 7.823876e-07 | 5.379569e-07 | PASS | PASS |
@@ -133,7 +130,7 @@ The precomputed reference outputs use pre-time-step sampling: a reference SAC tr
 |---|---|---|---|---|---|---|---|
 | acoustic_iso | 22 | 4.124528e-06 | 1.650663e-06 | p2_acoustic_code_loc_cfspml_analytic_force | p2_acoustic_code_loc_cfspml_analytic_force | 22 | 0 |
 | elastic_vti | 28 | 6.740574e-06 | 3.859172e-06 | p2_vti_import_loc_ablexp_discrete | p2_vti_grid_thomsen_har_cfspml_analytic | 28 | 0 |
-| elastic_aniso | 43 | 6.277926e-06 | 3.596506e-06 | p2_aniso_code_loc_ablexp_analytic | p2_aniso_layer_iso_tti_ablexp_analytic | 43 | 0 |
+| elastic_aniso | 40 | 6.277926e-06 | 2.859005e-06 | p2_aniso_code_loc_ablexp_analytic | p2_aniso_code_loc_ablexp_analytic | 40 | 0 |
 
 ## Media-case coverage
 
@@ -1585,46 +1582,6 @@ Candidate: `benchmark/output/p2_aniso_grid_iso_loc_cfspml_analytic`
 | SAC line: Vx | 2.753397e-06 | 1.380410e-06 | PASS (<=5e-5) |
 | SAC line: Vz | 1.695509e-06 | 6.810158e-07 | PASS (<=5e-5) |
 
-## p2_aniso_grid_iso_tti_ablexp_analytic
-
-Reference: `/data/lihl/code/gpu-CGFD2D-elastic/benchmark/gpu_baseline/p2_aniso_grid_iso_tti_ablexp_analytic`  
-Candidate: `benchmark/output/p2_aniso_grid_iso_tti_ablexp_analytic`
-
-- Overall: **PASS**; worst `max_abs/max|ref|` = 4.848827e-06; worst `rel_L2` = 2.172013e-06; components compared/N/A = 25/5; structural check (dims/vars/attrs/file sets/SAC headers): PASS; SAC header-difference files: 0; SAC alignment offset = 2, compared samples/file = 99 of 101
-
-| Component | max_abs/max|ref| | rel_L2 | Result |
-|---|---|---|---|
-| coord_px0_pz0.nc: x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| coord_px0_pz0.nc: z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| media_px0_pz0.nc: rho | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| media_px0_pz0.nc: c11 | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| media_px0_pz0.nc: c13 | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| media_px0_pz0.nc: c15 | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| media_px0_pz0.nc: c33 | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| media_px0_pz0.nc: c35 | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| media_px0_pz0.nc: c55 | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| metric_px0_pz0.nc: jac | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| metric_px0_pz0.nc: xi_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| SAC station: Txx | 4.996553e-07 | 2.468611e-07 | PASS (<=5e-5) |
-| SAC station: Txz | 1.783305e-06 | 9.454301e-07 | PASS (<=5e-5) |
-| SAC station: Tzz | 4.197514e-07 | 1.789164e-07 | PASS (<=5e-5) |
-| SAC station: Vx | 5.913241e-07 | 4.626946e-07 | PASS (<=5e-5) |
-| SAC station: Vz | 8.018934e-07 | 5.290576e-07 | PASS (<=5e-5) |
-| SAC line: Txx | 1.720973e-07 | 7.700332e-08 | PASS (<=5e-5) |
-| SAC line: Txz | 4.848827e-06 | 2.172013e-06 | PASS (<=5e-5) |
-| SAC line: Tzz | 3.524054e-07 | 2.263353e-07 | PASS (<=5e-5) |
-| SAC line: Vx | 2.469884e-06 | 1.320532e-06 | PASS (<=5e-5) |
-| SAC line: Vz | 1.488044e-06 | 7.356365e-07 | PASS (<=5e-5) |
-
 ## p2_aniso_grid_tti_bond_ari_cfspml_analytic
 
 Reference: `/data/lihl/code/gpu-CGFD2D-elastic/benchmark/gpu_baseline/p2_aniso_grid_tti_bond_ari_cfspml_analytic`  
@@ -2385,46 +2342,6 @@ Candidate: `benchmark/output/p2_aniso_layer_iso_loc_cfspml_analytic`
 | SAC line: Vx | 1.768066e-06 | 1.258358e-06 | PASS (<=5e-5) |
 | SAC line: Vz | 1.057147e-06 | 5.492236e-07 | PASS (<=5e-5) |
 
-## p2_aniso_layer_iso_tti_ablexp_analytic
-
-Reference: `/data/lihl/code/gpu-CGFD2D-elastic/benchmark/gpu_baseline/p2_aniso_layer_iso_tti_ablexp_analytic`  
-Candidate: `benchmark/output/p2_aniso_layer_iso_tti_ablexp_analytic`
-
-- Overall: **PASS**; worst `max_abs/max|ref|` = 5.768201e-06; worst `rel_L2` = 3.596506e-06; components compared/N/A = 25/5; structural check (dims/vars/attrs/file sets/SAC headers): PASS; SAC header-difference files: 0; SAC alignment offset = 2, compared samples/file = 99 of 101
-
-| Component | max_abs/max|ref| | rel_L2 | Result |
-|---|---|---|---|
-| coord_px0_pz0.nc: x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| coord_px0_pz0.nc: z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| media_px0_pz0.nc: rho | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| media_px0_pz0.nc: c11 | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| media_px0_pz0.nc: c13 | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| media_px0_pz0.nc: c15 | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| media_px0_pz0.nc: c33 | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| media_px0_pz0.nc: c35 | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| media_px0_pz0.nc: c55 | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| metric_px0_pz0.nc: jac | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| metric_px0_pz0.nc: xi_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| SAC station: Txx | 6.386257e-07 | 2.721130e-07 | PASS (<=5e-5) |
-| SAC station: Txz | 2.500333e-06 | 1.344365e-06 | PASS (<=5e-5) |
-| SAC station: Tzz | 3.720246e-07 | 2.443700e-07 | PASS (<=5e-5) |
-| SAC station: Vx | 7.789321e-07 | 3.673418e-07 | PASS (<=5e-5) |
-| SAC station: Vz | 7.623883e-07 | 4.670873e-07 | PASS (<=5e-5) |
-| SAC line: Txx | 1.717405e-07 | 6.742591e-08 | PASS (<=5e-5) |
-| SAC line: Txz | 5.768201e-06 | 3.596506e-06 | PASS (<=5e-5) |
-| SAC line: Tzz | 1.306862e-07 | 1.038600e-07 | PASS (<=5e-5) |
-| SAC line: Vx | 2.192742e-06 | 1.495194e-06 | PASS (<=5e-5) |
-| SAC line: Vz | 1.091035e-06 | 5.998104e-07 | PASS (<=5e-5) |
-
 ## p2_aniso_layer_tti_bond_ari_cfspml_analytic
 
 Reference: `/data/lihl/code/gpu-CGFD2D-elastic/benchmark/gpu_baseline/p2_aniso_layer_tti_bond_ari_cfspml_analytic`  
@@ -2784,46 +2701,6 @@ Candidate: `benchmark/output/p2_aniso_layer_vti_loc_cfspml_analytic`
 | SAC line: Tzz | 1.755911e-07 | 9.746904e-08 | PASS (<=5e-5) |
 | SAC line: Vx | 3.292100e-06 | 1.559923e-06 | PASS (<=5e-5) |
 | SAC line: Vz | 7.750989e-07 | 5.140493e-07 | PASS (<=5e-5) |
-
-## p2_aniso_layer_vti_tti_ablexp_analytic
-
-Reference: `/data/lihl/code/gpu-CGFD2D-elastic/benchmark/gpu_baseline/p2_aniso_layer_vti_tti_ablexp_analytic`  
-Candidate: `benchmark/output/p2_aniso_layer_vti_tti_ablexp_analytic`
-
-- Overall: **PASS**; worst `max_abs/max|ref|` = 3.815823e-06; worst `rel_L2` = 2.098526e-06; components compared/N/A = 25/5; structural check (dims/vars/attrs/file sets/SAC headers): PASS; SAC header-difference files: 0; SAC alignment offset = 2, compared samples/file = 99 of 101
-
-| Component | max_abs/max|ref| | rel_L2 | Result |
-|---|---|---|---|
-| coord_px0_pz0.nc: x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| coord_px0_pz0.nc: z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| media_px0_pz0.nc: rho | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| media_px0_pz0.nc: c11 | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| media_px0_pz0.nc: c13 | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| media_px0_pz0.nc: c15 | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| media_px0_pz0.nc: c33 | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| media_px0_pz0.nc: c35 | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| media_px0_pz0.nc: c55 | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| metric_px0_pz0.nc: jac | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| metric_px0_pz0.nc: xi_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| metric_px0_pz0.nc: xi_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| metric_px0_pz0.nc: zeta_x | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| metric_px0_pz0.nc: zeta_z | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) |
-| volume.nc: time | 0.000000e+00 | 0.000000e+00 | PASS (<=5e-5) (aligned: candidate time = reference time + dt (0.002)) |
-| volume.nc: Vx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Vz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txx | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Tzz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| volume.nc: Txz | N/A | N/A | N/A - reference snapshots store pre-RK states (S0, S_{stride-1}, ...); candidate outputs store post-step states (S1, S_{stride+1}, ...); snapshot stride > 2-step shift so no constant frame offset aligns these fields |
-| SAC station: Txx | 3.989658e-07 | 2.534067e-07 | PASS (<=5e-5) |
-| SAC station: Txz | 3.173567e-06 | 1.336179e-06 | PASS (<=5e-5) |
-| SAC station: Tzz | 3.241472e-07 | 1.897297e-07 | PASS (<=5e-5) |
-| SAC station: Vx | 5.441131e-07 | 3.436361e-07 | PASS (<=5e-5) |
-| SAC station: Vz | 8.868681e-07 | 6.413253e-07 | PASS (<=5e-5) |
-| SAC line: Txx | 1.861657e-07 | 8.651146e-08 | PASS (<=5e-5) |
-| SAC line: Txz | 3.815823e-06 | 2.098526e-06 | PASS (<=5e-5) |
-| SAC line: Tzz | 2.195651e-07 | 1.532597e-07 | PASS (<=5e-5) |
-| SAC line: Vx | 3.382101e-06 | 1.647252e-06 | PASS (<=5e-5) |
-| SAC line: Vz | 9.425984e-07 | 5.855116e-07 | PASS (<=5e-5) |
 
 ## p2_vti_code_loc_ablexp_analytic
 
