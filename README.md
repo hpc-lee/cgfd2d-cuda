@@ -111,8 +111,8 @@ the GPU wavefields and exposes:
   `.rk_combine(coef_a, coef_b, stage_kind)`, `.apply_ablexp()`,
   `.zero_edge()`, `.rotate_levels()`, `.sample_step(it)`,
   `.finish_chunk()`
-- halo helpers `.halo_begin()`, `.halo_send(stage_kind)`,
-  `.halo_finish(stage_kind)`, and host/device `halo_pack/unpack_x/z` helpers
+- halo helpers `.halo_begin()`, `.halo_send(stage_kind)`, and
+  `.halo_finish(stage_kind)`
 - `_debug_wavefield(...)` for tests
 
 `build_medium(inputs, params)` performs the expensive pointwise medium
@@ -237,6 +237,12 @@ pre-step frames while this version saves post-step frames). The original
 program cannot be run with the CPU JSON configuration directly, so the
 reference run was produced with an equivalent input converted for the
 original program and its output was compared with `tests/compare_baselines.py`.
+
+For the small 61 x 41 acoustic step-1 timing case (101 steps), driving
+`onestage` and `rk_combine` from Python added about 7-15 us per time step
+(about 0.7-1.5 ms over the case, or 1-2 us per Python operator call) compared
+with the C++ time loop. The steady-state repeat difference was 0.75 ms over
+101 steps (7.4 us/step).
 
 ## Tests and validation
 

@@ -50,8 +50,6 @@ struct FdScheme {
   int fdc_half_len = 3;
   std::array<int, 7> fdc_indx{};
   std::array<float, 7> fdc_coef{};
-
-  FdScheme();
 };
 
 } // namespace cgfd2d

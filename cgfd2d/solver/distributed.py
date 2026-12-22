@@ -1,7 +1,10 @@
-"""Python-side MPI communication for halo exchange and output gathering.
+"""Parallel helpers for halo calls, metadata reductions, and output gathering.
 
-C++ owns the wavefield and provides pack/unpack kernels for the halo slabs.
-All MPI traffic uses mpi4py with communicators created in ``parallel.py``.
+Halo exchange MPI traffic is issued inside the CUDA extension with
+CUDA-aware MPI; ``HaloExchange`` only calls the extension's ``halo_begin``,
+``halo_send``, and ``halo_finish`` methods.  ``mpi4py`` remains used in this
+module for metadata allgathers and gathering output chunks to rank 0, and in
+preprocessing for geometry and stability reductions.
 """
 
 from __future__ import annotations

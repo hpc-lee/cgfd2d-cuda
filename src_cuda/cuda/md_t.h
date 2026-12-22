@@ -31,9 +31,6 @@ typedef struct {
   float *lambda; // pointer to var
   float *mu;
 
-  // for visco attenuation
-  float *Qs;
-
   // for anisotropic media
   float *c11;
   float *c13;
@@ -41,8 +38,6 @@ typedef struct {
   float *c33;
   float *c35;
   float *c55;
-
-  float visco_Qs_freq;
 
 } md_t;
 
@@ -67,9 +62,6 @@ md_gen_test_el_iso(md_t *md);
 
 int
 md_gen_test_el_vti(md_t *md);
-
-int
-md_gen_test_Qs(md_t *md, float Qs_freq);
 
 int
 md_gen_test_el_aniso(md_t *md);

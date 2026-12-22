@@ -7,6 +7,10 @@ import torch
 
 
 def compute_strain_traces(seismo, lam0: float, mu0: float):
+    # The CPU package evaluates this conversion with torch tensor operations.
+    # Here the NumPy scalar FP32 expression is kept, including the float64
+    # Exz intermediate, to preserve the reference GPU station strain traces
+    # bit for bit.
     if isinstance(seismo, torch.Tensor):
         arr = seismo.detach().cpu().numpy()
     else:

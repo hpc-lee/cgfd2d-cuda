@@ -1,6 +1,5 @@
 #include "medium.hpp"
 
-#include <cfloat>
 #include <cmath>
 #include <cstdio>
 #include <stdexcept>
@@ -44,17 +43,19 @@ void copy_physical_and_symmetrize(const Grid& g, std::vector<float>& dst,
 
 } // namespace
 
-Medium::Medium(const Grid& g, MediumKind kind_, ViscoKind visco_kind_,
-               int nmaxwell_)
+Medium::Medium(const Grid& g, MediumKind kind_)
     : kind(kind_),
-      visco_kind(visco_kind_),
-      nmaxwell(nmaxwell_),
       nx(g.nx),
       nz(g.nz),
       ni(g.ni),
       nk(g.nk),
       siz_iz(g.siz_iz),
       siz_icmp(g.siz_icmp) {
+  if (kind == MediumKind::ViscoelasticIso) {
+    throw std::runtime_error(
+        "viscoelastic media are not supported by the CUDA solver: "
+        "no viscoelastic kernels are implemented");
+  }
   rho.assign(siz_icmp, 0.0f);
   if (kind == MediumKind::AcousticIso) {
     kappa.assign(siz_icmp, 0.0f);
@@ -73,19 +74,6 @@ Medium::Medium(const Grid& g, MediumKind kind_, ViscoKind visco_kind_,
     c33.assign(siz_icmp, 0.0f);
     c35.assign(siz_icmp, 0.0f);
     c55.assign(siz_icmp, 0.0f);
-  } else if (kind == MediumKind::ViscoelasticIso) {
-    lambda.assign(siz_icmp, 0.0f);
-    mu.assign(siz_icmp, 0.0f);
-    Qs.assign(siz_icmp, 0.0f);
-    if (visco_kind == ViscoKind::GMB) {
-      if (nmaxwell <= 0) {
-        throw std::runtime_error("GMB viscoelastic medium requires nmaxwell > 0");
-      }
-      Qp.assign(siz_icmp, 0.0f);
-      Ylam.assign(nmaxwell, std::vector<float>(siz_icmp, 0.0f));
-      Ymu.assign(nmaxwell, std::vector<float>(siz_icmp, 0.0f));
-      wl.assign(nmaxwell, 0.0f);
-    }
   }
 }
 
@@ -109,19 +97,6 @@ std::vector<std::string> Medium::component_names() const {
     names.push_back("c33");
     names.push_back("c35");
     names.push_back("c55");
-  } else if (kind == MediumKind::ViscoelasticIso) {
-    names.push_back("lambda");
-    names.push_back("mu");
-    if (visco_kind == ViscoKind::GMB) {
-      names.push_back("Qp");
-      names.push_back("Qs");
-      for (int n = 0; n < nmaxwell; n++) {
-        names.push_back("Ylam" + std::to_string(n + 1));
-        names.push_back("Ymu" + std::to_string(n + 1));
-      }
-    } else {
-      names.push_back("Qs");
-    }
   }
   return names;
 }
@@ -145,15 +120,6 @@ std::vector<float> Medium::export_component(const std::string& name) const {
   else if (name == "c33") v = &c33;
   else if (name == "c35") v = &c35;
   else if (name == "c55") v = &c55;
-  else if (name == "Qp") v = &Qp;
-  else if (name == "Qs") v = &Qs;
-  else if (name.rfind("Ylam", 0) == 0 || name.rfind("Ymu", 0) == 0) {
-    bool is_lam = name.rfind("Ylam", 0) == 0;
-    int idx = std::stoi(name.substr(is_lam ? 4 : 3)) - 1;
-    if (idx >= 0 && idx < nmaxwell) {
-      v = is_lam ? &Ylam[idx] : &Ymu[idx];
-    }
-  }
   if (v == nullptr) {
     throw std::runtime_error("unknown medium component: " + name);
   }
@@ -172,15 +138,6 @@ std::vector<float> Medium::raw_component(const std::string& name) const {
   else if (name == "c33") v = &c33;
   else if (name == "c35") v = &c35;
   else if (name == "c55") v = &c55;
-  else if (name == "Qp") v = &Qp;
-  else if (name == "Qs") v = &Qs;
-  else if (name.rfind("Ylam", 0) == 0 || name.rfind("Ymu", 0) == 0) {
-    bool is_lam = name.rfind("Ylam", 0) == 0;
-    int idx = std::stoi(name.substr(is_lam ? 4 : 3)) - 1;
-    if (idx >= 0 && idx < nmaxwell) {
-      v = is_lam ? &Ylam[idx] : &Ymu[idx];
-    }
-  }
   if (v == nullptr) {
     throw std::runtime_error("unknown medium component: " + name);
   }
@@ -215,16 +172,8 @@ void Medium::set_component_physical(const Grid& g, const std::string& name,
   else if (name == "c33") copy_physical_and_symmetrize(g, c33, phys);
   else if (name == "c35") copy_physical_and_symmetrize(g, c35, phys);
   else if (name == "c55") copy_physical_and_symmetrize(g, c55, phys);
-  else if (name == "Qp") copy_physical_and_symmetrize(g, Qp, phys);
-  else if (name == "Qs") copy_physical_and_symmetrize(g, Qs, phys);
   else {
-    bool is_lam = name.rfind("Ylam", 0) == 0;
-    int idx = std::stoi(name.substr(is_lam ? 4 : 3)) - 1;
-    if (is_lam) {
-      copy_physical_and_symmetrize(g, Ylam[idx], phys);
-    } else {
-      copy_physical_and_symmetrize(g, Ymu[idx], phys);
-    }
+    throw std::runtime_error("unsupported medium component: " + name);
   }
 }
 
@@ -244,15 +193,6 @@ void Medium::set_component_full_grid(const std::string& name,
   else if (name == "c33") dst = &c33;
   else if (name == "c35") dst = &c35;
   else if (name == "c55") dst = &c55;
-  else if (name == "Qp") dst = &Qp;
-  else if (name == "Qs") dst = &Qs;
-  else {
-    bool is_lam = name.rfind("Ylam", 0) == 0;
-    int idx = std::stoi(name.substr(is_lam ? 4 : 3)) - 1;
-    if (idx >= 0 && idx < nmaxwell) {
-      dst = is_lam ? &Ylam[idx] : &Ymu[idx];
-    }
-  }
   if (dst == nullptr) {
     throw std::runtime_error("medium component not present: " + name);
   }
@@ -339,48 +279,6 @@ void Medium::set_code_el_aniso() {
   }
 }
 
-void Medium::set_code_vis_iso(float Qs_freq, float fr, float fmin, float fmax) {
-  visco_Qs_freq = Qs_freq;
-  if (visco_kind == ViscoKind::GMB) {
-    for (int k = 0; k < nz; k++) {
-      for (int i = 0; i < nx; i++) {
-        size_t iptr = static_cast<size_t>(i) +
-                      static_cast<size_t>(k) * siz_iz;
-        float Vp = 3000.0;
-        float Vs = 2000.0;
-        float rho_l = 1500.0;
-        float mu_l = Vs * Vs * rho_l;
-        float lam_l = Vp * Vp * rho_l - 2.0 * mu_l;
-        lambda[iptr] = lam_l;
-        mu[iptr] = mu_l;
-        rho[iptr] = rho_l;
-        Qs[iptr] = 40.0f;
-        Qp[iptr] = 80.0f;
-      }
-    }
-    (void)fr;
-    (void)fmin;
-    (void)fmax;
-  } else {
-    // Graves Qs: elastic isotropic background with Qs = 20 (md_gen_test_Qs)
-    for (int k = 0; k < nz; k++) {
-      for (int i = 0; i < nx; i++) {
-        size_t iptr = static_cast<size_t>(i) +
-                      static_cast<size_t>(k) * siz_iz;
-        float Vp = 3000.0;
-        float Vs = 2000.0;
-        float rho_l = 1500.0;
-        float mu_l = Vs * Vs * rho_l;
-        float lam_l = Vp * Vp * rho_l - 2.0 * mu_l;
-        lambda[iptr] = lam_l;
-        mu[iptr] = mu_l;
-        rho[iptr] = rho_l;
-        Qs[iptr] = 20.0f;
-      }
-    }
-  }
-}
-
 void Medium::set_code() {
   switch (kind) {
     case MediumKind::AcousticIso:
@@ -395,10 +293,8 @@ void Medium::set_code() {
     case MediumKind::ElasticAniso:
       set_code_el_aniso();
       break;
-    case MediumKind::ViscoelasticIso:
-      set_code_vis_iso(visco_Qs_freq, visco_GMB_freq, visco_GMB_fmin,
-                       visco_GMB_fmax);
-      break;
+    default:
+      throw std::runtime_error("Unsupported medium kind");
   }
 }
 
@@ -408,223 +304,6 @@ void Medium::rho_to_slow() {
       rho[iptr] = static_cast<float>(1.0 / rho[iptr]);
     } else {
       rho[iptr] = 0.0f;
-    }
-  }
-}
-
-// ---------------------------------------------------------------------------
-// GMB coefficient fitting (md_vis_GMB_cal_Y / md_visco_LS / mat_inv)
-// ---------------------------------------------------------------------------
-namespace {
-
-constexpr int VISCO_LS_MAXSIZE = 20;
-
-void visco_LS_mat_inv(float matrix[][VISCO_LS_MAXSIZE],
-                      float inverse[][VISCO_LS_MAXSIZE], int n) {
-  float tmp;
-  int j = 0;
-  for (int k = 0; k < n; k++) {
-    if (matrix[k][k] == 0) {
-      for (int jj = k + 1; jj < n; jj++) {
-        j = jj;
-        if (matrix[j][k] != 0) break;
-      }
-      if (j == n) {
-        throw std::runtime_error(
-            "Error: Matrix is not inversible(Cal of visco coef)");
-      }
-      for (int i = 0; i < n; i++) {
-        tmp = matrix[k][i];
-        matrix[k][i] = matrix[j][i];
-        matrix[j][i] = tmp;
-        tmp = inverse[k][i];
-        inverse[k][i] = inverse[j][i];
-        inverse[j][i] = tmp;
-      }
-    }
-    tmp = matrix[k][k];
-    for (int j2 = 0; j2 < n; j2++) {
-      matrix[k][j2] = matrix[k][j2] / tmp;
-      inverse[k][j2] = inverse[k][j2] / tmp;
-    }
-    for (int i = 0; i < n; i++) {
-      tmp = matrix[i][k];
-      for (j = 0; j < n; j++) {
-        if (i == k) break;
-        matrix[i][j] = matrix[i][j] - matrix[k][j] * tmp;
-        inverse[i][j] = inverse[i][j] - inverse[k][j] * tmp;
-      }
-    }
-  }
-}
-
-void visco_LS(std::vector<std::vector<float>>& input,
-              std::vector<float>& output, float d, int m, int n) {
-  float trans[VISCO_LS_MAXSIZE][VISCO_LS_MAXSIZE];
-  float multi[VISCO_LS_MAXSIZE][VISCO_LS_MAXSIZE];
-  float inver[VISCO_LS_MAXSIZE][VISCO_LS_MAXSIZE];
-
-  for (int i = 0; i < n; i++) {
-    for (int j = 0; j < n; j++) {
-      inver[i][j] = (i == j) ? 1.0f : 0.0f;
-    }
-  }
-  for (int i = 0; i < n; i++) {
-    for (int j = 0; j < m; j++) {
-      trans[i][j] = input[j][i];
-    }
-  }
-  for (int i = 0; i < n; i++) {
-    for (int j = 0; j < n; j++) {
-      multi[i][j] = 0.0f;
-      for (int k = 0; k < m; k++) {
-        multi[i][j] = multi[i][j] + trans[i][k] * input[k][j];
-      }
-    }
-  }
-  visco_LS_mat_inv(multi, inver, n);
-  for (int i = 0; i < n; i++) {
-    for (int j = 0; j < m; j++) {
-      multi[i][j] = 0.0f;
-      for (int k = 0; k < n; k++) {
-        multi[i][j] = multi[i][j] + inver[i][k] * trans[k][j];
-      }
-    }
-  }
-  for (int i = 0; i < n; i++) {
-    float sum = 0.0f;
-    for (int j = 0; j < m; j++) {
-      sum = sum + multi[i][j] * d;
-    }
-    output[i] = sum;
-  }
-}
-
-} // namespace
-
-void Medium::cal_gmb_coeffs(float freq, float fmin, float fmax) {
-  visco_GMB_freq = freq;
-  visco_GMB_fmin = fmin;
-  visco_GMB_fmax = fmax;
-  int kmax = 2 * nmaxwell - 1;
-  float wr = static_cast<float>(2 * PI_D * visco_GMB_freq);
-  float wmin = static_cast<float>(2 * PI_D * visco_GMB_fmin);
-  float wmax = static_cast<float>(2 * PI_D * visco_GMB_fmax);
-  float wratio = wmax / wmin;
-
-  std::vector<float> wk(kmax, 0.0f);
-  std::vector<float> YP(nmaxwell, 0.0f);
-  std::vector<float> YS(nmaxwell, 0.0f);
-  std::vector<std::vector<float>> GP(kmax,
-                                     std::vector<float>(nmaxwell, 0.0f));
-  std::vector<std::vector<float>> GS(kmax,
-                                     std::vector<float>(nmaxwell, 0.0f));
-  for (int k = 0; k < kmax; k++) {
-    float expo = static_cast<float>(k) / static_cast<float>(kmax - 1);
-    wk[k] = static_cast<float>(static_cast<double>(wmin) *
-                               std::pow(static_cast<double>(wratio),
-                                        static_cast<double>(expo)));
-  }
-  for (int n = 0; n < nmaxwell; n++) {
-    wl[n] = wk[2 * n];
-  }
-
-  for (int k = 0; k < nz; k++) {
-    for (int i = 0; i < nx; i++) {
-      size_t iptr = static_cast<size_t>(i) +
-                    static_cast<size_t>(k) * siz_iz;
-      float QP1 = static_cast<float>(1.0 / static_cast<double>(Qp[iptr]));
-      float QS1 = static_cast<float>(1.0 / static_cast<double>(Qs[iptr]));
-      float lam = lambda[iptr];
-      float muu = mu[iptr];
-      for (int m = 0; m < kmax; m++) {
-        for (int n = 0; n < nmaxwell; n++) {
-          float prod_f = wl[n] * wk[m];
-          double wl2 = std::pow(static_cast<double>(wl[n]), 2.0);
-          double wk2 = std::pow(static_cast<double>(wk[m]), 2.0);
-          double den = wl2 + wk2;
-          GP[m][n] = static_cast<float>(
-              (static_cast<double>(prod_f) + wl2 * static_cast<double>(QP1)) /
-              den);
-          GS[m][n] = static_cast<float>(
-              (static_cast<double>(prod_f) + wl2 * static_cast<double>(QS1)) /
-              den);
-        }
-      }
-
-      visco_LS(GP, YP, QP1, kmax, nmaxwell);
-      visco_LS(GS, YS, QS1, kmax, nmaxwell);
-
-      // P
-      float theta1 = 0.0f, theta2 = 0.0f, thetatmp = 0.0f;
-      for (int n = 0; n < nmaxwell; n++) {
-        float ratio = wr / wl[n];
-        thetatmp = static_cast<float>(
-            static_cast<double>(thetatmp) +
-            static_cast<double>(YP[n]) /
-                (1.0 + std::pow(static_cast<double>(ratio), 2.0)));
-      }
-      theta1 = 1 - thetatmp;
-      thetatmp = 0.0f;
-      for (int n = 0; n < nmaxwell; n++) {
-        float ratio = wr / wl[n];
-        float prod_f = YP[n] * wr / wl[n];
-        thetatmp = static_cast<float>(
-            static_cast<double>(thetatmp) +
-            static_cast<double>(prod_f) /
-                (1.0 + std::pow(static_cast<double>(ratio), 2.0)));
-      }
-      theta2 = thetatmp;
-      float R = static_cast<float>(std::sqrt(
-          std::pow(static_cast<double>(theta1), 2.0) +
-          std::pow(static_cast<double>(theta2), 2.0)));
-      float num_k = (lam + 2 * muu) * (R + theta1);
-      float kappa_l = static_cast<float>(
-          static_cast<double>(num_k) /
-          (2.0 * std::pow(static_cast<double>(R), 2.0)));
-
-      // S
-      theta1 = 0.0f;
-      theta2 = 0.0f;
-      thetatmp = 0.0f;
-      for (int n = 0; n < nmaxwell; n++) {
-        float ratio = wr / wl[n];
-        thetatmp = static_cast<float>(
-            static_cast<double>(thetatmp) +
-            static_cast<double>(YS[n]) /
-                (1.0 + std::pow(static_cast<double>(ratio), 2.0)));
-      }
-      theta1 = 1 - thetatmp;
-      thetatmp = 0.0f;
-      for (int n = 0; n < nmaxwell; n++) {
-        float ratio = wr / wl[n];
-        float prod_f = YS[n] * wr / wl[n];
-        thetatmp = static_cast<float>(
-            static_cast<double>(thetatmp) +
-            static_cast<double>(prod_f) /
-                (1.0 + std::pow(static_cast<double>(ratio), 2.0)));
-      }
-      theta2 = thetatmp;
-      R = static_cast<float>(std::sqrt(
-          std::pow(static_cast<double>(theta1), 2.0) +
-          std::pow(static_cast<double>(theta2), 2.0)));
-      float num_m = muu * (R + theta1);
-      float muunrelax = static_cast<float>(
-          static_cast<double>(num_m) /
-          (2.0 * std::pow(static_cast<double>(R), 2.0)));
-
-      mu[iptr] = muunrelax;
-      lambda[iptr] = kappa_l - 2 * muunrelax;
-      for (int n = 0; n < nmaxwell; n++) {
-        float ratio_coef = 2 * mu[iptr] / lambda[iptr];
-        Ylam[n][iptr] = (1 + ratio_coef) * YP[n] - ratio_coef * YS[n];
-        Ymu[n][iptr] = YS[n];
-        if (Ylam[n][iptr] > 1 || Ymu[n][iptr] > 1) {
-          std::printf("attention, the coef over the normal range!");
-          std::printf("Ylam[%d][%d][%d]=%f,Ymu[%d][%d][%d]=%f\n", n, i, k,
-                      Ylam[n][iptr], n, i, k, Ymu[n][iptr]);
-        }
-      }
     }
   }
 }
@@ -666,27 +345,9 @@ DtEstimate Medium::estimate_dtmax(const Grid& g, float CFL) const {
       if (kind == MediumKind::AcousticIso) {
         Vp = static_cast<float>(
             std::sqrt(static_cast<double>(kappa[iptr] / rho[iptr])));
-      } else if (kind == MediumKind::ElasticIso ||
-                 (kind == MediumKind::ViscoelasticIso &&
-                  visco_kind == ViscoKind::Graves)) {
+      } else if (kind == MediumKind::ElasticIso) {
         Vp = static_cast<float>(std::sqrt(
             (lambda[iptr] + 2.0 * mu[iptr]) / rho[iptr]));
-      } else if (kind == MediumKind::ViscoelasticIso &&
-                 visco_kind == ViscoKind::GMB) {
-        Vp = static_cast<float>(std::sqrt(
-            (lambda[iptr] + 2.0 * mu[iptr]) / rho[iptr]));
-        if (nmaxwell > 0 && !Ylam.empty()) {
-          float Ymax = Ylam[0][iptr];
-          for (int n = 0; n < nmaxwell; n++) {
-            Ymax = Ymax > Ylam[n][iptr] ? Ymax : Ylam[n][iptr];
-            Ymax = Ymax > Ymu[n][iptr] ? Ymax : Ymu[n][iptr];
-          }
-          float V_vis = static_cast<float>(
-              static_cast<double>(Vp) *
-              (1.0 + std::sqrt(static_cast<double>(
-                             static_cast<float>(nmaxwell) * Ymax))));
-          Vp = V_vis > Vp ? V_vis : Vp;
-        }
       } else if (kind == MediumKind::ElasticVti) {
         float Vpv = static_cast<float>(
             std::sqrt(static_cast<double>(c33[iptr] / rho[iptr])));

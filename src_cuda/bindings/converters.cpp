@@ -44,16 +44,12 @@ GridModel grid_model_from_py(const py::dict& d) {
 Medium build_medium_py(const Grid& gd, const py::dict& d) {
   const MediumKind kind =
       static_cast<MediumKind>(d["kind"].cast<int>());
-  const ViscoKind visco_kind =
-      static_cast<ViscoKind>(d["visco_kind"].cast<int>());
-  const int nmaxwell = d["nmaxwell"].cast<int>();
-  if (kind == MediumKind::ViscoelasticIso ||
-      visco_kind != ViscoKind::None) {
+  if (kind == MediumKind::ViscoelasticIso) {
     throw std::runtime_error(
         "viscoelastic media are not supported by the CUDA solver: "
         "no viscoelastic kernels are implemented");
   }
-  Medium md(gd, kind, visco_kind, nmaxwell);
+  Medium md(gd, kind);
   const std::string input = d["input"].cast<std::string>();
   if (input == "code") {
     md.set_code();

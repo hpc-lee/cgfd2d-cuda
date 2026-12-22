@@ -7,4 +7,4 @@ name = "cgfd2d"
 version = "0.1.0"
 description = "2D curvilinear-grid finite-difference elastic wave simulator (CUDA)"
 requires-python = ">=3.8"
-dependencies = ["numpy", "netCDF4"]
+dependencies = ["numpy", "netCDF4", "torch", "mpi4py"]

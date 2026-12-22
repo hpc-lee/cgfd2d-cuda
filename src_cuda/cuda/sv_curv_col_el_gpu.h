@@ -30,7 +30,4 @@ sv_curv_col_el_rhs_src_gpu(
              float * jac3d, float * slw3d,
              src_t src);
 
-int
-sv_curv_graves_Qs(float *w, int ncmp, float dt, gd_t *gd, md_t *md);
-
 #endif

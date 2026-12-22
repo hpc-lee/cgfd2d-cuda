@@ -7,7 +7,6 @@ import torch
 from .. import _cuda as _core
 from .. import grid as grid_mod
 from ..io import media as media_io
-from ..gmb import apply_gmb_coefficients
 
 from ..config.models import SimulationConfig
 from .inputs import SolverInputs
@@ -291,10 +290,6 @@ def prepare_medium(cfg: SimulationConfig, inputs: SolverInputs,
         raise ValueError(f"Unsupported medium input: {way}")
 
     md = _core.build_medium(inputs, params)
-    if (medium_kind == 5 and visco_cfg is not None
-            and int(visco_cfg.kind) == 2):
-        # GMB relaxation coefficients are one-time setup; computed in Python.
-        apply_gmb_coefficients(md, refer_freq, min_freq, max_freq)
     if cfg.output.export_medium:
         log_info("export discrete medium to file ...", verbose)
         components = md.export()

@@ -55,8 +55,8 @@ kind in the extension's time-stepping operator.
 The time-stepping path, wavefield storage, snapshots, station/line traces,
 source wavelets, and station strain conversion use FP32 (`float` /
 `torch.float32`) arithmetic. Geometry and metric setup, media
-conversion/discretization, GMB fitting, and PML/ABLEXP profile initialization
-compute analytic intermediate quantities in double precision before storing
+conversion/discretization, and PML/ABLEXP profile initialization compute
+analytic intermediate quantities in double precision before storing
 their results as FP32 coefficients; those setup routines do not execute
 inside the time loop. This distinction is intentional and keeps setup
 expressions close to their mathematical definitions while preserving an FP32
@@ -279,10 +279,11 @@ NetCDF reading (`cgfd2d/io/netcdf.py`, including MPI local slicing and
 physical ghost symmetry).  Boundary coefficients (CFSPML profiles, ABLEXP
 masks, free-surface matrices) are computed once in `cgfd2d/boundary.py`;
 the free-surface elastic matrix uses the same FP32/FMA operation order as
-the CUDA kernels so the prepared values agree bit for bit. GMB viscoelastic
-coefficients are computed once in `cgfd2d/gmb.py`; viscoelastic media are
-not supported by the CUDA time-stepping kernels and are rejected with an
-explicit error.  The C++ side keeps the medium container and the per-point
+the CUDA kernels so the prepared values agree bit for bit.  The Python GMB
+coefficient helper in `cgfd2d/gmb.py` is retained for package compatibility,
+but viscoelastic media are not supported by the CUDA time-stepping kernels
+and are rejected with an explicit error before medium setup.  The C++ side
+keeps the medium container and the per-point
 grid evaluation (`loc`), harmonic/arithmetic cell averaging (`har`/`ari`),
 parameter-to-stiffness conversion, and all time-step kernels; `har`/`ari`
 subdivide cells crossing an interface between the repeated-elevation

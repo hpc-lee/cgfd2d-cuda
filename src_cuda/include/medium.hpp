@@ -32,8 +32,6 @@ enum class MediumKind : int {
   ViscoelasticIso = 5
 };
 
-enum class ViscoKind : int { None = 0, Graves = 1, GMB = 2 };
-
 struct LayerInterface {
   int npoint = 0;
   std::vector<float> xloc;
@@ -95,8 +93,6 @@ struct DtEstimate {
 
 struct Medium {
   MediumKind kind = MediumKind::ElasticIso;
-  ViscoKind visco_kind = ViscoKind::None;
-  int nmaxwell = 0;
 
   int nx = 0, nz = 0;
   int ni = 0, nk = 0;
@@ -107,20 +103,11 @@ struct Medium {
   // slowness (1/rho) after rho_to_slow().
   std::vector<float> rho;
   std::vector<float> kappa;   // acoustic
-  std::vector<float> lambda;  // elastic iso / visco
-  std::vector<float> mu;      // elastic iso / visco
+  std::vector<float> lambda;  // elastic iso
+  std::vector<float> mu;      // elastic iso
   std::vector<float> c11, c13, c15, c33, c35, c55; // vti / aniso
-  std::vector<float> Qp, Qs;  // visco
-  std::vector<std::vector<float>> Ylam, Ymu; // visco GMB
-  std::vector<float> wl;      // visco GMB relaxation frequencies
-  float visco_Qs_freq = 0.0f;
-  float visco_GMB_freq = 0.0f;
-  float visco_GMB_fmin = 0.0f;
-  float visco_GMB_fmax = 0.0f;
 
-  explicit Medium(const Grid& g, MediumKind kind_ = MediumKind::ElasticIso,
-                  ViscoKind visco_kind_ = ViscoKind::None,
-                  int nmaxwell_ = 0);
+  explicit Medium(const Grid& g, MediumKind kind_ = MediumKind::ElasticIso);
 
   // Code-generated media (matching md_gen_test_*)
   void set_code();
@@ -128,9 +115,6 @@ struct Medium {
   void set_code_ac_iso();
   void set_code_el_vti();
   void set_code_el_aniso();
-  void set_code_vis_iso(float visco_Qs_freq_, float fr, float fmin,
-                        float fmax);
-  void set_visco_Qs_freq(float f) { visco_Qs_freq = f; }
 
   // Import helpers
   void import_el_iso(const Grid& g, const float* rho_phys,
@@ -155,7 +139,6 @@ struct Medium {
   std::vector<float> export_kappa() const;
 
   void rho_to_slow();
-  void cal_gmb_coeffs(float fr, float fmin, float fmax);
   DtEstimate estimate_dtmax(const Grid& g, float CFL) const;
 };
 

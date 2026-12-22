@@ -216,30 +216,3 @@ sv_curv_col_el_rhs_src_gpu(
 
   return;
 }
-
-int
-sv_curv_graves_Qs(float *w, int ncmp, float dt, gd_t *gd, md_t *md)
-{
-  int ierr = 0;
-
-  float coef = - PI * md->visco_Qs_freq * dt;
-
-  for (int icmp=0; icmp<ncmp; icmp++)
-  {
-    float * var = w + icmp * gd->siz_icmp;
-
-    for (int k = gd->nk1; k <= gd->nk2; k++)
-    {
-        for (int i = gd->ni1; i <= gd->ni2; i++)
-        {
-          size_t iptr = i + k * gd->siz_iz;
-
-          float Qatt = expf( coef / md->Qs[iptr] );
-
-          var[iptr] *= Qatt;
-        }
-    }
-  }
-
-  return ierr;
-}

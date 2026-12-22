@@ -15,7 +15,6 @@ MPI_HOME = os.environ.get(
 NVCC = os.path.join(CUDAHOME, "bin", "nvcc")
 
 HOST_SOURCES = [
-    "src_cuda/host/fd_operators.cpp",
     "src_cuda/host/grid.cpp",
     "src_cuda/host/medium.cpp",
     "src_cuda/host/media_geometry.cpp",

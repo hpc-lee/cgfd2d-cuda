@@ -1,9 +1,11 @@
-"""Python computation of GMB viscoelastic relaxation coefficients.
+"""Python preparation of GMB viscoelastic relaxation coefficients.
 
-This mirrors the former C++ Medium::cal_gmb_coeffs one-time setup in FP32
-with double-precision intermediate formulas, using torch tensors for the
-grid arrays.  The resulting lambda/mu/Ylam/Ymu/wl arrays are installed into
-the C++ Medium container via set_gmb_coeffs.
+Computes the per-point relaxation coefficient arrays (lambda, mu, Ylam, Ymu,
+wl) in FP32 from medium components and Maxwell dissipation parameters, using
+torch tensors for the grid arrays.  The CUDA solver rejects viscoelastic
+configurations before medium construction, so simulation runs do not reach
+this module; it remains the Python-side GMB coefficient helper shared with
+the CPU package layout.
 """
 
 from __future__ import annotations
@@ -54,8 +56,7 @@ def _ls_mat_inv(matrix, inverse, n):
 
 
 def _visco_ls(input_m, d: float, m: int, n: int):
-    # matrix dimensions match the former C++ helper: input is m x n,
-    # result length n.
+    # Solve the m x n least-squares system; the result has length n.
     inver = [[1.0 if i == j else 0.0 for j in range(n)] for i in range(n)]
     trans = [[input_m[j][i] for j in range(m)] for i in range(n)]
     multi = [[0.0] * n for _ in range(n)]
@@ -83,7 +84,7 @@ def _visco_ls(input_m, d: float, m: int, n: int):
 
 
 def compute_gmb_coefficients(md, freq: float, fmin: float, fmax: float):
-    """Return GMB coefficient dict for Medium.set_gmb_coeffs."""
+    """Return the computed GMB coefficient dictionary."""
     nmaxwell = int(md.nmaxwell)
     if nmaxwell <= 0:
         raise ValueError("GMB medium requires nmaxwell > 0")
@@ -206,7 +207,3 @@ def compute_gmb_coefficients(md, freq: float, fmin: float, fmax: float):
         ],
         "wl": torch.tensor(wl, dtype=torch.float32).contiguous(),
     }
-
-
-def apply_gmb_coefficients(md, freq: float, fmin: float, fmax: float) -> None:
-    md.set_gmb_coeffs(compute_gmb_coefficients(md, freq, fmin, fmax))

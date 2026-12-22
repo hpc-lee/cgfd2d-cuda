@@ -211,8 +211,7 @@ struct Simulation::Impl {
     }
     const bool acoustic = (md.kind == MediumKind::AcousticIso);
     is_acoustic = acoustic;
-    if (md.kind == MediumKind::ViscoelasticIso ||
-        md.visco_kind != ViscoKind::None) {
+    if (md.kind == MediumKind::ViscoelasticIso) {
       throw std::runtime_error(
           "GPU solver does not support viscoelastic media: no viscoelastic "
           "kernels are implemented");
@@ -496,7 +495,7 @@ struct Simulation::Impl {
     md_host_struct.siz_iz = md.siz_iz;
     md_host_struct.siz_icmp = md.siz_icmp;
     md_host_struct.medium_type = static_cast<int>(md.kind);
-    md_host_struct.visco_type = static_cast<int>(md.visco_kind);
+    md_host_struct.visco_type = 0;
     md_host_struct.rho = md.rho.data();
     if (md.kind == MediumKind::AcousticIso) {
       md_host_struct.kappa = vec_data_or_null(md.kappa);
@@ -516,7 +515,6 @@ struct Simulation::Impl {
       md_host_struct.c35 = vec_data_or_null(md.c35);
       md_host_struct.c55 = vec_data_or_null(md.c55);
     }
-    md_host_struct.Qs = vec_data_or_null(md.Qs);
     init_md_device(&md_host_struct, &md_d);
 
     // FD operator stores for every [pair][stage][layer].
