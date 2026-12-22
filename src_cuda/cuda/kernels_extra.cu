@@ -73,3 +73,28 @@ bdry_ablexp_apply_device(bdry_t bdry, gd_t *gd, float *w_end, int ncmp)
   }
   return 0;
 }
+
+__global__ void
+zero_edge_gpu(float* w, int ncmp, int nx, int nz, int ni1, int ni2,
+              int nk1, int nk2) {
+  size_t idx = blockIdx.x * blockDim.x + threadIdx.x;
+  size_t plane = static_cast<size_t>(nx) * static_cast<size_t>(nz);
+  size_t total = static_cast<size_t>(ncmp) * plane;
+  if (idx >= total) return;
+  size_t rem = idx % plane;
+  int k = static_cast<int>(rem / static_cast<size_t>(nx));
+  int i = static_cast<int>(rem % static_cast<size_t>(nx));
+  if (k < nk1 || k > nk2 || i < ni1 || i > ni2) {
+    w[idx] = 0.0f;
+  }
+}
+
+void zero_edge_apply_device(float* w, int ncmp, int nx, int nz, int ni1,
+                            int ni2, int nk1, int nk2) {
+  size_t total = static_cast<size_t>(ncmp) *
+                 static_cast<size_t>(nx) * static_cast<size_t>(nz);
+  dim3 block(256);
+  dim3 grid;
+  grid.x = (total + block.x - 1) / block.x;
+  zero_edge_gpu<<<grid, block>>>(w, ncmp, nx, nz, ni1, ni2, nk1, nk2);
+}

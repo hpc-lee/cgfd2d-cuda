@@ -45,6 +45,7 @@ struct SimulationParams {
   float dt = 0.0f;
   int nt_total = 0;
   float t0 = 0.0f;
+  int chunk_steps = 10;
   BoundaryConfig boundary;
   std::vector<StationInput> stations;
   std::vector<LineInput> lines;

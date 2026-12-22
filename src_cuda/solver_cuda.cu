@@ -32,6 +32,8 @@
 
 extern int bdry_ablexp_apply_device(bdry_t bdry, gd_t *gd, float *w_end,
                                     int ncmp);
+extern void zero_edge_apply_device(float* w, int ncmp, int nx, int nz,
+                                   int ni1, int ni2, int nk1, int nk2);
 
 namespace cgfd2d {
 
@@ -68,6 +70,39 @@ const T* vec_data_or_null(const std::vector<T>& v) {
   return v.empty() ? nullptr : v.data();
 }
 
+LocalSnapBlock compute_local_snap_block(const SnapshotInfo& snap,
+                                         int gi0, int gk0, int ni, int nk) {
+  LocalSnapBlock lb;
+  if (snap.ni <= 0 || snap.nk <= 0) return lb;
+  int cfirst = -1, clast = -1;
+  for (int c = 0; c < snap.ni; c++) {
+    int gi = (snap.i1 - 3) + c * snap.di;
+    if (gi >= gi0 && gi < gi0 + ni) {
+      if (cfirst < 0) cfirst = c;
+      clast = c;
+    }
+  }
+  int kfirst = -1, klast = -1;
+  for (int c = 0; c < snap.nk; c++) {
+    int gk = (snap.k1 - 3) + c * snap.dk;
+    if (gk >= gk0 && gk < gk0 + nk) {
+      if (kfirst < 0) kfirst = c;
+      klast = c;
+    }
+  }
+  if (cfirst < 0 || kfirst < 0) return lb;
+  lb.active = 1;
+  lb.lni = clast - cfirst + 1;
+  lb.lnk = klast - kfirst + 1;
+  lb.out_i0 = cfirst;
+  lb.out_k0 = kfirst;
+  lb.i1 = snap.i1 + cfirst * snap.di - gi0;
+  lb.k1 = snap.k1 + kfirst * snap.dk - gk0;
+  lb.di = snap.di;
+  lb.dk = snap.dk;
+  return lb;
+}
+
 } // namespace
 
 struct Simulation::Impl {
@@ -80,10 +115,27 @@ struct Simulation::Impl {
   size_t siz_ilevel = 0;
   int max_nt = 0;
   bool is_acoustic = false;
+  int chunk_steps = 10;
+  int step_cursor = 0;
+  bool chunk_open = false;
+  int chunk_start = 0;
+  int chunk_len = 0;
+  int local_ni = 0;
+  int local_nk = 0;
+  int gi0 = 0;
+  int gk0 = 0;
 
   const Medium* md_host = nullptr;
   FdScheme fd;
-  SimResult res;
+  std::vector<std::string> cmp_names;
+  std::vector<ReceiverInfo> receivers;
+  std::vector<int> owned_receiver_indices;
+  std::vector<LineInfo> lines;
+  std::vector<std::vector<LocalLineSample>> local_line_samples;
+  std::vector<SnapshotInfo> snapshots;
+  std::vector<LocalSnapBlock> local_snap_blocks;
+  std::vector<SnapshotChunk> local_snap_chunks;
+  SimulationChunk chunk;
 
   gd_t gd_d{};
   gdcurv_metric_t metric_d{};
@@ -123,25 +175,29 @@ struct Simulation::Impl {
       throw std::runtime_error("Unsupported medium kind for CUDA solver");
     }
     ncmp = acoustic ? 3 : 5;
-    res.ncmp = ncmp;
-    res.medium_type = static_cast<int>(md.kind);
-    res.visco_type = static_cast<int>(md.visco_kind);
-    res.nt_total = params.nt_total;
-    res.cmp_names.clear();
-    res.cmp_names.push_back("Vx");
-    res.cmp_names.push_back("Vz");
+    cmp_names.clear();
+    cmp_names.push_back("Vx");
+    cmp_names.push_back("Vz");
     if (acoustic) {
-      res.cmp_names.push_back("P");
+      cmp_names.push_back("P");
     } else {
-      res.cmp_names.push_back("Txx");
-      res.cmp_names.push_back("Tzz");
-      res.cmp_names.push_back("Txz");
+      cmp_names.push_back("Txx");
+      cmp_names.push_back("Tzz");
+      cmp_names.push_back("Txz");
     }
 
     dt = params.dt;
     nt_total = params.nt_total;
     t0 = params.t0;
     max_nt = nt_total;
+    chunk_steps = params.chunk_steps;
+    if (chunk_steps < 1) {
+      throw std::runtime_error("chunk_steps must be >= 1");
+    }
+    local_ni = gd.ni;
+    local_nk = gd.nk;
+    gi0 = 0;
+    gk0 = 0;
     siz_iz = static_cast<int>(gd.siz_iz);
     siz_icmp = gd.siz_icmp;
     siz_ilevel = static_cast<size_t>(ncmp) * siz_icmp;
@@ -190,8 +246,10 @@ struct Simulation::Impl {
           rx = gd.coord_get_x(ix, iz);
           rz = gd.coord_get_z(ix, iz);
         }
-        ReceiverResult one;
+        ReceiverInfo one;
         one.name = st.name;
+        one.global_index = static_cast<int>(receivers.size());
+        one.owned = true;
         one.x = rx;
         one.z = rz;
         one.i = ix;
@@ -202,7 +260,6 @@ struct Simulation::Impl {
         one.indx1d[1] = ix + 1 + iz * static_cast<int>(gd.siz_iz);
         one.indx1d[2] = ix + (iz + 1) * static_cast<int>(gd.siz_iz);
         one.indx1d[3] = ix + 1 + (iz + 1) * static_cast<int>(gd.siz_iz);
-        one.seismo.assign(static_cast<size_t>(ncmp) * max_nt, 0.0f);
         if (md.kind == MediumKind::ElasticIso) {
           one.lam0 = md.lambda[one.indx1d[0]];
           one.mu0 = md.mu[one.indx1d[0]];
@@ -210,7 +267,8 @@ struct Simulation::Impl {
           one.lam0 = 0.0f;
           one.mu0 = 0.0f;
         }
-        res.receivers.push_back(std::move(one));
+        owned_receiver_indices.push_back(one.global_index);
+        receivers.push_back(std::move(one));
       } else {
         std::printf("#########         ########\n");
         std::printf("######### Warning ########\n");
@@ -234,7 +292,7 @@ struct Simulation::Impl {
         if (gd.pindx_is_inner(gi, gk)) nr++;
       }
       if (nr > 0) {
-        LineResult line;
+        LineInfo line;
         line.name = li.name;
         line.seq = static_cast<int>(n);
         line.nr = nr;
@@ -242,7 +300,7 @@ struct Simulation::Impl {
         line.recv_iptr.assign(nr, 0);
         line.recv_x.assign(nr, 0.0f);
         line.recv_z.assign(nr, 0.0f);
-        line.seismo.assign(static_cast<size_t>(nr) * ncmp * max_nt, 0.0f);
+        std::vector<LocalLineSample> local;
         int ir_line = 0;
         for (int ipt = 0; ipt < li.count; ipt++) {
           int gi = li.start_i + ipt * li.inc_i;
@@ -255,10 +313,12 @@ struct Simulation::Impl {
             line.recv_iptr[ir_line] = iptr;
             line.recv_x[ir_line] = gd.coord_get_x(i, k);
             line.recv_z[ir_line] = gd.coord_get_z(i, k);
+            local.push_back(LocalLineSample{ir_line, iptr});
             ir_line++;
           }
         }
-        res.lines.push_back(std::move(line));
+        lines.push_back(std::move(line));
+        local_line_samples.push_back(std::move(local));
       }
     }
 
@@ -298,7 +358,7 @@ struct Simulation::Impl {
         if (gi > gd.ni - 1) break;
       }
       if (ngi > 0 && ngk > 0) {
-        SnapshotResult snap;
+        SnapshotInfo snap;
         snap.name = si.name;
         snap.i1 = gi1 + gd.fdx_nghosts;
         snap.k1 = gk1 + gd.fdz_nghosts;
@@ -314,11 +374,13 @@ struct Simulation::Impl {
         snap.is_acoustic = acoustic ? 1 : 0;
         snap.i1_to_glob = i_in_nc;
         snap.k1_to_glob = k_in_nc;
-        res.snapshots.push_back(std::move(snap));
+        LocalSnapBlock lb =
+            compute_local_snap_block(snap, gi0, gk0, local_ni, local_nk);
+        snapshots.push_back(std::move(snap));
+        local_snap_blocks.push_back(lb);
       }
     }
-
-    res.active_snapshots = static_cast<int>(res.snapshots.size());
+    local_snap_chunks.resize(snapshots.size());
 
     //----------------------------------------------------------------------
     // Boundary setup on host
@@ -579,6 +641,7 @@ struct Simulation::Impl {
     }
 
     w_end_host.assign(siz_ilevel, 0.0f);
+    init_chunk_storage();
   }
 
   ~Impl() {
@@ -679,133 +742,299 @@ struct Simulation::Impl {
     }
   }
 
+  void init_chunk_storage() {
+    chunk.times.reserve(static_cast<size_t>(chunk_steps));
+    chunk.receivers.reserve(owned_receiver_indices.size() *
+                            static_cast<size_t>(ncmp) *
+                            static_cast<size_t>(chunk_steps));
+    chunk.lines.resize(lines.size());
+    chunk.line_nr.resize(lines.size(), 0);
+    for (size_t l = 0; l < lines.size(); l++) {
+      size_t local_nr = local_line_samples[l].size();
+      chunk.line_nr[l] = static_cast<int>(local_nr);
+      chunk.lines[l].reserve(local_nr * static_cast<size_t>(ncmp) *
+                             static_cast<size_t>(chunk_steps));
+    }
+    chunk.snapshots.resize(snapshots.size());
+    for (size_t sn = 0; sn < snapshots.size(); sn++) {
+      chunk.snapshots[sn].index = static_cast<int>(sn);
+      chunk.snapshots[sn].ni = snapshots[sn].ni;
+      chunk.snapshots[sn].nk = snapshots[sn].nk;
+    }
+  }
+
+  void open_chunk(int start) {
+    if (chunk_open) return;
+    chunk_open = true;
+    chunk_start = start;
+    chunk_len = 0;
+    const size_t cap = static_cast<size_t>(chunk_steps);
+    chunk.start_step = start;
+    chunk.nsteps = 0;
+    chunk.receiver_count = static_cast<int>(owned_receiver_indices.size());
+    chunk.times.clear();
+    chunk.times.reserve(cap);
+    chunk.receivers.resize(owned_receiver_indices.size() *
+                           static_cast<size_t>(ncmp) * cap);
+    for (size_t l = 0; l < lines.size(); l++) {
+      size_t local_nr = local_line_samples[l].size();
+      chunk.line_nr[l] = static_cast<int>(local_nr);
+      chunk.lines[l].resize(local_nr * static_cast<size_t>(ncmp) * cap);
+    }
+    auto clear_snapshot = [](SnapshotChunk& sc) {
+      sc.times.clear();
+      sc.Vx.clear();
+      sc.Vz.clear();
+      sc.Txx.clear();
+      sc.Tzz.clear();
+      sc.Txz.clear();
+      sc.Tii.clear();
+      sc.Exx.clear();
+      sc.Ezz.clear();
+      sc.Exz.clear();
+    };
+    for (size_t sn = 0; sn < snapshots.size(); sn++) {
+      SnapshotChunk& sc = local_snap_chunks[sn];
+      sc.index = static_cast<int>(sn);
+      sc.ni = local_snap_blocks[sn].lni;
+      sc.nk = local_snap_blocks[sn].lnk;
+      clear_snapshot(sc);
+      clear_snapshot(chunk.snapshots[sn]);
+    }
+  }
+
   void sample_step(int it) {
+    if (it < 0 || it >= nt_total) {
+      throw std::runtime_error("sample_step step index out of range");
+    }
+    if (it != step_cursor) {
+      throw std::runtime_error("sample_step called out of sequence");
+    }
+    if (!chunk_open) open_chunk(it);
+    if (it != chunk_start + chunk_len) {
+      throw std::runtime_error("sample_step chunk sequence mismatch");
+    }
+    if (chunk_len >= chunk_steps) {
+      throw std::runtime_error("sample_step exceeds preallocated chunk_steps");
+    }
+    const int local = chunk_len;
+    const size_t cap = static_cast<size_t>(chunk_steps);
     float t_cur = it * dt + t0;
     float t_end = t_cur + dt;
+    chunk.times.push_back(t_end);
     cudaError_t copy_err = cudaMemcpy(w_end_host.data(), w_end_d,
                                       siz_ilevel * sizeof(float),
                                       cudaMemcpyDeviceToHost);
     CUDACHECK(copy_err);
+    const float* w_end = w_end_host.data();
 
-    // Receivers
-    for (size_t ir = 0; ir < res.receivers.size(); ir++) {
-      ReceiverResult& r = res.receivers[ir];
+    // Receiver sampling (locally owned stations only).
+    for (size_t ir = 0; ir < owned_receiver_indices.size(); ir++) {
+      const ReceiverInfo& r =
+          receivers[static_cast<size_t>(owned_receiver_indices[ir])];
       float Lx2 = r.di;
-      float Lx1 = 1.0 - Lx2;
+      float Lx1 = 1.0f - Lx2;
       float Lz2 = r.dk;
-      float Lz1 = 1.0 - Lz2;
+      float Lz1 = 1.0f - Lz2;
       for (int icmp = 0; icmp < ncmp; icmp++) {
-        int iptr_sta = icmp * max_nt + it;
+        size_t out_idx = (ir * ncmp + icmp) * cap + local;
         size_t iptr_cmp = static_cast<size_t>(icmp) * siz_icmp;
-        r.seismo[iptr_sta] =
-            w_end_host[iptr_cmp + r.indx1d[0]] * Lx1 * Lz1 +
-            w_end_host[iptr_cmp + r.indx1d[1]] * Lx2 * Lz1 +
-            w_end_host[iptr_cmp + r.indx1d[2]] * Lx1 * Lz2 +
-            w_end_host[iptr_cmp + r.indx1d[3]] * Lx2 * Lz2;
+        chunk.receivers[out_idx] =
+            w_end[iptr_cmp + r.indx1d[0]] * Lx1 * Lz1 +
+            w_end[iptr_cmp + r.indx1d[1]] * Lx2 * Lz1 +
+            w_end[iptr_cmp + r.indx1d[2]] * Lx1 * Lz2 +
+            w_end[iptr_cmp + r.indx1d[3]] * Lx2 * Lz2;
       }
     }
 
-    // Lines
-    for (size_t n = 0; n < res.lines.size(); n++) {
-      LineResult& line = res.lines[n];
-      for (int ir = 0; ir < line.nr; ir++) {
-        int iptr = line.recv_iptr[ir];
-        float* this_seismo =
-            line.seismo.data() + static_cast<size_t>(ir) * ncmp * max_nt;
+    // Line sampling (locally owned line points only).
+    for (size_t ln = 0; ln < lines.size(); ln++) {
+      const auto& samples = local_line_samples[ln];
+      std::vector<float>& dst = chunk.lines[ln];
+      for (size_t ir = 0; ir < samples.size(); ir++) {
+        int iptr = samples[ir].iptr;
         for (int icmp = 0; icmp < ncmp; icmp++) {
-          int iptr_seismo = icmp * max_nt + it;
-          this_seismo[iptr_seismo] =
-              w_end_host[static_cast<size_t>(icmp) * siz_icmp + iptr];
+          size_t out_idx = (ir * ncmp + icmp) * cap + local;
+          dst[out_idx] =
+              w_end[static_cast<size_t>(icmp) * siz_icmp + iptr];
         }
       }
     }
 
-    // Snapshots: sampling condition and packing.
-    for (size_t n = 0; n < res.snapshots.size(); n++) {
-      SnapshotResult& snap = res.snapshots[n];
+    // Snapshots (local intersection block only).
+    for (size_t sn = 0; sn < snapshots.size(); sn++) {
+      const SnapshotInfo& snap = snapshots[sn];
+      const LocalSnapBlock& lb = local_snap_blocks[sn];
       int snap_it1 = snap.it1;
       int snap_dit = snap.dit;
       int snap_it_mod = (it - snap_it1) % snap_dit;
       int snap_it_num = (it - snap_it1) / snap_dit;
-      int snap_nt_total = (nt_total - snap_it1) / snap_dit;
-      if (it >= snap_it1 && snap_it_num <= snap_nt_total &&
+      int snap_steps = (nt_total - snap_it1) / snap_dit;
+      if (it >= snap_it1 && snap_it_num <= snap_steps &&
           snap_it_mod == 0) {
-        snap.times.push_back(t_end);
+        SnapshotChunk& sc = local_snap_chunks[sn];
+        sc.times.push_back(t_end);
+        if (!lb.active || lb.lni <= 0 || lb.lnk <= 0) continue;
         size_t frame_elems =
-            static_cast<size_t>(snap.ni) * static_cast<size_t>(snap.nk);
+            static_cast<size_t>(lb.lni) * static_cast<size_t>(lb.lnk);
         auto pack_frame = [&](const float* comp, std::vector<float>& out) {
           size_t old = out.size();
           out.resize(old + frame_elems);
           float* dst = out.data() + old;
           size_t idx = 0;
-          for (int n3 = 0; n3 < snap.nk; n3++) {
-            int k = snap.k1 + n3 * snap.dk;
-            for (int n1 = 0; n1 < snap.ni; n1++) {
-              int i = snap.i1 + n1 * snap.di;
+          for (int n3 = 0; n3 < lb.lnk; n3++) {
+            int k = lb.k1 + n3 * lb.dk;
+            for (int n1 = 0; n1 < lb.lni; n1++) {
+              int i = lb.i1 + n1 * lb.di;
               size_t iptr = static_cast<size_t>(i) +
-                            static_cast<size_t>(k) * static_cast<size_t>(siz_iz);
+                            static_cast<size_t>(k) *
+                                static_cast<size_t>(siz_iz);
               dst[idx++] = comp[iptr];
             }
           }
         };
-        const float* Vx_p = w_end_host.data() + 0 * siz_icmp;
-        const float* Vz_p = w_end_host.data() + 1 * siz_icmp;
-        const float* Txx_p = w_end_host.data() + 2 * siz_icmp;
-        const float* Tzz_p = (is_acoustic ? w_end_host.data() + 2 * siz_icmp
-                                          : w_end_host.data() + 3 * siz_icmp);
-        const float* Txz_p = (is_acoustic ? w_end_host.data() + 2 * siz_icmp
-                                          : w_end_host.data() + 4 * siz_icmp);
+        const float* Vx_p = w_end + 0 * siz_icmp;
+        const float* Vz_p = w_end + 1 * siz_icmp;
+        const float* Txx_p = w_end + 2 * siz_icmp;
+        const float* Tzz_p = (is_acoustic ? w_end + 2 * siz_icmp
+                                          : w_end + 3 * siz_icmp);
+        const float* Txz_p = (is_acoustic ? w_end + 2 * siz_icmp
+                                          : w_end + 4 * siz_icmp);
         if (snap.out_vel == 1) {
-          pack_frame(Vx_p, snap.Vx);
-          pack_frame(Vz_p, snap.Vz);
+          pack_frame(Vx_p, sc.Vx);
+          pack_frame(Vz_p, sc.Vz);
         }
         if (snap.out_stress == 1) {
           if (is_acoustic) {
-            pack_frame(Txx_p, snap.Tii);
+            pack_frame(Txx_p, sc.Tii);
           } else {
-            pack_frame(Txx_p, snap.Txx);
-            pack_frame(Tzz_p, snap.Tzz);
-            pack_frame(Txz_p, snap.Txz);
+            pack_frame(Txx_p, sc.Txx);
+            pack_frame(Tzz_p, sc.Tzz);
+            pack_frame(Txz_p, sc.Txz);
           }
         }
-        if (snap.out_strain == 1) {
-          // Snapshot strain conversion for elastic isotropic media.
-          if (md_d.medium_type == CONST_MEDIUM_ELASTIC_ISO) {
-            size_t old = snap.Exx.size();
-            snap.Exx.resize(old + frame_elems);
-            snap.Ezz.resize(old + frame_elems);
-            snap.Exz.resize(old + frame_elems);
-            float* dst_exx = snap.Exx.data() + old;
-            float* dst_ezz = snap.Ezz.data() + old;
-            float* dst_exz = snap.Exz.data() + old;
-            size_t idx = 0;
-            for (int n3 = 0; n3 < snap.nk; n3++) {
-              int k = snap.k1 + n3 * snap.dk;
-              for (int n1 = 0; n1 < snap.ni; n1++) {
-                int i = snap.i1 + n1 * snap.di;
-                size_t iptr = static_cast<size_t>(i) +
-                              static_cast<size_t>(k) *
-                                  static_cast<size_t>(siz_iz);
-                float lam = md_host->lambda[iptr];
-                float mu = md_host->mu[iptr];
-                float E1 = -lam / (2.0 * mu * (2.0 * lam + 2.0 * mu));
-                float E2 = 0.5 / mu;
-                float E0 = E1 * (Txx_p[iptr] + Tzz_p[iptr]);
-                dst_exx[idx] = E0 - E2 * Txx_p[iptr];
-                dst_ezz[idx] = E0 - E2 * Tzz_p[iptr];
-                dst_exz[idx] = E2 * Txz_p[iptr];
-                idx++;
-              }
+        if (snap.out_strain == 1 && !is_acoustic) {
+          size_t old = sc.Exx.size();
+          sc.Exx.resize(old + frame_elems);
+          sc.Ezz.resize(old + frame_elems);
+          sc.Exz.resize(old + frame_elems);
+          float* dst_exx = sc.Exx.data() + old;
+          float* dst_ezz = sc.Ezz.data() + old;
+          float* dst_exz = sc.Exz.data() + old;
+          size_t idx = 0;
+          for (int n3 = 0; n3 < lb.lnk; n3++) {
+            int k = lb.k1 + n3 * lb.dk;
+            for (int n1 = 0; n1 < lb.lni; n1++) {
+              int i = lb.i1 + n1 * lb.di;
+              size_t iptr = static_cast<size_t>(i) +
+                            static_cast<size_t>(k) *
+                                static_cast<size_t>(siz_iz);
+              float lam_l = md_host->lambda[iptr];
+              float mu_l = md_host->mu[iptr];
+              float E1 = (lam_l + mu_l) /
+                         (mu_l * (3.0f * lam_l + 2.0f * mu_l));
+              float E2 = -lam_l /
+                         (2.0f * mu_l * (3.0f * lam_l + 2.0f * mu_l));
+              float E3 = 1.0f / mu_l;
+              float E0 = E2 * (Txx_p[iptr] + Tzz_p[iptr]);
+              dst_exx[idx] = E0 - (E2 - E1) * Txx_p[iptr];
+              dst_ezz[idx] = E0 - (E2 - E1) * Tzz_p[iptr];
+              dst_exz[idx] = 0.5f * E3 * Txz_p[iptr];
+              idx++;
             }
           }
         }
       }
     }
+    chunk_len++;
+    step_cursor = it + 1;
   }
 
-  void finish_step(int it) {
-    apply_ablexp();
-    sample_step(it);
+  const SimulationChunk& finish_chunk() {
+    auto clear_snapshot = [](SnapshotChunk& sc) {
+      sc.times.clear();
+      sc.Vx.clear();
+      sc.Vz.clear();
+      sc.Txx.clear();
+      sc.Tzz.clear();
+      sc.Txz.clear();
+      sc.Tii.clear();
+      sc.Exx.clear();
+      sc.Ezz.clear();
+      sc.Exz.clear();
+    };
+    auto copy_local_snapshots = [&]() {
+      for (size_t sn = 0; sn < snapshots.size(); sn++) {
+        SnapshotChunk& sc = local_snap_chunks[sn];
+        sc.index = static_cast<int>(sn);
+        sc.ni = local_snap_blocks[sn].lni;
+        sc.nk = local_snap_blocks[sn].lnk;
+        chunk.snapshots[sn] = sc;
+        chunk.snapshots[sn].index = static_cast<int>(sn);
+        chunk.snapshots[sn].ni = sc.ni;
+        chunk.snapshots[sn].nk = sc.nk;
+      }
+    };
+    if (!chunk_open) {
+      chunk.start_step = step_cursor;
+      chunk.nsteps = 0;
+      chunk.receiver_count = static_cast<int>(owned_receiver_indices.size());
+      chunk.times.clear();
+      chunk.receivers.clear();
+      for (size_t l = 0; l < lines.size(); l++) {
+        chunk.line_nr[l] = static_cast<int>(local_line_samples[l].size());
+        chunk.lines[l].clear();
+      }
+      for (size_t sn = 0; sn < snapshots.size(); sn++) {
+        clear_snapshot(local_snap_chunks[sn]);
+        clear_snapshot(chunk.snapshots[sn]);
+      }
+      copy_local_snapshots();
+      return chunk;
+    }
+    const int n = chunk_len;
+    const size_t cap = static_cast<size_t>(chunk_steps);
+    chunk.start_step = chunk_start;
+    chunk.nsteps = n;
+    chunk.receiver_count = static_cast<int>(owned_receiver_indices.size());
+    if (n != chunk_steps) {
+      const size_t recv_slots =
+          owned_receiver_indices.size() * static_cast<size_t>(ncmp);
+      std::vector<float> recv_compact(recv_slots * static_cast<size_t>(n));
+      for (size_t slot = 0; slot < recv_slots; slot++) {
+        if (n > 0) {
+          std::memcpy(recv_compact.data() + slot * static_cast<size_t>(n),
+                      chunk.receivers.data() + slot * cap,
+                      static_cast<size_t>(n) * sizeof(float));
+        }
+      }
+      chunk.receivers.swap(recv_compact);
+      for (size_t l = 0; l < lines.size(); l++) {
+        const size_t ln_slots =
+            local_line_samples[l].size() * static_cast<size_t>(ncmp);
+        std::vector<float> line_compact(ln_slots * static_cast<size_t>(n));
+        for (size_t slot = 0; slot < ln_slots; slot++) {
+          if (n > 0) {
+            std::memcpy(line_compact.data() + slot * static_cast<size_t>(n),
+                        chunk.lines[l].data() + slot * cap,
+                        static_cast<size_t>(n) * sizeof(float));
+          }
+        }
+        chunk.lines[l].swap(line_compact);
+      }
+    }
+    copy_local_snapshots();
+    chunk_open = false;
+    chunk_len = 0;
+    return chunk;
+  }
+
+  void zero_edge() {
+    zero_edge_apply_device(w_rhs_d, ncmp, gd_d.nx, gd_d.nz, gd_d.ni1,
+                           gd_d.ni2, gd_d.nk1, gd_d.nk2);
+  }
+
+  void rotate_levels() {
     float* w_cur_d = w_pre_d;
     w_pre_d = w_end_d;
     w_end_d = w_cur_d;
@@ -891,23 +1120,6 @@ struct Simulation::Impl {
     }
     CUDACHECK(cudaDeviceSynchronize());
   }
-
-  const SimResult& run() {
-    for (int it = 0; it < nt_total; it++) {
-      for (int istage = 0; istage < fd.num_rk_stages; istage++) {
-        onestage(it, istage);
-        if (istage == 0) {
-          rk_combine(fd.rk_a[istage] * dt, fd.rk_b[istage] * dt, 0);
-        } else if (istage < fd.num_rk_stages - 1) {
-          rk_combine(fd.rk_a[istage] * dt, fd.rk_b[istage] * dt, 1);
-        } else {
-          rk_combine(0.0f, fd.rk_b[istage] * dt, 2);
-        }
-      }
-      finish_step(it);
-    }
-    return res;
-  }
 };
 
 Simulation::Simulation(Grid& gd, Medium& md, Source& src,
@@ -924,23 +1136,52 @@ void Simulation::rk_combine(float coef_a, float coef_b, int stage_kind) {
   impl_->rk_combine(coef_a, coef_b, stage_kind);
 }
 
-void Simulation::finish_step(int it) {
-  impl_->finish_step(it);
+void Simulation::apply_ablexp() {
+  impl_->apply_ablexp();
 }
 
-const SimResult& Simulation::result() const {
-  return impl_->res;
+void Simulation::zero_edge() {
+  impl_->zero_edge();
 }
 
-const SimResult& Simulation::run() {
-  return impl_->run();
+void Simulation::rotate_levels() {
+  impl_->rotate_levels();
 }
 
-SimResult run_simulation(Grid& gd, Medium& md, Source& src,
-                         const SimulationParams& params,
-                         const FdScheme& fd) {
-  Simulation sim(gd, md, src, params, fd);
-  return sim.run();
+void Simulation::sample_step(int it) {
+  impl_->sample_step(it);
+}
+
+const SimulationChunk& Simulation::finish_chunk() {
+  return impl_->finish_chunk();
+}
+
+int Simulation::steps() const { return impl_->nt_total; }
+int Simulation::ncmp() const { return impl_->ncmp; }
+int Simulation::medium_type() const { return impl_->md_d.medium_type; }
+int Simulation::visco_type() const { return impl_->md_d.visco_type; }
+bool Simulation::is_acoustic() const { return impl_->is_acoustic; }
+const std::vector<std::string>& Simulation::cmp_names() const {
+  return impl_->cmp_names;
+}
+const std::vector<ReceiverInfo>& Simulation::receivers() const {
+  return impl_->receivers;
+}
+const std::vector<LineInfo>& Simulation::lines() const {
+  return impl_->lines;
+}
+const std::vector<SnapshotInfo>& Simulation::snapshots() const {
+  return impl_->snapshots;
+}
+const std::vector<int>& Simulation::owned_receiver_indices() const {
+  return impl_->owned_receiver_indices;
+}
+const std::vector<std::vector<LocalLineSample>>&
+Simulation::local_line_samples() const {
+  return impl_->local_line_samples;
+}
+const std::vector<LocalSnapBlock>& Simulation::local_snap_blocks() const {
+  return impl_->local_snap_blocks;
 }
 
 } // namespace cgfd2d

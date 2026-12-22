@@ -156,6 +156,8 @@ SimulationParams parse_params(const py::dict& d) {
   p.dt = d["dt"].cast<float>();
   p.nt_total = d["nt_total"].cast<int>();
   p.t0 = d["t0"].cast<float>();
+  p.chunk_steps =
+      d.contains("chunk_steps") ? d["chunk_steps"].cast<int>() : 10;
 
   py::dict bd = d["boundary"].cast<py::dict>();
   const char* side_names[4] = {"x_left", "x_right", "z_bottom", "z_top"};
@@ -217,6 +219,153 @@ SimulationParams parse_params(const py::dict& d) {
     sn.save_strain = sd["save_strain"].cast<int>();
   }
   return p;
+}
+
+py::list local_line_slots(
+    const std::vector<std::vector<LocalLineSample>>& samples, size_t index) {
+  py::list slots;
+  if (index < samples.size()) {
+    for (const auto& sample : samples[index]) {
+      slots.append(sample.slot);
+    }
+  }
+  return slots;
+}
+
+py::dict simulation_metadata_to_dict(const Simulation& sim) {
+  py::dict out;
+  out["steps"] = sim.steps();
+  out["ncmp"] = sim.ncmp();
+  out["medium_type"] = sim.medium_type();
+  out["visco_type"] = sim.visco_type();
+  out["is_acoustic"] = sim.is_acoustic();
+  out["cmp_names"] = sim.cmp_names();
+
+  py::list recv_list;
+  for (const auto& r : sim.receivers()) {
+    py::dict d;
+    d["name"] = r.name;
+    d["x"] = r.x;
+    d["z"] = r.z;
+    d["di"] = r.di;
+    d["dk"] = r.dk;
+    d["i"] = r.i;
+    d["k"] = r.k;
+    d["owned"] = r.owned;
+    d["lam0"] = r.lam0;
+    d["mu0"] = r.mu0;
+    recv_list.append(d);
+  }
+  out["receivers"] = recv_list;
+
+  py::list line_list;
+  const auto& local_line_samples = sim.local_line_samples();
+  for (size_t i = 0; i < sim.lines().size(); i++) {
+    const auto& l = sim.lines()[i];
+    py::dict d;
+    d["name"] = l.name;
+    d["seq"] = l.seq;
+    d["nr"] = l.nr;
+    d["recv_seq"] = l.recv_seq;
+    d["recv_x"] = l.recv_x;
+    d["recv_z"] = l.recv_z;
+    d["local_slots"] = local_line_slots(local_line_samples, i);
+    line_list.append(d);
+  }
+  out["lines"] = line_list;
+
+  py::list snap_list;
+  for (const auto& s : sim.snapshots()) {
+    py::dict d;
+    d["name"] = s.name;
+    d["i1"] = s.i1;
+    d["k1"] = s.k1;
+    d["ni"] = s.ni;
+    d["nk"] = s.nk;
+    d["di"] = s.di;
+    d["dk"] = s.dk;
+    d["it1"] = s.it1;
+    d["dit"] = s.dit;
+    d["i1_to_glob"] = s.i1_to_glob;
+    d["k1_to_glob"] = s.k1_to_glob;
+    d["out_vel"] = s.out_vel;
+    d["out_stress"] = s.out_stress;
+    d["out_strain"] = s.out_strain;
+    d["is_acoustic"] = s.is_acoustic;
+    snap_list.append(d);
+  }
+  out["snapshots"] = snap_list;
+  return out;
+}
+
+py::dict simulation_chunk_to_dict(const Simulation& sim,
+                                  const SimulationChunk& chunk) {
+  py::dict out;
+  const py::ssize_t nsteps = static_cast<py::ssize_t>(chunk.nsteps);
+  const py::ssize_t ncmp = static_cast<py::ssize_t>(sim.ncmp());
+  out["start_step"] = chunk.start_step;
+  out["nsteps"] = chunk.nsteps;
+  out["times"] = vec_to_array<float>(chunk.times, {nsteps});
+  out["receivers"] = vec_to_array<float>(
+      chunk.receivers,
+      {static_cast<py::ssize_t>(chunk.receiver_count), ncmp, nsteps});
+  out["receiver_slots"] = sim.owned_receiver_indices();
+
+  py::list line_list;
+  py::list line_slot_list;
+  const auto& local_line_samples = sim.local_line_samples();
+  for (size_t ln = 0; ln < chunk.lines.size(); ln++) {
+    py::ssize_t lnr = static_cast<py::ssize_t>(chunk.line_nr[ln]);
+    line_list.append(vec_to_array<float>(
+        chunk.lines[ln], {lnr, ncmp, nsteps}));
+    line_slot_list.append(local_line_slots(local_line_samples, ln));
+  }
+  out["lines"] = line_list;
+  out["line_slots"] = line_slot_list;
+
+  py::list snap_list;
+  for (const auto& sc : chunk.snapshots) {
+    const SnapshotInfo& info = sim.snapshots()[sc.index];
+    const LocalSnapBlock& lb = sim.local_snap_blocks()[sc.index];
+    py::dict d;
+    d["index"] = sc.index;
+    d["name"] = info.name;
+    d["local_active"] = lb.active;
+    d["local_i0"] = lb.out_i0;
+    d["local_k0"] = lb.out_k0;
+    d["local_ni"] = lb.lni;
+    d["local_nk"] = lb.lnk;
+    const py::ssize_t nframes =
+        static_cast<py::ssize_t>(sc.times.size());
+    d["times"] = vec_to_array<float>(sc.times, {nframes});
+    std::vector<py::ssize_t> shape = {
+        nframes, static_cast<py::ssize_t>(sc.nk),
+        static_cast<py::ssize_t>(sc.ni)};
+    auto put_tensor = [&](const char* key, const std::vector<float>& data) {
+      d[py::str(key)] = vec_to_array<float>(data, shape);
+    };
+    if (info.out_vel == 1) {
+      put_tensor("Vx", sc.Vx);
+      put_tensor("Vz", sc.Vz);
+    }
+    if (info.out_stress == 1) {
+      if (info.is_acoustic) {
+        put_tensor("Tii", sc.Tii);
+      } else {
+        put_tensor("Txx", sc.Txx);
+        put_tensor("Tzz", sc.Tzz);
+        put_tensor("Txz", sc.Txz);
+      }
+    }
+    if (info.out_strain == 1 && !info.is_acoustic) {
+      put_tensor("Exx", sc.Exx);
+      put_tensor("Ezz", sc.Ezz);
+      put_tensor("Exz", sc.Exz);
+    }
+    snap_list.append(d);
+  }
+  out["snapshots"] = snap_list;
+  return out;
 }
 
 py::dict result_to_dict(const SimResult& res) {
@@ -538,21 +687,21 @@ PYBIND11_MODULE(cgfd2d_cuda, m) {
            py::arg("grid"), py::arg("medium"), py::arg("source"),
            py::arg("params"), py::keep_alive<1, 2>(),
            py::keep_alive<1, 3>(), py::keep_alive<1, 4>())
+      .def("metadata",
+           [](const Simulation& s) {
+             return simulation_metadata_to_dict(s);
+           })
       .def("onestage", &Simulation::onestage, py::arg("it"),
            py::arg("istage"))
       .def("rk_combine", &Simulation::rk_combine, py::arg("coef_a"),
            py::arg("coef_b"), py::arg("stage_kind"))
-      .def("finish_step", &Simulation::finish_step, py::arg("it"))
-      .def("result",
-           [](const Simulation& s) { return result_to_dict(s.result()); });
-
-  m.def("run_simulation",
-        [](Grid& g, Medium& m_, Source& s, const py::dict& params) {
-          SimulationParams p = parse_params(params);
-          FdScheme fd;
-          SimResult res = run_simulation(g, m_, s, p, fd);
-          return result_to_dict(res);
-        },
-        py::arg("grid"), py::arg("medium"), py::arg("source"),
-        py::arg("params"));
+      .def("apply_ablexp", &Simulation::apply_ablexp)
+      .def("zero_edge", &Simulation::zero_edge)
+      .def("rotate_levels", &Simulation::rotate_levels)
+      .def("sample_step", &Simulation::sample_step, py::arg("it"))
+      .def("finish_chunk",
+           [](Simulation& s) {
+             const SimulationChunk& chunk = s.finish_chunk();
+             return simulation_chunk_to_dict(s, chunk);
+           });
 }

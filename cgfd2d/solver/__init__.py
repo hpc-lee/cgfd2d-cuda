@@ -9,8 +9,10 @@ import numpy as np
 
 import cgfd2d_cuda as cpu
 
-from . import config as config_mod
-from . import io_netcdf, media_io, sac, source_io
+from .. import config as config_mod
+from .. import fd as fd_mod
+from .. import io_netcdf, media_io, sac, source_io
+from . import runner
 
 
 def _log(verbose: bool, msg: str) -> None:
@@ -136,6 +138,102 @@ def _compute_strain_traces(seismo: np.ndarray, lam0: float, mu0: float):
     Exz = np.asarray(0.5 * float(E3) * Txz.astype(np.float64),
                      dtype=np.float32)
     return Exx, Ezz, Exz
+
+
+def _assemble_legacy_result(meta, chunks, nt_total):
+    """Build the legacy result dictionary consumed by the output writer."""
+    ncmp = int(meta["ncmp"])
+    receivers = []
+    for rec in meta["receivers"]:
+        item = dict(rec)
+        item["seismo"] = np.zeros((ncmp, nt_total), dtype=np.float32)
+        receivers.append(item)
+    for chunk in chunks:
+        n = int(chunk["nsteps"])
+        start = int(chunk["start_step"])
+        arr = np.asarray(chunk["receivers"], dtype=np.float32)
+        if n <= 0 or arr.size == 0:
+            continue
+        slots = list(chunk.get("receiver_slots", []))
+        for local_slot, global_slot in enumerate(slots):
+            if local_slot < arr.shape[0]:
+                receivers[int(global_slot)]["seismo"][
+                    :, start:start + n
+                ] = arr[local_slot, :, :]
+
+    lines = []
+    for line_meta in meta["lines"]:
+        item = dict(line_meta)
+        item["recv_iptr"] = []
+        item["seismo"] = np.zeros(
+            (int(item["nr"]), ncmp, nt_total), dtype=np.float32
+        )
+        lines.append(item)
+    for chunk in chunks:
+        n = int(chunk["nsteps"])
+        start = int(chunk["start_step"])
+        if n <= 0:
+            continue
+        chunk_lines = chunk.get("lines", [])
+        chunk_slots = chunk.get("line_slots", [])
+        for l_idx, line in enumerate(lines):
+            if l_idx >= len(chunk_lines):
+                continue
+            arr = np.asarray(chunk_lines[l_idx], dtype=np.float32)
+            if arr.size == 0:
+                continue
+            slots = (
+                chunk_slots[l_idx] if l_idx < len(chunk_slots) else []
+            )
+            for local_slot, global_slot in enumerate(slots):
+                if local_slot < arr.shape[0]:
+                    line["seismo"][int(global_slot), :, start:start + n] = (
+                        arr[local_slot, :, :]
+                    )
+
+    snapshots_meta = list(meta["snapshots"])
+    snap_times = [[] for _ in snapshots_meta]
+    snap_fields = [
+        {key: [] for key in (
+            "Vx", "Vz", "Txx", "Tzz", "Txz", "Tii", "Exx", "Ezz", "Exz"
+        )}
+        for _ in snapshots_meta
+    ]
+    for chunk in chunks:
+        for sc in chunk.get("snapshots", []):
+            idx = int(sc["index"])
+            times = np.asarray(sc.get("times", []), dtype=np.float32)
+            if times.size == 0:
+                continue
+            snap_times[idx].append(times.reshape(-1))
+            for key in snap_fields[idx]:
+                if key in sc:
+                    snap_fields[idx][key].append(
+                        np.asarray(sc[key], dtype=np.float32)
+                    )
+    snapshots = []
+    for idx, info in enumerate(snapshots_meta):
+        snap = dict(info)
+        if snap_times[idx]:
+            snap["times"] = np.concatenate(snap_times[idx])
+        else:
+            snap["times"] = np.zeros(0, dtype=np.float32)
+        for key, parts in snap_fields[idx].items():
+            if parts:
+                snap[key] = np.concatenate(parts, axis=0)
+        snapshots.append(snap)
+
+    return {
+        "ncmp": ncmp,
+        "nt_total": nt_total,
+        "active_snapshots": len(snapshots),
+        "medium_type": meta["medium_type"],
+        "visco_type": meta["visco_type"],
+        "cmp_names": list(meta["cmp_names"]),
+        "receivers": receivers,
+        "lines": lines,
+        "snapshots": snapshots,
+    }
 
 
 def run_config(cfg: Dict[str, Any], verbose: bool = True) -> Dict[str, Any]:
@@ -304,7 +402,14 @@ def run_config(cfg: Dict[str, Any], verbose: bool = True) -> Dict[str, Any]:
     }
 
     _log(verbose, "start solver ...")
-    result = cpu.run_simulation(gd, md, src, params)
+    params["chunk_steps"] = 10
+    sim = cpu.Simulation(gd, md, src, params)
+    meta = sim.metadata()
+    fd_tables = fd_mod.build_fd_tables()
+    chunks = runner.run_chunks(
+        sim, fd_tables, float(dt), int(nt_total), 10
+    )
+    result = _assemble_legacy_result(meta, chunks, int(nt_total))
     result["evtnm"] = src.evtnm
     result["dt"] = float(dt)
     result["t0"] = float(t0)
