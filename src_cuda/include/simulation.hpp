@@ -100,6 +100,9 @@ class Simulation {
   const std::vector<LocalSnapBlock>& local_snap_blocks() const;
   bool halo_active() const;
 
+  void halo_begin();
+  void halo_send(int stage_kind);
+  void halo_finish(int stage_kind);
   void halo_pack_x(int stage_kind, float* left, float* right) const;
   void halo_unpack_x(int stage_kind, const float* left, const float* right);
   void halo_pack_z(int stage_kind, float* low, float* high) const;

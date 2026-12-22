@@ -14,123 +14,30 @@ from .contract import SNAPSHOT_META_FIELD_KEYS, snapshot_fields, validate_halo_p
 
 
 class HaloExchange:
-    """Nonblocking x-then-z halo exchange around a C++ Simulation."""
-
-    _TAG_X_LEFT_RECV = 101
-    _TAG_X_RIGHT_RECV = 102
-    _TAG_X_LEFT_SEND = 102
-    _TAG_X_RIGHT_SEND = 101
-    _TAG_Z_LOW_RECV = 104
-    _TAG_Z_HIGH_RECV = 103
-    _TAG_Z_LOW_SEND = 103
-    _TAG_Z_HIGH_SEND = 104
+    """Halo exchange driven by the CUDA extension's MPI implementation."""
 
     def __init__(self, sim, parallel):
         self.sim = sim
         self.active = False
-        self.comm = None
-        self._mpi = None
-        self._float = None
-        self._x_reqs = []
-        self._z_reqs = []
         if parallel is None or parallel.size <= 1:
             return
         plan = sim.halo_plan()
         validate_halo_plan(plan)
         if not bool(plan["active"]):
             return
-        from mpi4py import MPI
-
-        self._mpi = MPI
-        self._float = MPI.FLOAT
-        self.comm = parallel.comm
-        self.neighbors = tuple(int(v) for v in plan["neighbors"])
-        self.xcount = int(plan["xcount"])
-        self.zcount = int(plan["zcount"])
-        self.send_bufs = [
-            torch.empty(self.xcount, dtype=torch.float32),
-            torch.empty(self.xcount, dtype=torch.float32),
-            torch.empty(self.zcount, dtype=torch.float32),
-            torch.empty(self.zcount, dtype=torch.float32),
-        ]
-        self.recv_bufs = [
-            torch.empty(self.xcount, dtype=torch.float32),
-            torch.empty(self.xcount, dtype=torch.float32),
-            torch.empty(self.zcount, dtype=torch.float32),
-            torch.empty(self.zcount, dtype=torch.float32),
-        ]
         self.active = True
 
-    def _irecv(self, buf: torch.Tensor, source: int, tag: int):
-        return self.comm.Irecv(
-            [buf, self._float], source=source, tag=tag
-        )
-
-    def _isend(self, buf: torch.Tensor, dest: int, tag: int):
-        return self.comm.Isend(
-            [buf, self._float], dest=dest, tag=tag
-        )
-
     def begin(self) -> None:
-        if not self.active:
-            return
-        gx_low, gx_high, _, _ = self.neighbors
-        self._x_reqs = []
-        if gx_low >= 0:
-            self._x_reqs.append(self._irecv(
-                self.recv_bufs[0], gx_low, self._TAG_X_LEFT_RECV
-            ))
-        if gx_high >= 0:
-            self._x_reqs.append(self._irecv(
-                self.recv_bufs[1], gx_high, self._TAG_X_RIGHT_RECV
-            ))
+        if self.active:
+            self.sim.halo_begin()
 
     def send(self, stage_kind: int) -> None:
-        if not self.active:
-            return
-        self.sim.halo_pack_x(stage_kind, self.send_bufs[0], self.send_bufs[1])
-        gx_low, gx_high, _, _ = self.neighbors
-        if gx_low >= 0:
-            self._x_reqs.append(self._isend(
-                self.send_bufs[0], gx_low, self._TAG_X_LEFT_SEND
-            ))
-        if gx_high >= 0:
-            self._x_reqs.append(self._isend(
-                self.send_bufs[1], gx_high, self._TAG_X_RIGHT_SEND
-            ))
+        if self.active:
+            self.sim.halo_send(int(stage_kind))
 
     def finish(self, stage_kind: int) -> None:
-        if not self.active:
-            return
-        if self._x_reqs:
-            self._mpi.Request.Waitall(self._x_reqs)
-            self._x_reqs = []
-        self.sim.halo_unpack_x(stage_kind, self.recv_bufs[0], self.recv_bufs[1])
-
-        _, _, gz_low, gz_high = self.neighbors
-        self._z_reqs = []
-        if gz_low >= 0:
-            self._z_reqs.append(self._irecv(
-                self.recv_bufs[2], gz_low, self._TAG_Z_LOW_RECV
-            ))
-        if gz_high >= 0:
-            self._z_reqs.append(self._irecv(
-                self.recv_bufs[3], gz_high, self._TAG_Z_HIGH_RECV
-            ))
-        self.sim.halo_pack_z(stage_kind, self.send_bufs[2], self.send_bufs[3])
-        if gz_low >= 0:
-            self._z_reqs.append(self._isend(
-                self.send_bufs[2], gz_low, self._TAG_Z_LOW_SEND
-            ))
-        if gz_high >= 0:
-            self._z_reqs.append(self._isend(
-                self.send_bufs[3], gz_high, self._TAG_Z_HIGH_SEND
-            ))
-        if self._z_reqs:
-            self._mpi.Request.Waitall(self._z_reqs)
-            self._z_reqs = []
-        self.sim.halo_unpack_z(stage_kind, self.recv_bufs[2], self.recv_bufs[3])
-
+        if self.active:
+            self.sim.halo_finish(int(stage_kind))
 
 def complete_parallel_metadata(meta: Dict[str, Any], parallel) -> Dict[str, Any]:
     """Combine rank-local receiver stiffness and line coordinates on all ranks."""

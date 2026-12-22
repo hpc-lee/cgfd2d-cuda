@@ -98,3 +98,123 @@ void zero_edge_apply_device(float* w, int ncmp, int nx, int nz, int ni1,
   grid.x = (total + block.x - 1) / block.x;
   zero_edge_gpu<<<grid, block>>>(w, ncmp, nx, nz, ni1, ni2, nk1, nk2);
 }
+
+__global__ void
+halo_pack_x_gpu(const float* w, int ncmp, int nz, size_t siz_iz,
+                size_t siz_icmp, int ni1, int ni2, float* left, float* right,
+                int has_left, int has_right) {
+  size_t total = static_cast<size_t>(ncmp) * static_cast<size_t>(nz) * 3;
+  size_t idx = static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+  if (idx >= total) return;
+  size_t r = idx % 3;
+  size_t t = idx / 3;
+  int k = static_cast<int>(t % static_cast<size_t>(nz));
+  int ic = static_cast<int>(t / static_cast<size_t>(nz));
+  const float* base = w + static_cast<size_t>(ic) * siz_icmp +
+                      static_cast<size_t>(k) * siz_iz;
+  if (has_left) left[idx] = base[ni1 + static_cast<int>(r)];
+  if (has_right) right[idx] = base[ni2 - 2 + static_cast<int>(r)];
+}
+
+__global__ void
+halo_unpack_x_gpu(float* w, int ncmp, int nx, int nz, size_t siz_iz,
+                  size_t siz_icmp, const float* left, const float* right,
+                  int has_left, int has_right) {
+  size_t total = static_cast<size_t>(ncmp) * static_cast<size_t>(nz) * 3;
+  size_t idx = static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+  if (idx >= total) return;
+  size_t r = idx % 3;
+  size_t t = idx / 3;
+  int k = static_cast<int>(t % static_cast<size_t>(nz));
+  int ic = static_cast<int>(t / static_cast<size_t>(nz));
+  float* base = w + static_cast<size_t>(ic) * siz_icmp +
+                static_cast<size_t>(k) * siz_iz;
+  if (has_left) base[r] = left[idx];
+  if (has_right) base[nx - 3 + static_cast<int>(r)] = right[idx];
+}
+
+__global__ void
+halo_pack_z_gpu(const float* w, int ncmp, int nx, size_t siz_iz,
+                size_t siz_icmp, int nk1, int nk2, float* low, float* high,
+                int has_low, int has_high) {
+  size_t total = static_cast<size_t>(ncmp) * 3 * static_cast<size_t>(nx);
+  size_t idx = static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+  if (idx >= total) return;
+  int i = static_cast<int>(idx % static_cast<size_t>(nx));
+  size_t t = idx / static_cast<size_t>(nx);
+  int r = static_cast<int>(t % 3);
+  int ic = static_cast<int>(t / 3);
+  const float* base = w + static_cast<size_t>(ic) * siz_icmp;
+  if (has_low) {
+    low[idx] = base[static_cast<size_t>(nk1 + r) * siz_iz + i];
+  }
+  if (has_high) {
+    high[idx] = base[static_cast<size_t>(nk2 - 2 + r) * siz_iz + i];
+  }
+}
+
+__global__ void
+halo_unpack_z_gpu(float* w, int ncmp, int nx, int nz, size_t siz_iz,
+                  size_t siz_icmp, const float* low, const float* high,
+                  int has_low, int has_high) {
+  size_t total = static_cast<size_t>(ncmp) * 3 * static_cast<size_t>(nx);
+  size_t idx = static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+  if (idx >= total) return;
+  int i = static_cast<int>(idx % static_cast<size_t>(nx));
+  size_t t = idx / static_cast<size_t>(nx);
+  int r = static_cast<int>(t % 3);
+  int ic = static_cast<int>(t / 3);
+  float* base = w + static_cast<size_t>(ic) * siz_icmp;
+  if (has_low) base[static_cast<size_t>(r) * siz_iz + i] = low[idx];
+  if (has_high) {
+    base[static_cast<size_t>(nz - 3 + r) * siz_iz + i] = high[idx];
+  }
+}
+
+void halo_pack_x_apply_device(const float* w, int ncmp, int nz,
+                              size_t siz_iz, size_t siz_icmp, int ni1,
+                              int ni2, float* left, float* right,
+                              int has_left, int has_right) {
+  size_t total = static_cast<size_t>(ncmp) * static_cast<size_t>(nz) * 3;
+  if (total == 0) return;
+  dim3 block(256);
+  dim3 grid((total + block.x - 1) / block.x);
+  halo_pack_x_gpu<<<grid, block>>>(w, ncmp, nz, siz_iz, siz_icmp, ni1,
+                                   ni2, left, right, has_left, has_right);
+}
+
+void halo_unpack_x_apply_device(float* w, int ncmp, int nx, int nz,
+                                size_t siz_iz, size_t siz_icmp,
+                                const float* left, const float* right,
+                                int has_left, int has_right) {
+  size_t total = static_cast<size_t>(ncmp) * static_cast<size_t>(nz) * 3;
+  if (total == 0) return;
+  dim3 block(256);
+  dim3 grid((total + block.x - 1) / block.x);
+  halo_unpack_x_gpu<<<grid, block>>>(w, ncmp, nx, nz, siz_iz, siz_icmp,
+                                     left, right, has_left, has_right);
+}
+
+void halo_pack_z_apply_device(const float* w, int ncmp, int nx,
+                              size_t siz_iz, size_t siz_icmp, int nk1,
+                              int nk2, float* low, float* high,
+                              int has_low, int has_high) {
+  size_t total = static_cast<size_t>(ncmp) * 3 * static_cast<size_t>(nx);
+  if (total == 0) return;
+  dim3 block(256);
+  dim3 grid((total + block.x - 1) / block.x);
+  halo_pack_z_gpu<<<grid, block>>>(w, ncmp, nx, siz_iz, siz_icmp, nk1,
+                                   nk2, low, high, has_low, has_high);
+}
+
+void halo_unpack_z_apply_device(float* w, int ncmp, int nx, int nz,
+                                size_t siz_iz, size_t siz_icmp,
+                                const float* low, const float* high,
+                                int has_low, int has_high) {
+  size_t total = static_cast<size_t>(ncmp) * 3 * static_cast<size_t>(nx);
+  if (total == 0) return;
+  dim3 block(256);
+  dim3 grid((total + block.x - 1) / block.x);
+  halo_unpack_z_gpu<<<grid, block>>>(w, ncmp, nx, nz, siz_iz, siz_icmp,
+                                     low, high, has_low, has_high);
+}

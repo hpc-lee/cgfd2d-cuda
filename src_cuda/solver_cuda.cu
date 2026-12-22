@@ -13,6 +13,8 @@
 #include <utility>
 #include <vector>
 
+#include <mpi.h>
+
 #include "simulation.hpp"
 
 #include "constants.h"
@@ -34,6 +36,22 @@ extern int bdry_ablexp_apply_device(bdry_t bdry, gd_t *gd, float *w_end,
                                     int ncmp);
 extern void zero_edge_apply_device(float* w, int ncmp, int nx, int nz,
                                    int ni1, int ni2, int nk1, int nk2);
+extern void halo_pack_x_apply_device(const float* w, int ncmp, int nz,
+                                     size_t siz_iz, size_t siz_icmp, int ni1,
+                                     int ni2, float* left, float* right,
+                                     int has_left, int has_right);
+extern void halo_unpack_x_apply_device(float* w, int ncmp, int nx, int nz,
+                                       size_t siz_iz, size_t siz_icmp,
+                                       const float* left, const float* right,
+                                       int has_left, int has_right);
+extern void halo_pack_z_apply_device(const float* w, int ncmp, int nx,
+                                     size_t siz_iz, size_t siz_icmp, int nk1,
+                                     int nk2, float* low, float* high,
+                                     int has_low, int has_high);
+extern void halo_unpack_z_apply_device(float* w, int ncmp, int nx, int nz,
+                                       size_t siz_iz, size_t siz_icmp,
+                                       const float* low, const float* high,
+                                       int has_low, int has_high);
 
 namespace cgfd2d {
 
@@ -157,10 +175,34 @@ struct Simulation::Impl {
   float* w_end_d = nullptr;
   std::vector<float> w_end_host;
 
+  bool halo_active_mpi = false;
+  size_t halo_xcount = 0;
+  size_t halo_zcount = 0;
+  float* halo_send_x[2] = {nullptr, nullptr};
+  float* halo_recv_x[2] = {nullptr, nullptr};
+  float* halo_send_z[2] = {nullptr, nullptr};
+  float* halo_recv_z[2] = {nullptr, nullptr};
+  std::vector<MPI_Request> halo_x_reqs;
+  std::vector<MPI_Request> halo_z_reqs;
+
   Impl(Grid& gd, Medium& md, Source& src, const SimulationParams& params) {
     gd_copy = gd;
     md_host = &md;
     fd = params.fd;
+    halo_active_mpi = gd.mpi_size > 1;
+    if (halo_active_mpi) {
+      int mpi_initialized = 0;
+      MPI_Initialized(&mpi_initialized);
+      if (!mpi_initialized) {
+        int provided = 0;
+        MPI_Init_thread(nullptr, nullptr, MPI_THREAD_FUNNELED, &provided);
+      }
+      int dev_count = 0;
+      if (cudaGetDeviceCount(&dev_count) == cudaSuccess &&
+          gd.mpi_rank >= 0 && gd.mpi_rank < dev_count) {
+        cudaSetDevice(gd.mpi_rank);
+      }
+    }
     const bool acoustic = (md.kind == MediumKind::AcousticIso);
     is_acoustic = acoustic;
     if (md.kind == MediumKind::ViscoelasticIso ||
@@ -591,22 +633,17 @@ struct Simulation::Impl {
       }
     }
 
-    // Free-surface conversion matrix on device
-    if (bdry_d.is_sides_free[CONST_NDIM - 1][1] == 1) {
-      dim3 block(128);
-      dim3 grid;
-      grid.x = (gd.ni + block.x - 1) / block.x;
-      if (md_d.medium_type == CONST_MEDIUM_ELASTIC_ISO) {
-        sv_curv_col_el_iso_dvh2dvz_gpu<<<grid, block>>>(gd_d, metric_d, md_d,
-                                                        bdry_d);
-      } else if (md_d.medium_type == CONST_MEDIUM_ELASTIC_ANISO) {
-        sv_curv_col_el_aniso_dvh2dvz_gpu<<<grid, block>>>(gd_d, metric_d,
-                                                          md_d, bdry_d);
-      } else if (md_d.medium_type == CONST_MEDIUM_ELASTIC_VTI) {
-        sv_curv_col_el_vti_dvh2dvz_gpu<<<grid, block>>>(gd_d, metric_d, md_d,
-                                                        bdry_d);
+    if (halo_active_mpi) {
+      halo_xcount = static_cast<size_t>(ncmp) *
+                    static_cast<size_t>(gd.nz) * 3;
+      halo_zcount = static_cast<size_t>(ncmp) * 3 *
+                    static_cast<size_t>(gd.nx);
+      for (int i = 0; i < 2; i++) {
+        CUDACHECK(cudaMalloc(&halo_send_x[i], halo_xcount * sizeof(float)));
+        CUDACHECK(cudaMalloc(&halo_recv_x[i], halo_xcount * sizeof(float)));
+        CUDACHECK(cudaMalloc(&halo_send_z[i], halo_zcount * sizeof(float)));
+        CUDACHECK(cudaMalloc(&halo_recv_z[i], halo_zcount * sizeof(float)));
       }
-      CUDACHECK(cudaDeviceSynchronize());
     }
 
     w_end_host.assign(siz_ilevel, 0.0f);
@@ -614,12 +651,120 @@ struct Simulation::Impl {
   }
 
   ~Impl() {
+    if (halo_active_mpi) {
+      for (int i = 0; i < 2; i++) {
+        if (halo_send_x[i]) cudaFree(halo_send_x[i]);
+        if (halo_recv_x[i]) cudaFree(halo_recv_x[i]);
+        if (halo_send_z[i]) cudaFree(halo_send_z[i]);
+        if (halo_recv_z[i]) cudaFree(halo_recv_z[i]);
+      }
+    }
     dealloc_md_device(md_d);
     dealloc_fd_device(fd_wav_d);
     dealloc_metric_device(metric_d);
     dealloc_src_device(src_d);
     dealloc_bdry_device(bdry_d);
     dealloc_wave_device(wav_d);
+  }
+
+  float* halo_level_d(int stage_kind) {
+    if (stage_kind < 0 || stage_kind > 2) {
+      throw std::runtime_error("halo invalid stage_kind");
+    }
+    return (stage_kind == 2) ? w_end_d : w_tmp_d;
+  }
+
+  void halo_begin() {
+    if (!halo_active_mpi) return;
+    halo_x_reqs.clear();
+    const Grid& g = gd_copy;
+    if (g.neigh_x_low >= 0) {
+      MPI_Request req;
+      MPI_Irecv(halo_recv_x[0], static_cast<int>(halo_xcount), MPI_FLOAT,
+                g.neigh_x_low, 101, MPI_COMM_WORLD, &req);
+      halo_x_reqs.push_back(req);
+    }
+    if (g.neigh_x_high >= 0) {
+      MPI_Request req;
+      MPI_Irecv(halo_recv_x[1], static_cast<int>(halo_xcount), MPI_FLOAT,
+                g.neigh_x_high, 102, MPI_COMM_WORLD, &req);
+      halo_x_reqs.push_back(req);
+    }
+  }
+
+  void halo_send(int stage_kind) {
+    if (!halo_active_mpi) return;
+    const Grid& g = gd_copy;
+    float* w = halo_level_d(stage_kind);
+    halo_pack_x_apply_device(
+        w, ncmp, g.nz, g.siz_iz, g.siz_icmp, g.ni1, g.ni2, halo_send_x[0],
+        halo_send_x[1], g.neigh_x_low >= 0, g.neigh_x_high >= 0);
+    CUDACHECK(cudaStreamSynchronize(0));
+    if (g.neigh_x_low >= 0) {
+      MPI_Request req;
+      MPI_Isend(halo_send_x[0], static_cast<int>(halo_xcount), MPI_FLOAT,
+                g.neigh_x_low, 102, MPI_COMM_WORLD, &req);
+      halo_x_reqs.push_back(req);
+    }
+    if (g.neigh_x_high >= 0) {
+      MPI_Request req;
+      MPI_Isend(halo_send_x[1], static_cast<int>(halo_xcount), MPI_FLOAT,
+                g.neigh_x_high, 101, MPI_COMM_WORLD, &req);
+      halo_x_reqs.push_back(req);
+    }
+  }
+
+  void halo_finish(int stage_kind) {
+    if (!halo_active_mpi) return;
+    const Grid& g = gd_copy;
+    if (!halo_x_reqs.empty()) {
+      MPI_Waitall(static_cast<int>(halo_x_reqs.size()), halo_x_reqs.data(),
+                  MPI_STATUSES_IGNORE);
+      halo_x_reqs.clear();
+    }
+    float* w = halo_level_d(stage_kind);
+    halo_unpack_x_apply_device(
+        w, ncmp, g.nx, g.nz, g.siz_iz, g.siz_icmp, halo_recv_x[0],
+        halo_recv_x[1], g.neigh_x_low >= 0, g.neigh_x_high >= 0);
+
+    halo_z_reqs.clear();
+    if (g.neigh_z_low >= 0) {
+      MPI_Request req;
+      MPI_Irecv(halo_recv_z[0], static_cast<int>(halo_zcount), MPI_FLOAT,
+                g.neigh_z_low, 104, MPI_COMM_WORLD, &req);
+      halo_z_reqs.push_back(req);
+    }
+    if (g.neigh_z_high >= 0) {
+      MPI_Request req;
+      MPI_Irecv(halo_recv_z[1], static_cast<int>(halo_zcount), MPI_FLOAT,
+                g.neigh_z_high, 103, MPI_COMM_WORLD, &req);
+      halo_z_reqs.push_back(req);
+    }
+    halo_pack_z_apply_device(
+        w, ncmp, g.nx, g.siz_iz, g.siz_icmp, g.nk1, g.nk2, halo_send_z[0],
+        halo_send_z[1], g.neigh_z_low >= 0, g.neigh_z_high >= 0);
+    CUDACHECK(cudaStreamSynchronize(0));
+    if (g.neigh_z_low >= 0) {
+      MPI_Request req;
+      MPI_Isend(halo_send_z[0], static_cast<int>(halo_zcount), MPI_FLOAT,
+                g.neigh_z_low, 103, MPI_COMM_WORLD, &req);
+      halo_z_reqs.push_back(req);
+    }
+    if (g.neigh_z_high >= 0) {
+      MPI_Request req;
+      MPI_Isend(halo_send_z[1], static_cast<int>(halo_zcount), MPI_FLOAT,
+                g.neigh_z_high, 104, MPI_COMM_WORLD, &req);
+      halo_z_reqs.push_back(req);
+    }
+    if (!halo_z_reqs.empty()) {
+      MPI_Waitall(static_cast<int>(halo_z_reqs.size()), halo_z_reqs.data(),
+                  MPI_STATUSES_IGNORE);
+      halo_z_reqs.clear();
+    }
+    halo_unpack_z_apply_device(
+        w, ncmp, g.nx, g.nz, g.siz_iz, g.siz_icmp, halo_recv_z[0],
+        halo_recv_z[1], g.neigh_z_low >= 0, g.neigh_z_high >= 0);
+    CUDACHECK(cudaStreamSynchronize(0));
   }
 
   void apply_ablexp() {
@@ -1164,31 +1309,160 @@ const Grid& Simulation::grid() const {
 bool Simulation::halo_active() const {
   return impl_->gd_copy.mpi_size > 1;
 }
+void Simulation::halo_begin() {
+  impl_->halo_begin();
+}
+void Simulation::halo_send(int stage_kind) {
+  impl_->halo_send(stage_kind);
+}
+void Simulation::halo_finish(int stage_kind) {
+  impl_->halo_finish(stage_kind);
+}
 void Simulation::halo_pack_x(int stage_kind, float* left, float* right) const {
-  (void)stage_kind;
-  (void)left;
-  (void)right;
-  throw std::runtime_error("halo exchange is not implemented yet");
+  if (!halo_active()) return;
+  const Impl* im = impl_.get();
+  const Grid& g = im->gd_copy;
+  const float* wd = (stage_kind == 2) ? im->w_end_d : im->w_tmp_d;
+  std::vector<float> host(im->siz_ilevel);
+  CUDACHECK(cudaMemcpy(host.data(), wd, host.size() * sizeof(float),
+                       cudaMemcpyDeviceToHost));
+  const int ncmp = im->ncmp;
+  const size_t siz_iz = g.siz_iz;
+  const size_t siz_icmp = g.siz_icmp;
+  if (g.neigh_x_low >= 0) {
+    size_t pos = 0;
+    for (int ic = 0; ic < ncmp; ic++) {
+      const float* base = host.data() + static_cast<size_t>(ic) * siz_icmp;
+      for (int k = 0; k < g.nz; k++) {
+        const float* p = base + static_cast<size_t>(k) * siz_iz + g.ni1;
+        left[pos++] = p[0];
+        left[pos++] = p[1];
+        left[pos++] = p[2];
+      }
+    }
+  }
+  if (g.neigh_x_high >= 0) {
+    size_t pos = 0;
+    for (int ic = 0; ic < ncmp; ic++) {
+      const float* base = host.data() + static_cast<size_t>(ic) * siz_icmp;
+      for (int k = 0; k < g.nz; k++) {
+        const float* p = base + static_cast<size_t>(k) * siz_iz +
+                         (g.ni2 - 2);
+        right[pos++] = p[0];
+        right[pos++] = p[1];
+        right[pos++] = p[2];
+      }
+    }
+  }
 }
 void Simulation::halo_unpack_x(int stage_kind, const float* left,
                                const float* right) {
-  (void)stage_kind;
-  (void)left;
-  (void)right;
-  throw std::runtime_error("halo exchange is not implemented yet");
+  if (!halo_active()) return;
+  Impl* im = impl_.get();
+  const Grid& g = im->gd_copy;
+  float* wd = (stage_kind == 2) ? im->w_end_d : im->w_tmp_d;
+  std::vector<float> host(im->siz_ilevel);
+  CUDACHECK(cudaMemcpy(host.data(), wd, host.size() * sizeof(float),
+                       cudaMemcpyDeviceToHost));
+  const int ncmp = im->ncmp;
+  const size_t siz_iz = g.siz_iz;
+  const size_t siz_icmp = g.siz_icmp;
+  if (g.neigh_x_low >= 0) {
+    size_t pos = 0;
+    for (int ic = 0; ic < ncmp; ic++) {
+      float* base = host.data() + static_cast<size_t>(ic) * siz_icmp;
+      for (int k = 0; k < g.nz; k++) {
+        float* p = base + static_cast<size_t>(k) * siz_iz;
+        p[0] = left[pos++];
+        p[1] = left[pos++];
+        p[2] = left[pos++];
+      }
+    }
+  }
+  if (g.neigh_x_high >= 0) {
+    size_t pos = 0;
+    for (int ic = 0; ic < ncmp; ic++) {
+      float* base = host.data() + static_cast<size_t>(ic) * siz_icmp;
+      for (int k = 0; k < g.nz; k++) {
+        float* p = base + static_cast<size_t>(k) * siz_iz +
+                   (g.nx - 3);
+        p[0] = right[pos++];
+        p[1] = right[pos++];
+        p[2] = right[pos++];
+      }
+    }
+  }
+  CUDACHECK(cudaMemcpy(wd, host.data(), host.size() * sizeof(float),
+                       cudaMemcpyHostToDevice));
 }
 void Simulation::halo_pack_z(int stage_kind, float* low, float* high) const {
-  (void)stage_kind;
-  (void)low;
-  (void)high;
-  throw std::runtime_error("halo exchange is not implemented yet");
+  if (!halo_active()) return;
+  const Impl* im = impl_.get();
+  const Grid& g = im->gd_copy;
+  const float* wd = (stage_kind == 2) ? im->w_end_d : im->w_tmp_d;
+  std::vector<float> host(im->siz_ilevel);
+  CUDACHECK(cudaMemcpy(host.data(), wd, host.size() * sizeof(float),
+                       cudaMemcpyDeviceToHost));
+  const int ncmp = im->ncmp;
+  const size_t siz_iz = g.siz_iz;
+  const size_t siz_icmp = g.siz_icmp;
+  if (g.neigh_z_low >= 0) {
+    size_t pos = 0;
+    for (int ic = 0; ic < ncmp; ic++) {
+      const float* base = host.data() + static_cast<size_t>(ic) * siz_icmp;
+      for (int r = 0; r < 3; r++) {
+        const float* row =
+            base + static_cast<size_t>(g.nk1 + r) * siz_iz;
+        for (int i = 0; i < g.nx; i++) low[pos++] = row[i];
+      }
+    }
+  }
+  if (g.neigh_z_high >= 0) {
+    size_t pos = 0;
+    for (int ic = 0; ic < ncmp; ic++) {
+      const float* base = host.data() + static_cast<size_t>(ic) * siz_icmp;
+      for (int r = 0; r < 3; r++) {
+        const float* row =
+            base + static_cast<size_t>(g.nk2 - 2 + r) * siz_iz;
+        for (int i = 0; i < g.nx; i++) high[pos++] = row[i];
+      }
+    }
+  }
 }
 void Simulation::halo_unpack_z(int stage_kind, const float* low,
                                const float* high) {
-  (void)stage_kind;
-  (void)low;
-  (void)high;
-  throw std::runtime_error("halo exchange is not implemented yet");
+  if (!halo_active()) return;
+  Impl* im = impl_.get();
+  const Grid& g = im->gd_copy;
+  float* wd = (stage_kind == 2) ? im->w_end_d : im->w_tmp_d;
+  std::vector<float> host(im->siz_ilevel);
+  CUDACHECK(cudaMemcpy(host.data(), wd, host.size() * sizeof(float),
+                       cudaMemcpyDeviceToHost));
+  const int ncmp = im->ncmp;
+  const size_t siz_iz = g.siz_iz;
+  const size_t siz_icmp = g.siz_icmp;
+  if (g.neigh_z_low >= 0) {
+    size_t pos = 0;
+    for (int ic = 0; ic < ncmp; ic++) {
+      float* base = host.data() + static_cast<size_t>(ic) * siz_icmp;
+      for (int r = 0; r < 3; r++) {
+        float* row = base + static_cast<size_t>(r) * siz_iz;
+        for (int i = 0; i < g.nx; i++) row[i] = low[pos++];
+      }
+    }
+  }
+  if (g.neigh_z_high >= 0) {
+    size_t pos = 0;
+    for (int ic = 0; ic < ncmp; ic++) {
+      float* base = host.data() + static_cast<size_t>(ic) * siz_icmp;
+      for (int r = 0; r < 3; r++) {
+        float* row = base + static_cast<size_t>(g.nz - 3 + r) * siz_iz;
+        for (int i = 0; i < g.nx; i++) row[i] = high[pos++];
+      }
+    }
+  }
+  CUDACHECK(cudaMemcpy(wd, host.data(), host.size() * sizeof(float),
+                       cudaMemcpyHostToDevice));
 }
 const std::vector<int>& Simulation::owned_receiver_indices() const {
   return impl_->owned_receiver_indices;

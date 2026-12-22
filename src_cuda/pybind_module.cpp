@@ -195,6 +195,9 @@ PYBIND11_MODULE(_cuda, m) {
              s.halo_unpack_z(stage_kind, lbuf.data(), hbuf.data());
            },
            py::arg("stage_kind"), py::arg("low"), py::arg("high"))
+      .def("halo_begin", &Simulation::halo_begin)
+      .def("halo_send", &Simulation::halo_send, py::arg("stage_kind"))
+      .def("halo_finish", &Simulation::halo_finish, py::arg("stage_kind"))
       .def("onestage", &Simulation::onestage,
            py::arg("it"), py::arg("istage"))
       .def("rk_combine", &Simulation::rk_combine,

@@ -234,7 +234,10 @@ def _free_surface_matrix(inputs, md, nx):
         )
         return vec.contiguous()
 
-    e11, e12, e21, e22 = xi_x, xi_z, zeta_x, zeta_z
+    e11 = torch.tensor(xi_x, dtype=torch.float32)
+    e12 = torch.tensor(xi_z, dtype=torch.float32)
+    e21 = torch.tensor(zeta_x, dtype=torch.float32)
+    e22 = torch.tensor(zeta_z, dtype=torch.float32)
     if "c15" in comps:
         c11 = comps["c11"][-1, :]
         c13 = comps["c13"][-1, :]
