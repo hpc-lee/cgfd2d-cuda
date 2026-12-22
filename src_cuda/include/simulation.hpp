@@ -78,8 +78,8 @@ struct SimulationChunk {
 
 class Simulation {
  public:
-  Simulation(Grid& gd, Medium& md, Source& src,
-             const SimulationParams& params, const FdScheme& fd);
+  Simulation(Grid gd, Medium& md, Source src,
+             const SimulationParams& params);
   ~Simulation();
 
   Simulation(const Simulation&) = delete;
@@ -94,10 +94,16 @@ class Simulation {
   const std::vector<ReceiverInfo>& receivers() const;
   const std::vector<LineInfo>& lines() const;
   const std::vector<SnapshotInfo>& snapshots() const;
+  const Grid& grid() const;
   const std::vector<int>& owned_receiver_indices() const;
   const std::vector<std::vector<LocalLineSample>>& local_line_samples() const;
   const std::vector<LocalSnapBlock>& local_snap_blocks() const;
+  bool halo_active() const;
 
+  void halo_pack_x(int stage_kind, float* left, float* right) const;
+  void halo_unpack_x(int stage_kind, const float* left, const float* right);
+  void halo_pack_z(int stage_kind, float* low, float* high) const;
+  void halo_unpack_z(int stage_kind, const float* low, const float* high);
   void onestage(int it, int istage);
   void rk_combine(float coef_a, float coef_b, int stage_kind);
   void apply_ablexp();
@@ -105,6 +111,7 @@ class Simulation {
   void rotate_levels();
   void sample_step(int it);
   const SimulationChunk& finish_chunk();
+  std::vector<float> debug_wavefield(int level) const;
 
  private:
   struct Impl;

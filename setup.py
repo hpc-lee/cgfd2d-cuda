@@ -18,11 +18,11 @@ HOST_SOURCES = [
     "src_cuda/host/media_geometry.cpp",
     "src_cuda/host/media_convert.cpp",
     "src_cuda/host/media_eval.cpp",
-    "src_cuda/host/media_layer.cpp",
     "src_cuda/host/media_grid.cpp",
     "src_cuda/host/media_dispatch.cpp",
-    "src_cuda/host/source.cpp",
     "src_cuda/host/boundary.cpp",
+    "src_cuda/bindings/converters.cpp",
+    "src_cuda/bindings/torch_tensor.cpp",
     "src_cuda/pybind_module.cpp",
 ]
 
@@ -75,12 +75,13 @@ class CudaBuildExt(build_ext):
 
 ext_modules = [
     Extension(
-        "cgfd2d_cuda",
+        "cgfd2d._cuda",
         sources=HOST_SOURCES,
         include_dirs=[
             "src_cuda/include",
             "src_cuda/host",
             "src_cuda/cuda",
+            "src_cuda/bindings",
             pybind11.get_include(),
         ],
         language="c++",

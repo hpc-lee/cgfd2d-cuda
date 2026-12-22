@@ -14,12 +14,11 @@
 
 namespace cgfd2d {
 
-struct StationInput {
+struct StationLocation {
   std::string name;
-  int is_coord = 1;
-  int is_depth = 0;
-  float x = 0.0f;
-  float z = 0.0f;
+  float x = 0.0f, z = 0.0f;
+  float di = 0.0f, dk = 0.0f;
+  int i = 0, k = 0;
 };
 
 struct LineInput {
@@ -43,13 +42,15 @@ struct SnapshotInput {
 
 struct SimulationParams {
   float dt = 0.0f;
-  int nt_total = 0;
+  int steps = 0;
   float t0 = 0.0f;
-  int chunk_steps = 10;
   BoundaryConfig boundary;
-  std::vector<StationInput> stations;
+  BoundaryData boundary_data;
+  std::vector<StationLocation> stations;
   std::vector<LineInput> lines;
   std::vector<SnapshotInput> snapshots;
+  int chunk_steps = 10;
+  FdScheme fd;
 };
 
 struct ReceiverResult {

@@ -1,100 +1,81 @@
-"""Plot station seismograms stored in SAC files."""
+"""Plot station seismograms stored in a station NetCDF file."""
 
 from __future__ import annotations
 
-import json
 import os
 
 import matplotlib.pyplot as plt
-import numpy as np
+import torch
 
-from ..config import remove_comment_keys
-from ..sac import read_sac
-
-
-def _load_raw_config(fname: str) -> dict:
-    with open(fname, "r", encoding="utf-8") as f:
-        return remove_comment_keys(json.load(f))
-
-
-def _first_non_comment_line(fname: str) -> str:
-    with open(fname, "r", encoding="utf-8") as f:
-        for line in f:
-            s = line.rstrip("\r\n")
-            if not s.strip() or s.startswith("#"):
-                continue
-            return s
-    raise ValueError(f"no event name found in {fname}")
+from ..config import load_config
+from ._shared import event_name, to_plot_array
+from .netcdf_io import open_netcdf
 
 
 def draw_seismo_recv(parfnm: str, output_dir: str, varnm: str = "Vx",
                      startid: int = 1, endid: int | None = None,
                      flag_print: int = 0, out_dir: str = ".",
-                     show: bool = False):
-    par = _load_raw_config(parfnm)
-    recvprefix = _first_non_comment_line(par["in_source_file"])
-
-    with open(par["in_station_file"], "r", encoding="utf-8") as f:
-        rows = []
-        for line in f:
-            s = line.strip()
-            if not s or s.startswith("#"):
-                continue
-            rows.append(s)
-
-    n_station = len(rows) - 1
-    if endid is None:
-        endid = n_station
-    if len(rows) < endid + 1:
-        raise ValueError(
-            f"station file has only {n_station} stations, need {endid}"
+                     include_t0: bool = False, show: bool = False):
+    cfg = load_config(parfnm)
+    if not cfg.station_file:
+        raise ValueError("configuration does not define a station file")
+    recvprefix = event_name(cfg.source_file)
+    fname = os.path.join(output_dir, f"{recvprefix}.stations.nc")
+    with open_netcdf(fname, "draw_seismo_recv") as ds:
+        raw_names = ds["station_name"][:]
+        names = [
+            row.tobytes().decode("utf-8").rstrip("\x00 ")
+            for row in raw_names
+        ]
+        n_station = len(names)
+        if endid is None:
+            endid = n_station
+        if endid > n_station or startid < 1 or startid > endid:
+            raise ValueError(
+                f"station output has only {n_station} stations, need "
+                f"range {startid}..{endid}"
+            )
+        if varnm not in ds.variables:
+            raise ValueError(f"station output has no variable {varnm!r}")
+        time = torch.as_tensor(ds["time"][:], dtype=torch.float32)
+        data = torch.as_tensor(
+            ds[varnm][:, startid - 1:endid], dtype=torch.float32
         )
 
-    seismodata_list = []
-    seismot_list = []
-    for irec in range(startid, endid + 1):
-        recvinfo = rows[irec].split()
-        recvnm = recvinfo[0]
-        sacnm = os.path.join(
-            output_dir, f"{recvprefix}.{recvnm}.{varnm}.sac"
-        )
-        sac = read_sac(sacnm)
-        y = sac.data.astype(float)
-        t = sac.t
-        maxabs = np.max(np.abs(y))
+    if include_t0:
+        time = torch.cat((torch.tensor([cfg.time.start],
+                                       dtype=time.dtype), time))
+        data = torch.vstack((torch.zeros((1, data.shape[1]),
+                                         dtype=data.dtype), data))
+
+    seismodata = data.clone()
+    for i in range(seismodata.shape[1]):
+        maxabs = torch.max(torch.abs(seismodata[:, i]))
         if maxabs > 0.0:
-            y = y / maxabs
-        seismodata_list.append(y)
-        seismot_list.append(t)
-
-    seismodata = np.column_stack(seismodata_list)
-    seismot = np.column_stack(seismot_list)
+            seismodata[:, i] /= maxabs
+    seismot = time.unsqueeze(1).repeat(1, seismodata.shape[1])
 
     figs = []
     for iplot, irec in enumerate(range(startid, endid + 1)):
-        fig = plt.figure(iplot + 1)
+        fig, ax = plt.subplots()
         fig.patch.set_facecolor("white")
-        plt.plot(seismot[:, iplot], seismodata[:, iplot], "b", linewidth=1.0)
-        plt.xlabel("Time (s)")
-        plt.ylabel("Amplitude")
-        plt.title(f"{varnm} recv No.{irec}")
+        ax.plot(
+            to_plot_array(seismot[:, iplot]),
+            to_plot_array(seismodata[:, iplot]),
+            "b",
+            linewidth=1.0,
+        )
+        ax.set_xlabel("Time (s)")
+        ax.set_ylabel("Amplitude")
+        ax.set_title(f"{varnm} recv No.{irec}")
         if flag_print:
+            os.makedirs(out_dir, exist_ok=True)
             fig.set_size_inches(800 / 72, 400 / 72)
             fig.savefig(
                 os.path.join(out_dir, f"{varnm}_rec_no{irec}.png"), dpi=100
             )
         figs.append(fig)
 
-    from scipy.io import savemat
-
-    savemat(
-        os.path.join(out_dir, "seismodata1.mat"),
-        {"seismodata1": seismodata},
-    )
-    savemat(
-        os.path.join(out_dir, "seismot1.mat"),
-        {"seismot1": seismot},
-    )
     if show:
         plt.show()
     return figs, seismodata, seismot

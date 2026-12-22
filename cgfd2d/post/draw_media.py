@@ -2,16 +2,11 @@
 
 from __future__ import annotations
 
-import numpy as np
 import matplotlib.pyplot as plt
 
+from ._shared import colormap as _colormap
+from ._shared import to_plot_array
 from .netcdf_io import gather_coord, gather_media
-
-
-def _colormap(name):
-    if name == "parula":
-        return "viridis"
-    return name
 
 
 def draw_media(output_dir: str, subs=(1, 1), subc=(-1, -1), subt=(1, 1),
@@ -24,10 +19,10 @@ def draw_media(output_dir: str, subs=(1, 1), subc=(-1, -1), subt=(1, 1),
 
     if varnm == "Vp":
         rho = gather_media(output_dir, "rho", subs, subc, subt)
-        if media_type == "ac_iso":
+        if media_type in ("ac_iso", "acoustic_iso"):
             kappa = gather_media(output_dir, "kappa", subs, subc, subt)
             v = (kappa / rho) ** 0.5
-        elif media_type == "el_iso":
+        elif media_type in ("el_iso", "elastic_iso"):
             mu = gather_media(output_dir, "mu", subs, subc, subt)
             lam = gather_media(output_dir, "lambda", subs, subc, subt)
             v = ((lam + 2 * mu) / rho) ** 0.5
@@ -55,14 +50,17 @@ def draw_media(output_dir: str, subs=(1, 1), subc=(-1, -1), subt=(1, 1),
     fig, ax = plt.subplots()
     fig.patch.set_facecolor("white")
 
+    xp = to_plot_array(x)
+    zp = to_plot_array(z)
+    vp = to_plot_array(v)
     if scl_caxis is not None:
         mesh = ax.pcolormesh(
-            x, z, v, shading="auto", cmap=_colormap(clrmp),
+            xp, zp, vp, shading="auto", cmap=_colormap(clrmp),
             vmin=scl_caxis[0], vmax=scl_caxis[1],
         )
     else:
         mesh = ax.pcolormesh(
-            x, z, v, shading="auto", cmap=_colormap(clrmp)
+            xp, zp, vp, shading="auto", cmap=_colormap(clrmp)
         )
 
     ax.set_xlabel(f"X axis ({str_unit})")

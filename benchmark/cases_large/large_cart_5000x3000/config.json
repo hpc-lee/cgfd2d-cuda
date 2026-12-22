@@ -1,114 +1,116 @@
 {
-  "number_of_total_grid_points_x": 5000,
-  "number_of_total_grid_points_z": 3000,
-  "size_of_time_step": 0.002,
-  "number_of_time_steps": 5000,
-  "check_stability": 1,
-  "boundary_x_left": {
-    "cfspml": {
+  "grid": {
+    "shape": [
+      5000,
+      3000
+    ],
+    "type": "cartesian",
+    "origin": [
+      0.0,
+      -29990.0
+    ],
+    "spacing": [
+      10.0,
+      10.0
+    ]
+  },
+  "metric": {
+    "type": "calculate"
+  },
+  "time": {
+    "dt": 0.0020000000949949026,
+    "steps": 5001,
+    "start": 0.0,
+    "check_stability": true
+  },
+  "boundaries": {
+    "x_left": {
+      "type": "cfspml",
       "number_of_layers": 20,
-      "alpha_max": 3.14,
+      "alpha_max": 3.140000104904175,
       "beta_max": 2.0,
       "ref_vel": 5000.0
-    }
-  },
-  "boundary_x_right": {
-    "cfspml": {
+    },
+    "x_right": {
+      "type": "cfspml",
       "number_of_layers": 20,
-      "alpha_max": 3.14,
+      "alpha_max": 3.140000104904175,
       "beta_max": 2.0,
       "ref_vel": 5000.0
-    }
-  },
-  "boundary_z_bottom": {
-    "cfspml": {
+    },
+    "z_bottom": {
+      "type": "cfspml",
       "number_of_layers": 20,
-      "alpha_max": 3.14,
+      "alpha_max": 3.140000104904175,
       "beta_max": 2.0,
       "ref_vel": 5000.0
+    },
+    "z_top": {
+      "type": "free"
     }
   },
-  "boundary_z_top": {
-    "free": "timg"
+  "medium": {
+    "type": "elastic_iso",
+    "input": "code"
   },
-  "grid_generation_method": {
-    "cartesian": {
-      "origin": [
-        0.0,
-        -29990.0
-      ],
-      "inteval": [
-        10.0,
-        10.0
-      ]
-    }
+  "source": {
+    "file": "benchmark/cases_large/large_cart_5000x3000/inputs/source.json"
   },
-  "is_export_grid": 1,
-  "grid_export_dir": "benchmark/output/large_cart_5000x3000",
-  "metric_calculation_method": {
-    "calculate": 1
+  "stations": {
+    "file": "benchmark/cases_large/large_cart_5000x3000/inputs/station.json"
   },
-  "is_export_metric": 1,
-  "is_export_media": 1,
-  "media_export_dir": "benchmark/output/large_cart_5000x3000",
-  "in_source_file": "benchmark/cases_large/large_cart_5000x3000/inputs/source.src",
-  "is_export_source": 1,
-  "source_export_dir": "benchmark/output/large_cart_5000x3000",
-  "output_dir": "benchmark/output/large_cart_5000x3000",
-  "in_station_file": "benchmark/cases_large/large_cart_5000x3000/inputs/station.list",
-  "receiver_line": [
+  "receiver_lines": [
     {
       "name": "line_x_1",
-      "grid_index_start": [
-        101,
-        2991
+      "start": [
+        100,
+        2990
       ],
-      "grid_index_incre": [
+      "increment": [
         100,
         0
       ],
-      "grid_index_count": 49
+      "count": 49
     },
     {
       "name": "line_z_1",
-      "grid_index_start": [
-        2501,
-        101
+      "start": [
+        2500,
+        100
       ],
-      "grid_index_incre": [
+      "increment": [
         0,
         50
       ],
-      "grid_index_count": 58
+      "count": 58
     }
   ],
-  "snapshot": [
+  "snapshots": [
     {
       "name": "volume_vel",
-      "grid_index_start": [
-        1,
-        1
+      "start": [
+        0,
+        0
       ],
-      "grid_index_count": [
+      "count": [
         5000,
         3000
       ],
-      "grid_index_incre": [
+      "increment": [
         1,
         1
       ],
-      "time_index_start": 1000,
-      "time_index_incre": 10000,
-      "save_velocity": 1,
-      "save_stress": 0,
-      "save_strain": 0
+      "time_start": 1000,
+      "time_increment": 10000,
+      "save_velocity": true,
+      "save_stress": false,
+      "save_strain": false
     }
   ],
-  "check_nan_every_nummber_of_steps": 0,
-  "output_all": 0,
-  "medium": {
-    "type": "elastic_iso",
-    "input_way": "code",
-    "equivalent_medium_method": "loc"
+  "output": {
+    "directory": "benchmark/output/large_cart_5000x3000",
+    "export_grid": true,
+    "export_metric": true,
+    "export_medium": true
   }
 }

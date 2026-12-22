@@ -124,6 +124,7 @@ struct Simulation::Impl {
   int local_nk = 0;
   int gi0 = 0;
   int gk0 = 0;
+  Grid gd_copy;
 
   const Medium* md_host = nullptr;
   FdScheme fd;
@@ -156,10 +157,10 @@ struct Simulation::Impl {
   float* w_end_d = nullptr;
   std::vector<float> w_end_host;
 
-  Impl(Grid& gd, Medium& md, Source& src, const SimulationParams& params,
-       const FdScheme& fd_in) {
+  Impl(Grid& gd, Medium& md, Source& src, const SimulationParams& params) {
+    gd_copy = gd;
     md_host = &md;
-    fd = fd_in;
+    fd = params.fd;
     const bool acoustic = (md.kind == MediumKind::AcousticIso);
     is_acoustic = acoustic;
     if (md.kind == MediumKind::ViscoelasticIso ||
@@ -187,7 +188,7 @@ struct Simulation::Impl {
     }
 
     dt = params.dt;
-    nt_total = params.nt_total;
+    nt_total = params.steps;
     t0 = params.t0;
     max_nt = nt_total;
     chunk_steps = params.chunk_steps;
@@ -196,70 +197,42 @@ struct Simulation::Impl {
     }
     local_ni = gd.ni;
     local_nk = gd.nk;
-    gi0 = 0;
-    gk0 = 0;
+    gi0 = gd.gi0;
+    gk0 = gd.gk0;
     siz_iz = static_cast<int>(gd.siz_iz);
     siz_icmp = gd.siz_icmp;
     siz_ilevel = static_cast<size_t>(ncmp) * siz_icmp;
 
     //----------------------------------------------------------------------
-    // Receiver setup (GPU 1-based grid-index convention)
+    // Receiver setup (coordinates resolved in Python)
     //----------------------------------------------------------------------
-    for (size_t ir = 0; ir < params.stations.size(); ir++) {
-      const StationInput& st = params.stations[ir];
-      float rx = st.x;
-      float rz = st.z;
-      int is_coord = st.is_coord;
-      int is_depth = st.is_depth;
-      int ix = 0, iz = 0;
-      float rx_inc = 0.0f, rz_inc = 0.0f;
-
-      if (is_coord == 0) {
-        // Receiver grid indices are 1-based; subtract 1 and apply the ghost
-        // offset.
-        rx = rx - 1.0f + static_cast<float>(gd.fdx_nghosts);
-        if (is_depth == 1) {
-          rz = static_cast<float>(gd.nk2) - rz +
-               static_cast<float>(gd.fdz_nghosts);
-        } else {
-          rz = rz - 1.0f + static_cast<float>(gd.fdz_nghosts);
-        }
-        ix = static_cast<int>(rx + 0.0f);
-        iz = static_cast<int>(rz + 0.0f);
-        rx_inc = rx - ix;
-        rz_inc = rz - iz;
-      } else {
-        if (is_depth == 1) gd.depth_to_axis(rx, rz);
-        gd.coord_to_local_indx(rx, rz, ix, iz, rx_inc, rz_inc);
-        if (rx_inc < 0.0f) {
-          rx_inc = 1.0f + rx_inc;
-          ix -= 1;
-        }
-        if (rz_inc < 0.0f) {
-          rz_inc = 1.0f + rz_inc;
-          iz -= 1;
-        }
-      }
-
-      if (gd.lindx_is_inner(ix, iz) == 1) {
-        if (is_coord == 0) {
-          rx = gd.coord_get_x(ix, iz);
-          rz = gd.coord_get_z(ix, iz);
-        }
-        ReceiverInfo one;
-        one.name = st.name;
-        one.global_index = static_cast<int>(receivers.size());
+    const size_t nsta = params.stations.size();
+    for (size_t gi_st = 0; gi_st < nsta; gi_st++) {
+      const StationLocation& loc = params.stations[gi_st];
+      ReceiverInfo one;
+      one.name = loc.name;
+      one.global_index = static_cast<int>(gi_st);
+      one.x = loc.x;
+      one.z = loc.z;
+      one.i = loc.i;
+      one.k = loc.k;
+      one.di = loc.di;
+      one.dk = loc.dk;
+      one.owned = false;
+      int gphy_i = loc.i - gd.fdx_nghosts;
+      int gphy_k = loc.k - gd.fdz_nghosts;
+      bool owned = (gphy_i >= gd.gi0 &&
+                    gphy_i < gd.gi0 + gd.ni &&
+                    gphy_k >= gd.gk0 &&
+                    gphy_k < gd.gk0 + gd.nk);
+      if (owned) {
+        int li = loc.i - gd.gi0;
+        int lk = loc.k - gd.gk0;
         one.owned = true;
-        one.x = rx;
-        one.z = rz;
-        one.i = ix;
-        one.k = iz;
-        one.di = rx_inc;
-        one.dk = rz_inc;
-        one.indx1d[0] = ix + iz * static_cast<int>(gd.siz_iz);
-        one.indx1d[1] = ix + 1 + iz * static_cast<int>(gd.siz_iz);
-        one.indx1d[2] = ix + (iz + 1) * static_cast<int>(gd.siz_iz);
-        one.indx1d[3] = ix + 1 + (iz + 1) * static_cast<int>(gd.siz_iz);
+        one.indx1d[0] = li + lk * static_cast<int>(gd.siz_iz);
+        one.indx1d[1] = li + 1 + lk * static_cast<int>(gd.siz_iz);
+        one.indx1d[2] = li + (lk + 1) * static_cast<int>(gd.siz_iz);
+        one.indx1d[3] = li + 1 + (lk + 1) * static_cast<int>(gd.siz_iz);
         if (md.kind == MediumKind::ElasticIso) {
           one.lam0 = md.lambda[one.indx1d[0]];
           one.mu0 = md.mu[one.indx1d[0]];
@@ -268,16 +241,8 @@ struct Simulation::Impl {
           one.mu0 = 0.0f;
         }
         owned_receiver_indices.push_back(one.global_index);
-        receivers.push_back(std::move(one));
-      } else {
-        std::printf("#########         ########\n");
-        std::printf("######### Warning ########\n");
-        std::printf("#########         ########\n");
-        std::printf(
-            "recv number %d physical coordinates are outside calculation area "
-            "!\n",
-            static_cast<int>(ir));
       }
+      receivers.push_back(std::move(one));
     }
 
     //----------------------------------------------------------------------
@@ -285,41 +250,45 @@ struct Simulation::Impl {
     //----------------------------------------------------------------------
     for (size_t n = 0; n < params.lines.size(); n++) {
       const LineInput& li = params.lines[n];
-      int nr = 0;
+      std::vector<int> seqs, gi_list, gk_list;
       for (int ipt = 0; ipt < li.count; ipt++) {
         int gi = li.start_i + ipt * li.inc_i;
         int gk = li.start_k + ipt * li.inc_k;
-        if (gd.pindx_is_inner(gi, gk)) nr++;
-      }
-      if (nr > 0) {
-        LineInfo line;
-        line.name = li.name;
-        line.seq = static_cast<int>(n);
-        line.nr = nr;
-        line.recv_seq.assign(nr, 0);
-        line.recv_iptr.assign(nr, 0);
-        line.recv_x.assign(nr, 0.0f);
-        line.recv_z.assign(nr, 0.0f);
-        std::vector<LocalLineSample> local;
-        int ir_line = 0;
-        for (int ipt = 0; ipt < li.count; ipt++) {
-          int gi = li.start_i + ipt * li.inc_i;
-          int gk = li.start_k + ipt * li.inc_k;
-          if (gd.pindx_is_inner(gi, gk)) {
-            int i = gi + gd.fdx_nghosts;
-            int k = gk + gd.fdz_nghosts;
-            int iptr = i + k * static_cast<int>(gd.siz_iz);
-            line.recv_seq[ir_line] = ipt;
-            line.recv_iptr[ir_line] = iptr;
-            line.recv_x[ir_line] = gd.coord_get_x(i, k);
-            line.recv_z[ir_line] = gd.coord_get_z(i, k);
-            local.push_back(LocalLineSample{ir_line, iptr});
-            ir_line++;
-          }
+        if (gi < 0 || gi >= gd.global_ni ||
+            gk < 0 || gk >= gd.global_nk) {
+          continue;
         }
-        lines.push_back(std::move(line));
-        local_line_samples.push_back(std::move(local));
+        seqs.push_back(ipt);
+        gi_list.push_back(gi);
+        gk_list.push_back(gk);
       }
+      int nr = static_cast<int>(seqs.size());
+      if (nr == 0) continue;
+      LineInfo line;
+      line.name = li.name;
+      line.seq = static_cast<int>(n);
+      line.nr = nr;
+      line.recv_seq = seqs;
+      line.recv_iptr.assign(nr, 0);
+      line.recv_x.assign(nr, 0.0f);
+      line.recv_z.assign(nr, 0.0f);
+      std::vector<LocalLineSample> local;
+      for (int s = 0; s < nr; s++) {
+        int gi = gi_list[s];
+        int gk = gk_list[s];
+        if (gi >= gd.gi0 && gi < gd.gi0 + gd.ni &&
+            gk >= gd.gk0 && gk < gd.gk0 + gd.nk) {
+          int i = gi - gd.gi0 + gd.fdx_nghosts;
+          int k = gk - gd.gk0 + gd.fdz_nghosts;
+          int iptr = i + k * static_cast<int>(gd.siz_iz);
+          line.recv_iptr[s] = iptr;
+          line.recv_x[s] = gd.coord_get_x(i, k);
+          line.recv_z[s] = gd.coord_get_z(i, k);
+          local.push_back(LocalLineSample{s, iptr});
+        }
+      }
+      lines.push_back(std::move(line));
+      local_line_samples.push_back(std::move(local));
     }
 
     //----------------------------------------------------------------------
@@ -336,26 +305,26 @@ struct Simulation::Impl {
       int gk1 = -1, ngk = 0, k_in_nc = 0;
       for (int n3 = 0; n3 < si.count_k; n3++) {
         int gk = si.start_k + n3 * si.inc_k;
-        if (gd.pindx_is_inner_k(gk) == 1) {
+        if (gk >= 0 && gk < gd.global_nk) {
           if (gk1 == -1) {
             gk1 = gk;
             k_in_nc = n3;
           }
           ngk++;
         }
-        if (gk > gd.nk - 1) break;
+        if (gk > gd.global_nk - 1) break;
       }
       int gi1 = -1, ngi = 0, i_in_nc = 0;
       for (int n1 = 0; n1 < si.count_i; n1++) {
         int gi = si.start_i + n1 * si.inc_i;
-        if (gd.pindx_is_inner_i(gi) == 1) {
+        if (gi >= 0 && gi < gd.global_ni) {
           if (gi1 == -1) {
             gi1 = gi;
             i_in_nc = n1;
           }
           ngi++;
         }
-        if (gi > gd.ni - 1) break;
+        if (gi > gd.global_ni - 1) break;
       }
       if (ngi > 0 && ngk > 0) {
         SnapshotInfo snap;
@@ -386,7 +355,7 @@ struct Simulation::Impl {
     // Boundary setup on host
     //----------------------------------------------------------------------
     Boundary bdry_holder;
-    bdry_holder.init(gd, params.boundary, dt, ncmp);
+    bdry_holder.load(gd, params.boundary, params.boundary_data, ncmp);
 
     md.rho_to_slow();
 
@@ -1122,9 +1091,9 @@ struct Simulation::Impl {
   }
 };
 
-Simulation::Simulation(Grid& gd, Medium& md, Source& src,
-                       const SimulationParams& params, const FdScheme& fd)
-    : impl_(new Impl(gd, md, src, params, fd)) {}
+Simulation::Simulation(Grid gd, Medium& md, Source src,
+                       const SimulationParams& params)
+    : impl_(new Impl(gd, md, src, params)) {}
 
 Simulation::~Simulation() = default;
 
@@ -1155,6 +1124,22 @@ void Simulation::sample_step(int it) {
 const SimulationChunk& Simulation::finish_chunk() {
   return impl_->finish_chunk();
 }
+std::vector<float> Simulation::debug_wavefield(int level) const {
+  float* p = nullptr;
+  switch (level) {
+    case 0: p = impl_->w_pre_d; break;
+    case 1: p = impl_->w_tmp_d; break;
+    case 2: p = impl_->w_rhs_d; break;
+    case 3: p = impl_->w_end_d; break;
+    default: throw std::runtime_error("debug_wavefield invalid level");
+  }
+  std::vector<float> host(impl_->siz_ilevel);
+  if (!host.empty()) {
+    CUDACHECK(cudaMemcpy(host.data(), p, host.size() * sizeof(float),
+                         cudaMemcpyDeviceToHost));
+  }
+  return host;
+}
 
 int Simulation::steps() const { return impl_->nt_total; }
 int Simulation::ncmp() const { return impl_->ncmp; }
@@ -1172,6 +1157,38 @@ const std::vector<LineInfo>& Simulation::lines() const {
 }
 const std::vector<SnapshotInfo>& Simulation::snapshots() const {
   return impl_->snapshots;
+}
+const Grid& Simulation::grid() const {
+  return impl_->gd_copy;
+}
+bool Simulation::halo_active() const {
+  return impl_->gd_copy.mpi_size > 1;
+}
+void Simulation::halo_pack_x(int stage_kind, float* left, float* right) const {
+  (void)stage_kind;
+  (void)left;
+  (void)right;
+  throw std::runtime_error("halo exchange is not implemented yet");
+}
+void Simulation::halo_unpack_x(int stage_kind, const float* left,
+                               const float* right) {
+  (void)stage_kind;
+  (void)left;
+  (void)right;
+  throw std::runtime_error("halo exchange is not implemented yet");
+}
+void Simulation::halo_pack_z(int stage_kind, float* low, float* high) const {
+  (void)stage_kind;
+  (void)low;
+  (void)high;
+  throw std::runtime_error("halo exchange is not implemented yet");
+}
+void Simulation::halo_unpack_z(int stage_kind, const float* low,
+                               const float* high) {
+  (void)stage_kind;
+  (void)low;
+  (void)high;
+  throw std::runtime_error("halo exchange is not implemented yet");
 }
 const std::vector<int>& Simulation::owned_receiver_indices() const {
   return impl_->owned_receiver_indices;

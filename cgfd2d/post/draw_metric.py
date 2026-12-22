@@ -4,13 +4,9 @@ from __future__ import annotations
 
 import matplotlib.pyplot as plt
 
+from ._shared import colormap as _colormap
+from ._shared import to_plot_array
 from .netcdf_io import gather_coord, gather_metric
-
-
-def _colormap(name):
-    if name == "parula":
-        return "viridis"
-    return name
 
 
 def draw_metric(output_dir: str, subs=(1, 1), subc=(-1, -1), subt=(1, 1),
@@ -32,14 +28,17 @@ def draw_metric(output_dir: str, subs=(1, 1), subc=(-1, -1), subt=(1, 1),
     fig, ax = plt.subplots()
     fig.patch.set_facecolor("white")
 
+    xp = to_plot_array(x)
+    zp = to_plot_array(z)
+    vp = to_plot_array(v)
     if scl_caxis is not None:
         mesh = ax.pcolormesh(
-            x, z, v, shading="auto", cmap=_colormap(clrmp),
+            xp, zp, vp, shading="auto", cmap=_colormap(clrmp),
             vmin=scl_caxis[0], vmax=scl_caxis[1],
         )
     else:
         mesh = ax.pcolormesh(
-            x, z, v, shading="auto", cmap=_colormap(clrmp)
+            xp, zp, vp, shading="auto", cmap=_colormap(clrmp)
         )
 
     ax.set_xlabel(f"X axis ({str_unit})")

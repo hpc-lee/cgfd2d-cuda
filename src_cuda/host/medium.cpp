@@ -160,6 +160,33 @@ std::vector<float> Medium::export_component(const std::string& name) const {
   return export_medium_physical(*v, nx, nz, siz_iz);
 }
 
+std::vector<float> Medium::raw_component(const std::string& name) const {
+  const std::vector<float>* v = nullptr;
+  if (name == "rho") v = &rho;
+  else if (name == "kappa") v = &kappa;
+  else if (name == "lambda") v = &lambda;
+  else if (name == "mu") v = &mu;
+  else if (name == "c11") v = &c11;
+  else if (name == "c13") v = &c13;
+  else if (name == "c15") v = &c15;
+  else if (name == "c33") v = &c33;
+  else if (name == "c35") v = &c35;
+  else if (name == "c55") v = &c55;
+  else if (name == "Qp") v = &Qp;
+  else if (name == "Qs") v = &Qs;
+  else if (name.rfind("Ylam", 0) == 0 || name.rfind("Ymu", 0) == 0) {
+    bool is_lam = name.rfind("Ylam", 0) == 0;
+    int idx = std::stoi(name.substr(is_lam ? 4 : 3)) - 1;
+    if (idx >= 0 && idx < nmaxwell) {
+      v = is_lam ? &Ylam[idx] : &Ymu[idx];
+    }
+  }
+  if (v == nullptr) {
+    throw std::runtime_error("unknown medium component: " + name);
+  }
+  return *v;
+}
+
 std::vector<float> Medium::export_rho() const {
   return export_medium_physical(rho, nx, nz, siz_iz);
 }
@@ -197,6 +224,47 @@ void Medium::set_component_physical(const Grid& g, const std::string& name,
       copy_physical_and_symmetrize(g, Ylam[idx], phys);
     } else {
       copy_physical_and_symmetrize(g, Ymu[idx], phys);
+    }
+  }
+}
+
+void Medium::set_component_full_grid(const std::string& name,
+                                     const float* full) {
+  if (!has_component(name)) {
+    throw std::runtime_error("medium component not present: " + name);
+  }
+  std::vector<float>* dst = nullptr;
+  if (name == "rho") dst = &rho;
+  else if (name == "kappa") dst = &kappa;
+  else if (name == "lambda") dst = &lambda;
+  else if (name == "mu") dst = &mu;
+  else if (name == "c11") dst = &c11;
+  else if (name == "c13") dst = &c13;
+  else if (name == "c15") dst = &c15;
+  else if (name == "c33") dst = &c33;
+  else if (name == "c35") dst = &c35;
+  else if (name == "c55") dst = &c55;
+  else if (name == "Qp") dst = &Qp;
+  else if (name == "Qs") dst = &Qs;
+  else {
+    bool is_lam = name.rfind("Ylam", 0) == 0;
+    int idx = std::stoi(name.substr(is_lam ? 4 : 3)) - 1;
+    if (idx >= 0 && idx < nmaxwell) {
+      dst = is_lam ? &Ylam[idx] : &Ymu[idx];
+    }
+  }
+  if (dst == nullptr) {
+    throw std::runtime_error("medium component not present: " + name);
+  }
+  if (dst->size() != siz_icmp) {
+    dst->assign(siz_icmp, 0.0f);
+  }
+  if (siz_icmp > 0) {
+    if (full == nullptr) {
+      throw std::runtime_error("imported medium component is null: " + name);
+    }
+    for (size_t i = 0; i < siz_icmp; i++) {
+      (*dst)[i] = full[i];
     }
   }
 }

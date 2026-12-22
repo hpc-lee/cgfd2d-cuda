@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import matplotlib.pyplot as plt
 
+from ._shared import to_plot_array
 from .netcdf_io import gather_coord
 
 
@@ -23,8 +24,10 @@ def draw_grid_coord(output_dir: str, subs=(1, 1), subc=(-1, -1),
     fig, ax = plt.subplots()
     fig.patch.set_facecolor("white")
 
-    ax.plot(x, z, "r-")
-    ax.plot(x.T, z.T, "r-")
+    xp = to_plot_array(x)
+    zp = to_plot_array(z)
+    ax.plot(xp, zp, "r-")
+    ax.plot(xp.T, zp.T, "r-")
 
     ax.set_xlabel(f"X axis ({str_unit})", fontsize=10)
     ax.set_ylabel(f"Z axis ({str_unit})", fontsize=10)

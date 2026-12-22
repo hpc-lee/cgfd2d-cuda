@@ -30,7 +30,7 @@ def main():
         print(f"=== {case}", flush=True)
         with open(log, "w", encoding="utf-8") as f:
             proc = subprocess.run(
-                [sys.executable, "-m", "cgfd2d", cfg, "--quiet"],
+                [sys.executable, "-m", "cgfd2d", cfg],
                 cwd=REPO, stdout=f, stderr=subprocess.STDOUT,
             )
         if proc.returncode != 0:

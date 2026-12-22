@@ -3,20 +3,15 @@
 from __future__ import annotations
 
 import io
-import json
+import math
 import os
 
-import numpy as np
 import matplotlib.pyplot as plt
 from PIL import Image
 
-from ..config import remove_comment_keys
+from ..config import load_config
+from ._shared import to_plot_array
 from .netcdf_io import gather_coord, gather_snap
-
-
-def _load_raw_config(fname: str) -> dict:
-    with open(fname, "r", encoding="utf-8") as f:
-        return remove_comment_keys(json.load(f))
 
 
 def draw_snap(parfnm: str, output_dir: str, id: int = 1, varnm: str = "Vz",
@@ -25,21 +20,27 @@ def draw_snap(parfnm: str, output_dir: str, id: int = 1, varnm: str = "Vz",
               scl_caxis=None, flag_km: int = 1, flag_print: int = 0,
               savegif: int = 1, scl_daspect=(1, 1, 1), clrmp: str = "jet",
               taut: float = 0.5, save_dir: str = ".", show: bool = False):
-    par = _load_raw_config(parfnm)
-    snap = par["snapshot"][id - 1]
-    snap_subs = [int(v) for v in snap["grid_index_start"]]
-    snap_subc = [int(v) for v in snap["grid_index_count"]]
-    snap_subt = [int(v) for v in snap["grid_index_incre"]]
+    cfg = load_config(parfnm)
+    if nt <= 0:
+        raise ValueError(f"nt must be > 0, got {nt}")
+    if ns < 0 or ne < ns:
+        raise ValueError(f"invalid frame range ns={ns}, ne={ne}")
+    if id < 1 or id > len(cfg.snapshots):
+        raise ValueError(
+            f"snapshot id {id} out of range 1..{len(cfg.snapshots)}"
+        )
+    snap = cfg.snapshots[id - 1]
+    snap_subs = [snap.start[0], snap.start[1]]
+    snap_subc = [snap.count[0], snap.count[1]]
+    snap_subt = [snap.increment[0], snap.increment[1]]
 
-    # GPU configs use 1-based grid_index_start values (matching the CUDA
-    # par_t.cu convention), while gather_coord expects 1-based indices.
-    subs1 = [snap_subs[d] + (subs[d] - 1) * snap_subt[d]
+    subs1 = [snap_subs[d] + (subs[d] - 1) * snap_subt[d] + 1
              for d in range(2)]
     subt1 = [snap_subt[d] * subt[d] for d in range(2)]
     subc1 = [0, 0]
     for d in range(2):
         if subc[d] == -1:
-            subc1[d] = int(np.ceil((snap_subc[d] - subs[d] + 1) / subt[d]))
+            subc1[d] = int(math.ceil((snap_subc[d] - subs[d] + 1) / subt[d]))
         else:
             subc1[d] = int(subc[d])
 
@@ -51,12 +52,15 @@ def draw_snap(parfnm: str, output_dir: str, id: int = 1, varnm: str = "Vz",
     else:
         str_unit = "m"
 
+    if savegif or flag_print:
+        os.makedirs(save_dir, exist_ok=True)
     filename1 = os.path.join(save_dir, f"{varnm}.gif")
     frames = []
     fig, ax = plt.subplots()
     fig.patch.set_facecolor("white")
     cbar = None
 
+    # Frame 0 is zeros at t0; frames 1..N are saved frames from the NetCDF file.
     for nlayer in range(ns, ne + 1, nt):
         v, t = gather_snap(
             parfnm, output_dir, nlayer, varnm, subs, subc, subt, snap_id=id
@@ -64,11 +68,15 @@ def draw_snap(parfnm: str, output_dir: str, id: int = 1, varnm: str = "Vz",
         ax.clear()
         if scl_caxis is not None:
             mesh = ax.pcolormesh(
-                x, z, v, shading="gouraud", cmap=clrmp,
+                to_plot_array(x), to_plot_array(z), to_plot_array(v),
+                shading="gouraud", cmap=clrmp,
                 vmin=scl_caxis[0], vmax=scl_caxis[1],
             )
         else:
-            mesh = ax.pcolormesh(x, z, v, shading="gouraud", cmap=clrmp)
+            mesh = ax.pcolormesh(
+                to_plot_array(x), to_plot_array(z), to_plot_array(v),
+                shading="gouraud", cmap=clrmp,
+            )
         ax.set_xlabel(f"X axis ({str_unit})")
         ax.set_ylabel(f"Z axis ({str_unit})")
         if scl_daspect is not None and scl_daspect[0] == scl_daspect[1]:

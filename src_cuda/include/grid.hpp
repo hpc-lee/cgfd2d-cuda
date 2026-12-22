@@ -34,30 +34,27 @@ struct Grid {
   float xmin = 0.0f, xmax = 0.0f;
   float zmin = 0.0f, zmax = 0.0f;
 
+  // Global partition metadata (serial: global sizes equal local sizes).
+  int global_ni = 0, global_nk = 0;
+  int gi0 = 0, gk0 = 0;
+  bool physical_left = true, physical_right = true;
+  bool physical_bottom = true, physical_top = true;
+  int mpi_rank = 0, mpi_size = 1;
+  int npx = 1, npz = 1;
+  int neigh_x_low = -1, neigh_x_high = -1;
+  int neigh_z_low = -1, neigh_z_high = -1;
+  std::vector<int> x_part_starts, x_part_sizes;
+  std::vector<int> z_part_starts, z_part_sizes;
+
+  Grid() = default;
   Grid(int ni_, int nk_);
 
-  void generate_cartesian(float dx, float dz, float x0, float z0);
-  // physical arrays are (nk, ni) row-major, i fastest
-  void import_coords(const float* x_phys, const float* z_phys);
-  void set_minmax();
-  void calc_metric(const FdScheme& fd);
-  void import_metric(const float* jac_p, const float* xix_p, const float* xiz_p,
-                     const float* ztx_p, const float* ztz_p);
 
   // Geometric symmetry for a single component over the full grid.
   void geometric_symmetry(std::vector<float>& v) const;
   // Mirror symmetry for a single component over the full grid.
   void mirror_symmetry(std::vector<float>& v) const;
 
-  // Export physical interior (nk * ni) flat arrays.
-  std::vector<float> export_physical(const std::vector<float>& v) const;
-  std::vector<float> export_coord_x() const { return export_physical(x2d); }
-  std::vector<float> export_coord_z() const { return export_physical(z2d); }
-  std::vector<float> export_metric_jac() const { return export_physical(jac); }
-  std::vector<float> export_metric_xi_x() const { return export_physical(xi_x); }
-  std::vector<float> export_metric_xi_z() const { return export_physical(xi_z); }
-  std::vector<float> export_metric_zeta_x() const { return export_physical(zeta_x); }
-  std::vector<float> export_metric_zeta_z() const { return export_physical(zeta_z); }
 
   bool lindx_is_inner(int i, int k) const {
     return (i >= ni1 && i <= ni2 && k >= nk1 && k <= nk2);
@@ -83,13 +80,6 @@ struct Grid {
     return z2d[static_cast<size_t>(i) + static_cast<size_t>(k) * siz_iz];
   }
 
-  // Convert physical coordinate to local grid index and fractional offset.
-  // Returns 1 if inside, 0 otherwise.
-  int coord_to_local_indx(float sx, float sz, int& si, int& sk,
-                          float& sx_inc, float& sz_inc) const;
-
-  // Convert depth (positive down) to z-axis using top surface row.
-  void depth_to_axis(float sx, float& sz) const;
 };
 
 } // namespace cgfd2d

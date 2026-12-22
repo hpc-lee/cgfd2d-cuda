@@ -65,8 +65,11 @@ struct GridModel {
   std::vector<int> NGz;
   int NI = 0;
   int NX = 0;
+  int COL0 = 0;
   float MINX = 0.0f;
   float DX = 0.0f;
+  int CONTEXT_IX0 = 0;
+  float CONTEXT_MINX = 0.0f;
   // Fields flattened as (NI, NX), keyed by field name (elevation, rho, vp, ...).
   std::unordered_map<std::string, std::vector<float>> fields;
 
@@ -134,24 +137,17 @@ struct Medium {
                      const float* lam_phys, const float* mu_phys);
   void set_component_physical(const Grid& g, const std::string& name,
                               const float* phys);
+  // Import a full local grid component including ghost cells.
+  void set_component_full_grid(const std::string& name, const float* full);
 
-  // Layer/grid discretization (implemented in media_discretize.cpp)
-  void set_layer(const Grid& g, const LayerModel& lm,
-                 const std::string& method);
+  // Grid-medium discretization (loc/har/ari).
   void set_grid(const Grid& g, const GridModel& gm,
                 const std::string& method);
-
-  // Backwards-compatible wrappers
-  void set_layer_el_iso(const Grid& g, const LayerModel& lm) {
-    set_layer(g, lm, "loc");
-  }
-  void set_grid_el_iso(const Grid& g, const GridModel& gm) {
-    set_grid(g, gm, "loc");
-  }
 
   std::vector<std::string> component_names() const;
   bool has_component(const std::string& name) const;
   std::vector<float> export_component(const std::string& name) const;
+  std::vector<float> raw_component(const std::string& name) const;
 
   std::vector<float> export_rho() const;
   std::vector<float> export_lambda() const;

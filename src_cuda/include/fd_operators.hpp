@@ -7,6 +7,9 @@
 
 namespace cgfd2d {
 
+// Maximum number of points in a one-dimensional finite-difference stencil.
+constexpr int kMaxStencil = 5;
+
 // One-dimensional finite-difference operator used by the DRP/MacCormack
 // scheme. indx holds offsets relative to the current point; coef holds the
 // corresponding weights.
@@ -15,8 +18,8 @@ struct FdOp {
   int half_len = 0;
   int left_len = 0;
   int right_len = 0;
-  std::array<int, 5> indx{};
-  std::array<float, 5> coef{};
+  std::array<int, kMaxStencil> indx{};
+  std::array<float, kMaxStencil> coef{};
 };
 
 // All operators of the collocated DRP/MacCormack scheme.
