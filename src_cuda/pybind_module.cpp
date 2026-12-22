@@ -11,6 +11,7 @@
 #include "fd_operators.hpp"
 #include "grid.hpp"
 #include "medium.hpp"
+#include "simulation.hpp"
 #include "solver.hpp"
 #include "source.hpp"
 
@@ -526,6 +527,24 @@ PYBIND11_MODULE(cgfd2d_cuda, m) {
   m.def("build_source", &build_source_py, py::arg("grid"),
         py::arg("source_dict"), py::arg("t0"), py::arg("dt"),
         py::arg("rk_rhs_time") = std::array<float, 4>{0.0f, 0.5f, 0.5f, 1.0f});
+
+  py::class_<Simulation>(m, "Simulation")
+      .def(py::init([](Grid& g, Medium& m_, Source& s,
+                       const py::dict& params) {
+             SimulationParams p = parse_params(params);
+             FdScheme fd;
+             return std::make_unique<Simulation>(g, m_, s, p, fd);
+           }),
+           py::arg("grid"), py::arg("medium"), py::arg("source"),
+           py::arg("params"), py::keep_alive<1, 2>(),
+           py::keep_alive<1, 3>(), py::keep_alive<1, 4>())
+      .def("onestage", &Simulation::onestage, py::arg("it"),
+           py::arg("istage"))
+      .def("rk_combine", &Simulation::rk_combine, py::arg("coef_a"),
+           py::arg("coef_b"), py::arg("stage_kind"))
+      .def("finish_step", &Simulation::finish_step, py::arg("it"))
+      .def("result",
+           [](const Simulation& s) { return result_to_dict(s.result()); });
 
   m.def("run_simulation",
         [](Grid& g, Medium& m_, Source& s, const py::dict& params) {
