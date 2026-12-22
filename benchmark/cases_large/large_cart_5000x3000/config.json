@@ -1,0 +1,114 @@
+{
+  "number_of_total_grid_points_x": 5000,
+  "number_of_total_grid_points_z": 3000,
+  "size_of_time_step": 0.002,
+  "number_of_time_steps": 5000,
+  "check_stability": 1,
+  "boundary_x_left": {
+    "cfspml": {
+      "number_of_layers": 20,
+      "alpha_max": 3.14,
+      "beta_max": 2.0,
+      "ref_vel": 5000.0
+    }
+  },
+  "boundary_x_right": {
+    "cfspml": {
+      "number_of_layers": 20,
+      "alpha_max": 3.14,
+      "beta_max": 2.0,
+      "ref_vel": 5000.0
+    }
+  },
+  "boundary_z_bottom": {
+    "cfspml": {
+      "number_of_layers": 20,
+      "alpha_max": 3.14,
+      "beta_max": 2.0,
+      "ref_vel": 5000.0
+    }
+  },
+  "boundary_z_top": {
+    "free": "timg"
+  },
+  "grid_generation_method": {
+    "cartesian": {
+      "origin": [
+        0.0,
+        -29990.0
+      ],
+      "inteval": [
+        10.0,
+        10.0
+      ]
+    }
+  },
+  "is_export_grid": 1,
+  "grid_export_dir": "benchmark/output/large_cart_5000x3000",
+  "metric_calculation_method": {
+    "calculate": 1
+  },
+  "is_export_metric": 1,
+  "is_export_media": 1,
+  "media_export_dir": "benchmark/output/large_cart_5000x3000",
+  "in_source_file": "benchmark/cases_large/large_cart_5000x3000/inputs/source.src",
+  "is_export_source": 1,
+  "source_export_dir": "benchmark/output/large_cart_5000x3000",
+  "output_dir": "benchmark/output/large_cart_5000x3000",
+  "in_station_file": "benchmark/cases_large/large_cart_5000x3000/inputs/station.list",
+  "receiver_line": [
+    {
+      "name": "line_x_1",
+      "grid_index_start": [
+        101,
+        2991
+      ],
+      "grid_index_incre": [
+        100,
+        0
+      ],
+      "grid_index_count": 49
+    },
+    {
+      "name": "line_z_1",
+      "grid_index_start": [
+        2501,
+        101
+      ],
+      "grid_index_incre": [
+        0,
+        50
+      ],
+      "grid_index_count": 58
+    }
+  ],
+  "snapshot": [
+    {
+      "name": "volume_vel",
+      "grid_index_start": [
+        1,
+        1
+      ],
+      "grid_index_count": [
+        5000,
+        3000
+      ],
+      "grid_index_incre": [
+        1,
+        1
+      ],
+      "time_index_start": 1000,
+      "time_index_incre": 10000,
+      "save_velocity": 1,
+      "save_stress": 0,
+      "save_strain": 0
+    }
+  ],
+  "check_nan_every_nummber_of_steps": 0,
+  "output_all": 0,
+  "medium": {
+    "type": "elastic_iso",
+    "input_way": "code",
+    "equivalent_medium_method": "loc"
+  }
+}
