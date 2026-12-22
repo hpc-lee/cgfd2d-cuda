@@ -103,10 +103,6 @@ class Simulation {
   void halo_begin();
   void halo_send(int stage_kind);
   void halo_finish(int stage_kind);
-  void halo_pack_x(int stage_kind, float* left, float* right) const;
-  void halo_unpack_x(int stage_kind, const float* left, const float* right);
-  void halo_pack_z(int stage_kind, float* low, float* high) const;
-  void halo_unpack_z(int stage_kind, const float* low, const float* high);
   void onestage(int it, int istage);
   void rk_combine(float coef_a, float coef_b, int stage_kind);
   void apply_ablexp();

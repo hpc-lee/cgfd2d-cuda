@@ -14,8 +14,8 @@ tools for `cgfd2d-cuda`.
 - `cases_large/large_cart_5000x3000`: 5000 x 3000 Cartesian elastic
   isotropic timing case (no reference output; see the main `README.md`
   performance section).
-- Three historical cases use the removed `tti` equivalent-medium method and
-  are skipped by `run_all_cases.py`:
+- Three benchmark cases use the unsupported `tti` equivalent-medium method
+  and are skipped by `run_all_cases.py`:
   `p2_aniso_grid_iso_tti_ablexp_analytic`,
   `p2_aniso_layer_iso_tti_ablexp_analytic`, and
   `p2_aniso_layer_vti_tti_ablexp_analytic`.

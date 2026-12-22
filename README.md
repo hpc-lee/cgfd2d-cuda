@@ -45,8 +45,8 @@ Not supported by this GPU implementation:
 - `elastic_viscoelastic_iso` (Graves Qs and GMB attenuation): no
   viscoelastic CUDA kernels are implemented. Such configurations fail early
   with an explicit error message.
-- The removed `tti` equivalent-medium method; the three historical benchmark
-  cases that used it are skipped by the benchmark runner.
+- The `tti` equivalent-medium method; three benchmark cases that used it are
+  skipped by the benchmark runner.
 - Snapshot `save_strain` for VTI/anisotropic media and acoustic `Eii`
   snapshot strain.
 
@@ -226,17 +226,29 @@ Measured on the available A40 GPU (`CUDA_VISIBLE_DEVICES=3`, single process):
 | Version | Wall time (s) | Solve time (s) | Peak GPU memory (MiB) | Peak RSS (MiB) |
 |---|---:|---:|---:|---:|
 | This version (Python loop, `cgfd2d-cuda`) | 121.390 | 114.134 | 1934 | 2591.3 |
-| Original CUDA program (`gpu-CGFD2D-elastic`, standalone C++) | 119.355 | 116.000 | 1934 | 1855.0 |
+| Standalone C++ program (`gpu-CGFD2D-elastic`) | 119.355 | 116.000 | 1934 | 1855.0 |
 
-The large-case output was also compared numerically against the original
-program's output with the same FP32 criteria as the 102-case benchmark:
+The large-case output was also compared numerically against the standalone
+C++ program's output with the same FP32 criteria as the 102-case benchmark:
 overall PASS, worst `max_abs/max|ref| = 2.455974e-05`, worst `rel_L2 =
 7.044458e-06` (station/line traces aligned by offset 2; snapshot field
 variables are structurally checked and N/A because the reference saves
-pre-step frames while this version saves post-step frames). The original
-program cannot be run with the CPU JSON configuration directly, so the
-reference run was produced with an equivalent input converted for the
-original program and its output was compared with `tests/compare_baselines.py`.
+pre-step frames while this version saves post-step frames). The standalone
+program cannot run the CPU JSON configuration directly, so the reference run
+was produced with an equivalent input converted for that program and its
+output was compared with `tests/compare_baselines.py`.
+
+Whole-case serial wall times on the same A40 GPU:
+
+| Case | Standalone C++ program (s) | This version (s) |
+|---|---:|---:|
+| `b01_cart_cfspml_analytic_code` | 2.58 | 3.50 |
+| `p2_aniso_code_loc_cfspml_analytic` | 0.47 | 2.33 |
+
+For `p2_aniso_code_loc_cfspml_analytic`, preprocessing takes 0.56 s in this
+version and the solver time loop takes about 0.08 s. The slowdown on small
+cases therefore comes mainly from Python startup (including the torch import)
+and preprocessing rather than from the Python time loop.
 
 For the small 61 x 41 acoustic step-1 timing case (101 steps), driving
 `onestage` and `rk_combine` from Python added about 7-15 us per time step
@@ -257,20 +269,19 @@ The suite has 91 tests (1 skipped: the MPI corner test is enabled only with
 CSR/stencil operators, the Python time loop, Python preprocessing, media
 evaluation, output contracts, and post-processing.
 
-### Comparison with the old CUDA baseline
+### Comparison with reference outputs
 
-The 102 benchmark configurations in `benchmark/cases/` are the same cases
-used for the original CUDA baseline (`07c56c4`). Three cases that used the
-removed `tti` equivalent-medium method are no longer valid under the CPU
-configuration schema and are skipped:
+The 102 benchmark configurations in `benchmark/cases/` include 99 supported
+cases with saved reference outputs for the bitwise comparison. Three cases
+use the unsupported `tti` equivalent-medium method and are skipped:
 
 - `p2_aniso_grid_iso_tti_ablexp_analytic`
 - `p2_aniso_layer_iso_tti_ablexp_analytic`
 - `p2_aniso_layer_vti_tti_ablexp_analytic`
 
-The remaining 99 serial outputs are bitwise identical to the saved
-`07c56c4` outputs (all static files, snapshots, station traces, and receiver
-line traces):
+The 99 supported serial outputs are bitwise identical to the saved reference
+outputs (all static files, snapshots, station traces, and receiver line
+traces):
 
 ```text
 baseline_cases=102 compared=99 bitwise_ok=99 failed=3
