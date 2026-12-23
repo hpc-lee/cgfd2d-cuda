@@ -25,6 +25,7 @@ from cgfd2d.solver.contract import (
     validate_metadata,
 )
 from cgfd2d.solver.runner import run_time_step
+from cgfd2d.solver.device import allocate_device_buffers
 
 
 def _make_simulation(steps=2, chunk_steps=2, outputs=False,
@@ -96,7 +97,8 @@ def _make_simulation(steps=2, chunk_steps=2, outputs=False,
         "stations": stations, "lines": lines, "snapshots": snapshots,
         "chunk_steps": chunk_steps,
     }
-    return _core.Simulation(inputs, md, params), fd, gd
+    buffers = allocate_device_buffers(inputs, md, params)
+    return _core.Simulation(inputs, md, params, buffers), fd, gd
 
 
 class TestOperatorInterface(unittest.TestCase):

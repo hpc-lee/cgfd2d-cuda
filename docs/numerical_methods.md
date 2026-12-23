@@ -11,8 +11,10 @@ The solver advances the velocity-stress system on a 2D curvilinear grid
 symmetry, and metric derivatives (`xi_x`, `xi_z`, `zeta_x`, `zeta_z`) and
 the Jacobian are implemented with vectorized FP32 PyTorch operations in
 `cgfd2d/grid.py` (or metrics can be imported from a NetCDF file). The
-finite-difference operator tables are generated in `cgfd2d/fd.py` and
-passed to C++ through `SolverInputs`.
+finite-difference operator tables are generated in `cgfd2d/fd.py`; the fixed
+coefficient values are compiled into CUDA `__constant__` memory
+(`src_cuda/cuda/fd_const.cuh`), while index/shift/length metadata is passed
+through `SolverInputs`.
 
 The interior spatial derivative uses a five-point DRP (dispersion-relation-
 preserving) stencil in both directions, evaluated in the reference
@@ -155,8 +157,8 @@ operators and does not need to be modified when a medium is added.
 Medium support combines Python configuration and setup
 (`cgfd2d/config/`, `cgfd2d/io/media.py`, `cgfd2d/boundary.py`) with the
 CUDA kernels in `src_cuda/cuda/`.  A new medium requires its configuration
-entry, medium components and pointwise conversion in the C++ medium sources,
-and a CUDA time-stepping kernel selected by medium kind.
+entry, medium components and pointwise conversion in the Python medium
+modules, and a CUDA time-stepping kernel selected by medium kind.
 
 The complete configuration reference is in
 [`docs/configuration.md`](configuration.md).
@@ -187,7 +189,7 @@ Preparation and localization are local:
   released before time stepping.
 - Source/station JSON inputs use absolute physical coordinates or absolute
   grid indices and have no depth field.  Mixed depth/physical point files can
-  be converted and checked offline with `cgfd2d.prepare_physical_coordinates`,
+  be converted and checked offline with `preprocess.prepare_physical_coordinates`,
   which takes the grid description and `x z flag` points (`1`=depth,
   `0`=physical), outputs physical points, and checks grid containment.
   Absolute-coordinate points are located with `coord_to_local_index` on each
@@ -204,9 +206,9 @@ Preparation and localization are local:
   processes enable the free surface.
 
 Time stepping is orchestrated in Python (`cgfd2d/solver/runner.py`) while the
-CUDA `Simulation` object owns the wavefield arrays on the device and exposes
-non-looping operators.  The operator call order is part of the interface
-contract:
+CUDA `Simulation` object references the PyTorch-owned device wavefield arrays
+and exposes non-looping operators.  The operator call order is part of the
+interface contract:
 
 1. Python `HaloExchange.begin()` calls the extension's `halo_begin()`, which
    posts nonblocking CUDA-aware MPI receives for the x faces directly into
@@ -220,7 +222,7 @@ contract:
 5. Python `HaloExchange.finish(stage_kind)` calls `halo_finish(stage_kind)`,
    which waits for and unpacks the x faces, then posts receives, packs,
    sends, waits for, and unpacks the z faces on the device;
-6. after the last RK stage: `sample_step(it)`, `zero_edge()`,
+6. after the last RK stage: `sample_step(it)`,
    `rotate_levels()`; `finish_chunk()` gathers and returns the output chunk.
 
 `run_rk_stage` / `run_time_step` in `runner.py` are the Python helpers
@@ -259,19 +261,35 @@ use the communicator created by Python (`mpi4py`) during one-time setup.
 ## Python/C++ data exchange
 
 Prepared solver inputs live in `cgfd2d/solver/inputs.py` (`SolverInputs`):
-torch tensors (`x`, `z`, `jac`, `xi_x`, `xi_z`, `zeta_x`, `zeta_z`) covering
-the full grid in serial or the local block (including ghosts) under MPI,
-finite-difference tables (`cgfd2d/fd.py`), source injection arrays
+CPU torch tensors (`x`, `z`, `jac`, `xi_x`, `xi_z`, `zeta_x`, `zeta_z`)
+covering the full grid in serial or the local block (including ghosts) under
+MPI, finite-difference tables (`cgfd2d/fd.py`), source injection arrays
 (`cgfd2d/source.py`, built from wavelets/localization in Python), and MPI
-partition/layout metadata. C++ borrows pointers to these buffers through
-pybind11's array interface without copying; all arrays must be CPU,
-contiguous, float32 (or int32 for index tables). The extension module
-`cgfd2d._cuda` exposes `build_medium`, `Medium.export`,
-`Medium.estimate_dtmax`, `Simulation(inputs, medium, params)`, its stepping
-operators (`onestage`, `rk_combine`, `apply_ablexp`, `zero_edge`,
-`rotate_levels`, `sample_step`, `finish_chunk`), `metadata`, the C++ MPI
-halo methods (`halo_plan`, `halo_begin`, `halo_send`, `halo_finish`), and
-the test-only `_debug_wavefield`.
+partition/layout metadata. Setup reads only metadata and precomputed
+line-coordinate lookups from Python; coordinate and metric arrays stay on the
+CPU until uploaded to the device buffers. Input arrays must be CPU,
+contiguous, float32 (or int32 for index tables).
+
+All persistent GPU buffers are separate CUDA torch tensors allocated once in
+`cgfd2d/solver/device.py:allocate_device_buffers`: the four wavefield levels,
+metric arrays, medium components, source arrays, boundary/PML coefficients
+and auxiliary levels, finite-difference index/shift/length tables (fixed
+coefficients live in CUDA constant memory), MPI halo buffers, and compact
+sampling buffers. The extension validates each
+tensor (CUDA, contiguous, dtype, element count), reads its `data_ptr()` once
+at setup, and fills the `Simulation` device descriptors; it performs no CUDA
+allocations or per-stage host-to-device copies. Python keeps the returned
+dictionary alive alongside the `Simulation` (the extension also retains a
+reference), and the finite-difference operators are selected by compile-time
+constant-memory coefficient offsets for each RK stage. The extension module `cgfd2d._cuda`
+exposes `build_medium`, `Medium.export`, `Medium.row_component`,
+`Medium.estimate_dtmax`, `Simulation(inputs, medium, params,
+device_buffers)` (device buffers are required and owned by Python), its
+stepping operators (`onestage`, `rk_combine`,
+`apply_ablexp`, `rotate_levels`, `sample_step`,
+`finish_chunk`), `metadata`, the C++ MPI halo methods (`halo_plan`,
+`halo_begin`, `halo_send`, `halo_finish`), and the test-only
+`_debug_wavefield`.
 
 Grid-media `.md2grd` text reading, format checking and FP32 x-range selection
 are implemented in Python (`cgfd2d/io/media.py`), as is imported medium
@@ -280,14 +298,20 @@ physical ghost symmetry).  Boundary coefficients (CFSPML profiles, ABLEXP
 masks, free-surface matrices) are computed once in `cgfd2d/boundary.py`;
 the free-surface elastic matrix uses the same FP32/FMA operation order as
 the CUDA kernels so the prepared values agree bit for bit.  The Python GMB
-coefficient helper in `cgfd2d/gmb.py` is retained for package compatibility,
-but viscoelastic media are not supported by the CUDA time-stepping kernels
-and are rejected with an explicit error before medium setup.  The C++ side
-keeps the medium container and the per-point
-grid evaluation (`loc`), harmonic/arithmetic cell averaging (`har`/`ari`),
-parameter-to-stiffness conversion, and all time-step kernels; `har`/`ari`
-subdivide cells crossing an interface between the repeated-elevation
-boundary rows into 81 subpoints and average the non-interface values. The
-`tti` equivalent method is not available; TTI media types remain supported
-as parameter formats. Layer descriptions are converted externally to
-`.md2grd` by `cgfd2d/prepare_medium.py`.
+Viscoelastic media are not supported by the CUDA time-stepping kernels and
+are rejected with an explicit error before medium setup.  The medium
+container, `code`/`import` construction, export/row access, `rho_to_slow`,
+and `estimate_dtmax` are implemented in Python + CPU torch
+(`cgfd2d/medium.py`); the grid-medium reader is Python (`cgfd2d.io.media`),
+and the pointwise `loc` evaluation, harmonic/arithmetic cell averaging
+(`har`/`ari`), and parameter-to-stiffness conversion (Thomsen/Bond/CIJ) are
+implemented in Python + CPU torch (`cgfd2d/medium_grid.py`).  Direct
+`.md2lay` layer input (`medium.input: "layer"`) is also evaluated in Python +
+CPU torch (`cgfd2d/io/media.py` reads the file and `cgfd2d/medium_layer.py`
+implements interface interpolation, gradients, and `loc`/`har`/`ari`). These
+one-time operations run on the CPU before the selected components are
+uploaded once to the GPU; `har`/`ari` subdivide cells crossing an interface
+into 81 subpoints and average the non-interface values. The `tti` equivalent
+method is not available; TTI media types remain supported as parameter
+formats. C-compatible `.md2lay`/`.md2grd` writers and model generators live
+in `preprocess/prep_medium/`.

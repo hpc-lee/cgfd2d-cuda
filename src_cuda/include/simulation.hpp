@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
@@ -12,7 +13,6 @@ namespace cgfd2d {
 
 struct ReceiverInfo {
   std::string name;
-  int global_index = 0;
   bool owned = false;
   float x = 0.0f, z = 0.0f;
   float di = 0.0f, dk = 0.0f;
@@ -32,7 +32,6 @@ struct LineInfo {
   int seq = 0;
   int nr = 0;
   std::vector<int> recv_seq;
-  std::vector<int> recv_iptr;
   std::vector<float> recv_x;
   std::vector<float> recv_z;
 };
@@ -76,10 +75,66 @@ struct SimulationChunk {
   std::vector<SnapshotChunk> snapshots;
 };
 
+struct DeviceBuffers {
+  float* wave = nullptr;
+
+  float* metric_jac = nullptr;
+  float* metric_xi_x = nullptr;
+  float* metric_xi_z = nullptr;
+  float* metric_zeta_x = nullptr;
+  float* metric_zeta_z = nullptr;
+
+  float* md_rho = nullptr;
+  float* md_kappa = nullptr;
+  float* md_lambda = nullptr;
+  float* md_mu = nullptr;
+  float* md_c11 = nullptr;
+  float* md_c13 = nullptr;
+  float* md_c15 = nullptr;
+  float* md_c33 = nullptr;
+  float* md_c35 = nullptr;
+  float* md_c55 = nullptr;
+
+  int* src_it_begin = nullptr;
+  int* src_it_end = nullptr;
+  int* src_ext_num = nullptr;
+  int* src_ext_indx = nullptr;
+  float* src_ext_coef = nullptr;
+  float* src_Fx = nullptr;
+  float* src_Fz = nullptr;
+  float* src_Mxx = nullptr;
+  float* src_Mzz = nullptr;
+  float* src_Mxz = nullptr;
+
+  float* boundary_vecVx2Vz = nullptr;
+  float* boundary_ablexp_Ex = nullptr;
+  float* boundary_ablexp_Ez = nullptr;
+  float* pml_A[2][2] = {{nullptr, nullptr}, {nullptr, nullptr}};
+  float* pml_B[2][2] = {{nullptr, nullptr}, {nullptr, nullptr}};
+  float* pml_D[2][2] = {{nullptr, nullptr}, {nullptr, nullptr}};
+  float* pml_aux[2][2] = {{nullptr, nullptr}, {nullptr, nullptr}};
+
+  int* fd_fdx_indx = nullptr;
+  int64_t* fd_fdx_shift = nullptr;
+  int* fd_fdz_indx = nullptr;
+  int64_t* fd_fdz_shift = nullptr;
+  int* fd_fdz_len = nullptr;
+
+  float* halo_send_x = nullptr;
+  float* halo_recv_x = nullptr;
+  float* halo_send_z = nullptr;
+  float* halo_recv_z = nullptr;
+
+  int* sample_index = nullptr;
+  float* sample_raw = nullptr;
+  size_t sample_capacity = 0;
+
+};
+
 class Simulation {
  public:
-  Simulation(Grid gd, Medium& md, Source src,
-             const SimulationParams& params);
+  Simulation(Grid gd, int medium_kind, Source src,
+             const SimulationParams& params, const DeviceBuffers& devices);
   ~Simulation();
 
   Simulation(const Simulation&) = delete;
@@ -106,7 +161,6 @@ class Simulation {
   void onestage(int it, int istage);
   void rk_combine(float coef_a, float coef_b, int stage_kind);
   void apply_ablexp();
-  void zero_edge();
   void rotate_levels();
   void sample_step(int it);
   const SimulationChunk& finish_chunk();

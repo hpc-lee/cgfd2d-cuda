@@ -309,10 +309,6 @@ class ParallelContext:
                           else int(self.neighbors["z_low"]))
         gd.neigh_z_high = (-1 if self.neighbors["z_high"] is None
                            else int(self.neighbors["z_high"]))
-        gd.x_part_starts = list(self.partition.x.starts)
-        gd.x_part_sizes = list(self.partition.x.sizes)
-        gd.z_part_starts = list(self.partition.z.starts)
-        gd.z_part_sizes = list(self.partition.z.sizes)
 
     def allreduce_min(self, value: float) -> float:
         from mpi4py import MPI

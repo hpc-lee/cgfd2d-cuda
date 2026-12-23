@@ -24,7 +24,7 @@ All cases use the same JSON configuration format, input formats, CLI, and
 NetCDF output format as the CPU package: JSON source and station files,
 regular-grid `.md2grd` media tables, NetCDF coordinates/metric/media/snapshot
 files, and NetCDF station/line traces. Layer `.md2lay` files are converted
-offline with `cgfd2d.prepare_medium`.
+by the generators in `preprocess/prep_medium/`; both `.md2lay` (`medium.input: "layer"`) and `.md2grd` (`medium.input: "grid"`) files are accepted directly.
 
 ## Running
 

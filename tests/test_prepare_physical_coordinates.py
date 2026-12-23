@@ -11,7 +11,7 @@ from unittest import mock
 
 from cgfd2d import grid as grid_mod
 from cgfd2d.numeric import f32
-from cgfd2d.prepare_physical_coordinates import main
+from preprocess.prepare_physical_coordinates import main
 
 
 class TestPreparePhysicalCoordinates(unittest.TestCase):

@@ -7,6 +7,7 @@ import torch
 from .. import _cuda as _core
 from .. import grid as grid_mod
 from ..io import media as media_io
+from ..medium import Medium
 
 from ..config.models import SimulationConfig
 from .inputs import SolverInputs
@@ -217,7 +218,7 @@ def prepare_metric(cfg: SimulationConfig, gd: grid_mod.Grid,
 
 
 def prepare_medium(cfg: SimulationConfig, inputs: SolverInputs,
-                   verbose: int = 1, parallel=None) -> _core.Medium:
+                   verbose: int = 1, parallel=None) -> Medium:
     ni, nk = cfg.grid.shape
     log_info("allocate media vars ...", verbose)
     med_cfg = cfg.medium
@@ -282,9 +283,10 @@ def prepare_medium(cfg: SimulationConfig, inputs: SolverInputs,
             global_xmin, global_xmax,
         )
     elif way == "layer":
-        raise ValueError(
-            "medium.input 'layer' is no longer supported by the simulation; "
-            "convert the .md2lay file with 'cgfd2d-prepare-medium layer'"
+        log_info("read and discretize layer medium file ...", verbose)
+        params["layer_file"] = med_cfg.layer_file
+        params["layer_model"] = media_io.read_layer_media_file(
+            med_cfg.layer_file
         )
     else:
         raise ValueError(f"Unsupported medium input: {way}")

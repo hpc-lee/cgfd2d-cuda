@@ -19,8 +19,8 @@ sv_curv_col_el_rhs_timg_z2_gpu(
              float * jac3d, float * slw3d,
              int ni1, int ni, int nk1, int nk2,
              size_t siz_iz,
-             int fdx_len, int * fdx_indx, float * fdx_coef,
-             int fdz_len, int * fdz_indx, float * fdz_coef);
+             int fdx_len, int * fdx_indx, int fdx_coef_off,
+             int fdz_len, int * fdz_indx, int fdz_coef_off);
 
 __global__ void
 sv_curv_col_el_rhs_src_gpu(

@@ -7,11 +7,10 @@
 #include <string.h>
 #include <math.h>
 
-#include "fdlib_mem.h"
-#include "fdlib_math.h"
 #include "sv_curv_col_el_gpu.h"
 #include "sv_curv_col_el_aniso_gpu.h"
 #include "cuda_common.h"
+#include "fd_const.cuh"
 
 /*******************************************************************************
  * perform one stage calculation of rhs
@@ -20,18 +19,14 @@
 int
 sv_curv_col_el_aniso_onestage(
                float * w_cur_d,
-               float * w_rhs_d, 
+               float * w_rhs_d,
                wav_t  wav_d,
-               fd_wav_t fd_wav_d,
-               gd_t   gd_d,
+               fd_stage_ops_t fd_ops,
+                  gd_t   gd_d,
                gdcurv_metric_t  metric_d,
                md_t md_d,
                bdry_t bdry_d,
-               src_t src_d,
-               // include different order/stentil
-               int num_of_fdx_op, fd_op_t *fdx_op,
-               int num_of_fdz_op, fd_op_t *fdz_op,
-               int fdz_max_len) 
+               src_t src_d)
 {
   // local pointer get each vars
   float * Vx    = w_cur_d + wav_d.Vx_pos ;
@@ -39,11 +34,11 @@ sv_curv_col_el_aniso_onestage(
   float * Txx   = w_cur_d + wav_d.Txx_pos;
   float * Tzz   = w_cur_d + wav_d.Tzz_pos;
   float * Txz   = w_cur_d + wav_d.Txz_pos;
-  float * hVx   = w_rhs_d + wav_d.Vx_pos ; 
-  float * hVz   = w_rhs_d + wav_d.Vz_pos ; 
-  float * hTxx  = w_rhs_d + wav_d.Txx_pos; 
-  float * hTzz  = w_rhs_d + wav_d.Tzz_pos; 
-  float * hTxz  = w_rhs_d + wav_d.Txz_pos; 
+  float * hVx   = w_rhs_d + wav_d.Vx_pos ;
+  float * hVz   = w_rhs_d + wav_d.Vz_pos ;
+  float * hTxx  = w_rhs_d + wav_d.Txx_pos;
+  float * hTzz  = w_rhs_d + wav_d.Tzz_pos;
+  float * hTxz  = w_rhs_d + wav_d.Txz_pos;
 
   float * xi_x  = metric_d.xi_x;
   float * xi_z  = metric_d.xi_z;
@@ -73,79 +68,20 @@ sv_curv_col_el_aniso_onestage(
 
   float *vecVx2Vz = bdry_d.vecVx2Vz2;
 
-  // local fd op
-  int    fdx_len;
-  int    *fdx_indx;
-  float  *fdx_coef;
-  int    fdz_len;
-  int    *fdz_indx;
-  float  *fdz_coef;
-
-  // for get a op from 1d array, currently use num_of_fdz_op as index
-  // length, index, coef of a op
-  fdx_len  = fdx_op[num_of_fdx_op-1].total_len;
-  fdx_indx = fdx_op[num_of_fdx_op-1].indx;
-  fdx_coef = fdx_op[num_of_fdx_op-1].coef;
-
-  fdz_len  = fdz_op[num_of_fdz_op-1].total_len;
-  fdz_indx = fdz_op[num_of_fdz_op-1].indx;
-  fdz_coef = fdz_op[num_of_fdz_op-1].coef;
-
-  // use local stack array for speedup
-  float  lfdx_coef [fdx_len];
-  size_t lfdx_shift[fdx_len];
-  float  lfdz_coef [fdz_len];
-  size_t lfdz_shift[fdz_len];
-
-  // put fd op into local array
-  for (int i=0; i < fdx_len; i++) {
-    lfdx_coef [i] = fdx_coef[i];
-    lfdx_shift[i] = fdx_indx[i];
-  }
-  for (int k=0; k < fdz_len; k++) {
-    lfdz_coef [k] = fdz_coef[k];
-    lfdz_shift[k] = fdz_indx[k] * siz_iz;
-  }
-
-  // allocate max_len because fdz may have different lens
-  // these array is for low order surface
-  float  fdz_coef_all [num_of_fdz_op*fdz_max_len];
-  size_t fdz_shift_all[num_of_fdz_op*fdz_max_len];
-  int    fdz_len_all[num_of_fdz_op];
-  // loop near surface layers
-  for (int n=0; n < num_of_fdz_op-1; n++)
-  {
-    // get pos and len for this point
-    fdz_len_all[n]  = fdz_op[n].total_len;
-    // point to indx/coef for this point
-    int   *p_fdz_indx  = fdz_op[n].indx;
-    float *p_fdz_coef  = fdz_op[n].coef;
-    for (int n_fd = 0; n_fd < fdz_len_all[n] ; n_fd++) {
-      fdz_shift_all[n_fd + n*fdz_max_len]  = p_fdz_indx[n_fd] * siz_iz;
-      fdz_coef_all [n_fd + n*fdz_max_len]  = p_fdz_coef[n_fd];
-    }
-  }
-
-  int  *lfdz_len_d = fd_wav_d.fdz_len_d;
-  float *lfdx_coef_d = fd_wav_d.fdx_coef_d;
-  float *lfdz_coef_d = fd_wav_d.fdz_coef_d;
-  float *lfdz_coef_all_d = fd_wav_d.fdz_coef_all_d;
-  size_t  *lfdx_shift_d = fd_wav_d.fdx_shift_d;
-  size_t  *lfdz_shift_d = fd_wav_d.fdz_shift_d;
-  size_t  *lfdz_shift_all_d = fd_wav_d.fdz_shift_all_d;
-  int  *lfdx_indx_d = fd_wav_d.fdx_indx_d;
-  int  *lfdz_indx_d = fd_wav_d.fdz_indx_d;
-  int  *lfdz_indx_all_d = fd_wav_d.fdz_indx_all_d;
-  //host to device
-  CUDACHECK(cudaMemcpy(lfdx_coef_d,lfdx_coef,fdx_len*sizeof(float),cudaMemcpyHostToDevice));
-  CUDACHECK(cudaMemcpy(lfdz_coef_d,lfdz_coef,fdz_len*sizeof(float),cudaMemcpyHostToDevice));
-  CUDACHECK(cudaMemcpy(lfdx_shift_d,lfdx_shift,fdx_len*sizeof(size_t),cudaMemcpyHostToDevice));
-  CUDACHECK(cudaMemcpy(lfdz_shift_d,lfdz_shift,fdz_len*sizeof(size_t),cudaMemcpyHostToDevice));
-  CUDACHECK(cudaMemcpy(lfdx_indx_d,fdx_indx,fdx_len*sizeof(int),cudaMemcpyHostToDevice));
-  CUDACHECK(cudaMemcpy(lfdz_indx_d,fdz_indx,fdz_len*sizeof(int),cudaMemcpyHostToDevice));
-  CUDACHECK(cudaMemcpy(lfdz_len_d,fdz_len_all,num_of_fdz_op*sizeof(int),cudaMemcpyHostToDevice));
-  CUDACHECK(cudaMemcpy(lfdz_coef_all_d,fdz_coef_all,fdz_max_len*num_of_fdz_op*sizeof(float),cudaMemcpyHostToDevice));
-  CUDACHECK(cudaMemcpy(lfdz_shift_all_d,fdz_shift_all,fdz_max_len*num_of_fdz_op*sizeof(size_t),cudaMemcpyHostToDevice));
+  // FD operators are preloaded on the device once per Simulation.
+  int fdx_len = fd_ops.fdx_len;
+  int fdz_len = fd_ops.fdz_len;
+  int num_of_fdz_op = fd_ops.num_of_fdz_op;
+  int fdz_max_len = fd_ops.fdz_max_len;
+  int *lfdx_indx_d = fd_ops.fdx_indx;
+  int lfdx_coef_off = fd_ops.fdx_coef_off;
+  size_t *lfdx_shift_d = fd_ops.fdx_shift;
+  int *lfdz_indx_d = fd_ops.fdz_indx;
+  int lfdz_coef_off = fd_ops.fdz_coef_off;
+  size_t *lfdz_shift_d = fd_ops.fdz_shift;
+  int *lfdz_len_d = fd_ops.fdz_len_all;
+  int lfdz_coef_low_off = fd_ops.fdz_coef_low_off;
+  size_t *lfdz_shift_all_d = fd_ops.fdz_shift_all;
 
   // inner points
   {
@@ -157,14 +93,13 @@ sv_curv_col_el_aniso_onestage(
                    Vx,Vz,Txx,Tzz,Txz,
                    hVx,hVz,hTxx,hTzz,hTxz,
                    xi_x, xi_z, zt_x, zt_z,
-                   c11,    c13,    c15,    
-                           c33,    c35,    
-                                   c55,    
+                   c11,    c13,    c15,
+                           c33,    c35,
+                                   c55,
                                             slw3d,
                    ni1,ni,nk1,nk,siz_iz,
-                   fdx_len, lfdx_shift_d, lfdx_coef_d,
-                   fdz_len, lfdz_shift_d, lfdz_coef_d);
-    CUDACHECK( cudaDeviceSynchronize() );
+                   fdx_len, lfdx_shift_d, lfdx_coef_off,
+                   fdz_len, lfdz_shift_d, lfdz_coef_off);
   }
 
   // free, abs, source in turn
@@ -181,9 +116,8 @@ sv_curv_col_el_aniso_onestage(
                      xi_x, xi_z, zt_x, zt_z,
                      jac3d, slw3d,
                      ni1,ni,nk1,nk2,siz_iz,
-                     fdx_len, lfdx_indx_d, lfdx_coef_d,
-                     fdz_len, lfdz_indx_d, lfdz_coef_d);
-      cudaDeviceSynchronize();
+                     fdx_len, lfdx_indx_d, lfdx_coef_off,
+                     fdz_len, lfdz_indx_d, lfdz_coef_off);
     }
 
     // velocity: vlow
@@ -194,16 +128,15 @@ sv_curv_col_el_aniso_onestage(
       sv_curv_col_el_aniso_rhs_vlow_z2_gpu <<<grid, block>>> (
                      Vx,Vz,hTxx,hTzz,hTxz,
                      xi_x, xi_z, zt_x, zt_z,
-                     c11,    c13,    c15,    
-                             c33,    c35,    
-                                     c55,    
+                     c11,    c13,    c15,
+                             c33,    c35,
+                                     c55,
                                               slw3d,
                      vecVx2Vz,
                      ni1,ni,nk1,nk2,siz_iz,
-                     fdx_len, lfdx_shift_d, lfdx_coef_d,
+                     fdx_len, lfdx_shift_d, lfdx_coef_off,
                      num_of_fdz_op,fdz_max_len,lfdz_len_d,
-                     lfdz_coef_all_d,lfdz_shift_all_d);
-      cudaDeviceSynchronize();
+                     lfdz_coef_low_off,lfdz_shift_all_d);
     }
   }
 
@@ -213,15 +146,15 @@ sv_curv_col_el_aniso_onestage(
     sv_curv_col_el_aniso_rhs_cfspml(Vx,Vz,Txx,Tzz,Txz,
                                     hVx,hVz,hTxx,hTzz,hTxz,
                                     xi_x, xi_z, zt_x, zt_z,
-                                    c11,    c13,    c15,    
-                                            c33,    c35,    
-                                                    c55,    
+                                    c11,    c13,    c15,
+                                            c33,    c35,
+                                                    c55,
                                                              slw3d,
                                     nk2, siz_iz,
-                                    fdx_len, lfdx_shift_d, lfdx_coef_d,
-                                    fdz_len, lfdz_shift_d, lfdz_coef_d,
+                                    fdx_len, lfdx_shift_d, lfdx_coef_off,
+                                    fdz_len, lfdz_shift_d, lfdz_coef_off,
                                     bdry_d);
-    
+
   }
 
   // add source term
@@ -233,9 +166,8 @@ sv_curv_col_el_aniso_onestage(
       grid.x = (src_d.total_number+block.x-1) / block.x;
       sv_curv_col_el_rhs_src_gpu  <<< grid,block >>> (
                      hVx,hVz,hTxx,hTzz,hTxz,
-                     jac3d, slw3d, 
+                     jac3d, slw3d,
                      src_d);
-      CUDACHECK( cudaDeviceSynchronize() );
     }
   }
 
@@ -250,10 +182,10 @@ __global__ void
 sv_curv_col_el_aniso_rhs_inner_gpu(
                 float *  Vx , float *  Vz ,
                 float *  Txx, float *  Tzz,
-                float *  Txz, 
+                float *  Txz,
                 float * hVx , float * hVz ,
                 float * hTxx, float * hTzz,
-                float * hTxz, 
+                float * hTxz,
                 float * xi_x, float * xi_z,
                 float * zt_x, float * zt_z,
                 float * c11d, float * c13d,
@@ -262,9 +194,11 @@ sv_curv_col_el_aniso_rhs_inner_gpu(
                 float * slw3d,
                 int ni1, int ni, int nk1, int nk,
                 size_t siz_iz,
-                int fdx_len, size_t * lfdx_shift, float * lfdx_coef,
-                int fdz_len, size_t * lfdz_shift, float * lfdz_coef)
+                int fdx_len, size_t * lfdx_shift, int lfdx_coef_off,
+                int fdz_len, size_t * lfdz_shift, int lfdz_coef_off)
 {
+  const float* lfdx_coef = c_fdx_coef + lfdx_coef_off;
+  const float* lfdz_coef = c_fdz_coef + lfdz_coef_off;
   // local var
   float DxTxx,DxTzz,DxTxz,DxVx,DxVz;
   float DzTxx,DzTzz,DzTxz,DzVx,DzVz;
@@ -329,19 +263,19 @@ sv_curv_col_el_aniso_rhs_inner_gpu(
     c55 = c55d[iptr];
 
     // moment equation
-    hVx[iptr] = slw*( xix*DxTxx + xiz*DxTxz  
+    hVx[iptr] = slw*( xix*DxTxx + xiz*DxTxz
                      +ztx*DzTxx + ztz*DzTxz );
-    hVz[iptr] = slw*( xix*DxTxz + xiz*DxTzz 
+    hVz[iptr] = slw*( xix*DxTxz + xiz*DxTzz
                      +ztx*DzTxz + ztz*DzTzz );
 
     // Hooke's equatoin
 
 	  hTxx[iptr] = (c11*xix + c15*xiz) * DxVx + (c15*xix + c13*xiz) * DxVz
                + (c11*ztx + c15*ztz) * DzVx + (c15*ztx + c13*ztz) * DzVz;
-    
+
     hTzz[iptr] = (c13*xix + c35*xiz) * DxVx + (c35*xix + c33*xiz) * DxVz
                + (c13*ztx + c35*ztz) * DzVx + (c35*ztx + c33*ztz) * DzVz;
-  
+
     hTxz[iptr] = (c15*xix + c55*xiz) * DxVx + (c55*xix + c35*xiz) * DxVz
                + (c15*ztx + c55*ztz) * DzVx + (c55*ztx + c35*ztz) * DzVz;
   }
@@ -361,7 +295,7 @@ __global__ void
 sv_curv_col_el_aniso_rhs_vlow_z2_gpu(
                 float *  Vx , float *  Vz ,
                 float * hTxx, float * hTzz,
-                float * hTxz, 
+                float * hTxz,
                 float * xi_x, float * xi_z,
                 float * zt_x, float * zt_z,
                 float * c11d, float * c13d,
@@ -370,11 +304,12 @@ sv_curv_col_el_aniso_rhs_vlow_z2_gpu(
                 float * slw3d,
                 float * vecVx2Vz,
                 int ni1, int ni, int nk1, int nk2,
-                size_t siz_iz, 
-                int fdx_len, size_t * lfdx_shift, float * lfdx_coef,
+                size_t siz_iz,
+                int fdx_len, size_t * lfdx_shift, int lfdx_coef_off,
                 int num_of_fdz_op, int fdz_max_len, int * fdz_len,
-                float *lfdz_coef_all, size_t *lfdz_shift_all)
+                int lfdz_coef_low_off, size_t *lfdz_shift_all)
 {
+  const float* lfdx_coef = c_fdx_coef + lfdx_coef_off;
   // local var
   int k;
   int n_fd; // loop var for fd
@@ -402,7 +337,8 @@ sv_curv_col_el_aniso_rhs_vlow_z2_gpu(
     lfdz_len  = fdz_len[n];
     for (n_fd = 0; n_fd < lfdz_len ; n_fd++) {
       lfdz_shift[n_fd] = lfdz_shift_all[n*fdz_max_len+n_fd];
-      lfdz_coef [n_fd]  = lfdz_coef_all [n*fdz_max_len+n_fd];
+      lfdz_coef [n_fd]  = c_fdz_coef[
+          ((n == num_of_fdz_op - 2) ? lfdz_coef_low_off : 0) + n_fd];
     }
 
     if(ix<ni)
@@ -448,13 +384,13 @@ sv_curv_col_el_aniso_rhs_vlow_z2_gpu(
 
 	    hTxx[iptr] = (c11*xix + c15*xiz) * DxVx + (c15*xix + c13*xiz) * DxVz
                  + (c11*ztx + c15*ztz) * DzVx + (c15*ztx + c13*ztz) * DzVz;
-      
+
       hTzz[iptr] = (c13*xix + c35*xiz) * DxVx + (c35*xix + c33*xiz) * DxVz
                  + (c13*ztx + c35*ztz) * DzVx + (c35*ztx + c33*ztz) * DzVz;
-  
+
       hTxz[iptr] = (c15*xix + c55*xiz) * DxVx + (c55*xix + c35*xiz) * DxVz
                  + (c15*ztx + c55*ztz) * DzVx + (c55*ztx + c35*ztz) * DzVz;
-      
+
     }
   }
 
@@ -473,10 +409,10 @@ int
 sv_curv_col_el_aniso_rhs_cfspml(
                float *  Vx , float *  Vz ,
                float *  Txx, float *  Tzz,
-               float *  Txz, 
+               float *  Txz,
                float * hVx , float * hVz ,
                float * hTxx, float * hTzz,
-               float * hTxz, 
+               float * hTxz,
                float * xi_x, float * xi_z,
                float * zt_x, float * zt_z,
                float * c11d, float * c13d,
@@ -484,8 +420,8 @@ sv_curv_col_el_aniso_rhs_cfspml(
                float * c35d, float * c55d,
                float * slw3d,
                int nk2, size_t siz_iz,
-               int fdx_len, size_t * lfdx_shift, float * lfdx_coef,
-               int fdz_len, size_t * lfdz_shift, float * lfdz_coef,
+               int fdx_len, size_t * lfdx_shift, int lfdx_coef_off,
+               int fdz_len, size_t * lfdz_shift, int lfdz_coef_off,
                bdry_t bdry_d)
 {
   // check each side
@@ -502,9 +438,9 @@ sv_curv_col_el_aniso_rhs_cfspml(
       int abs_nk1 = bdry_d.nk1[idim][iside];
       int abs_nk2 = bdry_d.nk2[idim][iside];
 
-      
-      int abs_ni = abs_ni2-abs_ni1+1; 
-      int abs_nk = abs_nk2-abs_nk1+1; 
+
+      int abs_ni = abs_ni2-abs_ni1+1;
+      int abs_nk = abs_nk2-abs_nk1+1;
       {
         dim3 block(8,8);
         dim3 grid;
@@ -513,16 +449,15 @@ sv_curv_col_el_aniso_rhs_cfspml(
 
         sv_curv_col_el_iso_rhs_cfspml_gpu <<<grid, block>>> (
                                 idim, iside,
-                                Vx, Vz, Txx, Tzz, Txz, 
-                                hVx, hVz, hTxx, hTzz, hTxz, 
-                                xi_x, xi_z, zt_x, zt_z, 
-                                c11d, c13d, c15d, c33d, 
+                                Vx, Vz, Txx, Tzz, Txz,
+                                hVx, hVz, hTxx, hTzz, hTxz,
+                                xi_x, xi_z, zt_x, zt_z,
+                                c11d, c13d, c15d, c33d,
                                 c35d, c55d, slw3d,
                                 nk2, siz_iz,
-                                fdx_len, lfdx_shift, lfdx_coef,
-                                fdz_len, lfdz_shift, lfdz_coef,
+                                fdx_len, lfdx_shift, lfdx_coef_off,
+                                fdz_len, lfdz_shift, lfdz_coef_off,
                                 bdry_d);
-        cudaDeviceSynchronize();
       }
     } // iside
   } // idim
@@ -533,22 +468,24 @@ sv_curv_col_el_aniso_rhs_cfspml(
 __global__ void
 sv_curv_col_el_iso_rhs_cfspml_gpu(int idim, int iside,
                                   float * Vx,    float * Vz,
-                                  float * Txx,   float * Tzz, 
-                                  float * Txz, 
+                                  float * Txx,   float * Tzz,
+                                  float * Txz,
                                   float * hVx,   float * hVz,
-                                  float * hTxx,  float * hTzz, 
-                                  float * hTxz, 
+                                  float * hTxx,  float * hTzz,
+                                  float * hTxz,
                                   float * xi_x,  float * xi_z,
                                   float * zt_x,  float * zt_z,
-                                  float * c11d, float * c13d, 
-                                  float * c15d, float * c33d, 
-                                  float * c35d, float * c55d, 
+                                  float * c11d, float * c13d,
+                                  float * c15d, float * c33d,
+                                  float * c35d, float * c55d,
                                   float * slw3d,
                                   int nk2, size_t siz_iz,
-                                  int fdx_len, size_t * lfdx_shift, float * lfdx_coef,
-                                  int fdz_len, size_t * lfdz_shift, float * lfdz_coef,
+                                  int fdx_len, size_t * lfdx_shift, int lfdx_coef_off,
+                                  int fdz_len, size_t * lfdz_shift, int lfdz_coef_off,
                                   bdry_t bdry_d)
 {
+  const float* lfdx_coef = c_fdx_coef + lfdx_coef_off;
+  const float* lfdz_coef = c_fdz_coef + lfdz_coef_off;
   size_t ix = blockIdx.x * blockDim.x + threadIdx.x;
   size_t iz = blockIdx.y * blockDim.y + threadIdx.y;
   float *vecVx2Vz = bdry_d.vecVx2Vz2;
@@ -566,8 +503,8 @@ sv_curv_col_el_iso_rhs_cfspml_gpu(int idim, int iside,
   int abs_nk2 = bdry_d.nk2[idim][iside];
 
 
-  int abs_ni = abs_ni2-abs_ni1+1; 
-  int abs_nk = abs_nk2-abs_nk1+1; 
+  int abs_ni = abs_ni2-abs_ni1+1;
+  int abs_nk = abs_nk2-abs_nk1+1;
 
   // val on point
   float DxTxx,DxTzz,DxTxz,DxVx,DxVz;
@@ -642,7 +579,7 @@ sv_curv_col_el_iso_rhs_cfspml_gpu(int idim, int iside,
       // combine for corr and aux vars
        hVx_rhs = slw * ( xix*DxTxx + xiz*DxTxz );
        hVz_rhs = slw * ( xix*DxTxz + xiz*DxTzz );
-      hTxx_rhs = (c11*xix+c15*xiz)*DxVx + (c15*xix+c13*xiz)*DxVz; 
+      hTxx_rhs = (c11*xix+c15*xiz)*DxVx + (c15*xix+c13*xiz)*DxVz;
       hTzz_rhs = (c13*xix+c35*xiz)*DxVx + (c35*xix+c33*xiz)*DxVz;
       hTxz_rhs = (c15*xix+c55*xiz)*DxVx + (c55*xix+c35*xiz)*DxVz;
 
@@ -654,7 +591,7 @@ sv_curv_col_el_iso_rhs_cfspml_gpu(int idim, int iside,
       hTxx[iptr] += coef_B_minus_1 * hTxx_rhs - coef_B * pml_Txx[iptr_a];
       hTzz[iptr] += coef_B_minus_1 * hTzz_rhs - coef_B * pml_Tzz[iptr_a];
       hTxz[iptr] += coef_B_minus_1 * hTxz_rhs - coef_B * pml_Txz[iptr_a];
-      
+
       // 2: aux var
       //   a1 = alpha + d / beta, dealt in abs_set_cfspml
       pml_hVx[iptr_a]  = coef_D * hVx_rhs  - coef_A * pml_Vx[iptr_a];
@@ -681,7 +618,7 @@ sv_curv_col_el_iso_rhs_cfspml_gpu(int idim, int iside,
         ztz = zt_z[iptr];
 
         // keep xi derivative terms, including free surface convered
-        hTxx_rhs = (c11*ztx+c15*ztz)*Dx_DzVx + (c15*ztx+c13*ztz)*Dx_DzVz; 
+        hTxx_rhs = (c11*ztx+c15*ztz)*Dx_DzVx + (c15*ztx+c13*ztz)*Dx_DzVz;
         hTzz_rhs = (c13*ztx+c35*ztz)*Dx_DzVx + (c35*ztx+c33*ztz)*Dx_DzVz;
         hTxz_rhs = (c15*ztx+c55*ztz)*Dx_DzVx + (c55*ztx+c35*ztz)*Dx_DzVz;
 
@@ -734,7 +671,7 @@ sv_curv_col_el_iso_rhs_cfspml_gpu(int idim, int iside,
       // combine for corr and aux vars
        hVx_rhs = slw * ( ztx*DzTxx + ztz*DzTxz );
        hVz_rhs = slw * ( ztx*DzTxz + ztz*DzTzz );
-      hTxx_rhs = (c11*ztx+c15*ztz)*DzVx + (c15*ztx+c13*ztz)*DzVz; 
+      hTxx_rhs = (c11*ztx+c15*ztz)*DzVx + (c15*ztx+c13*ztz)*DzVz;
       hTzz_rhs = (c13*ztx+c35*ztz)*DzVx + (c35*ztx+c33*ztz)*DzVz;
       hTxz_rhs = (c15*ztx+c55*ztz)*DzVx + (c55*ztx+c35*ztz)*DzVz;
 
@@ -746,7 +683,7 @@ sv_curv_col_el_iso_rhs_cfspml_gpu(int idim, int iside,
       hTxx[iptr] += coef_B_minus_1 * hTxx_rhs - coef_B * pml_Txx[iptr_a];
       hTzz[iptr] += coef_B_minus_1 * hTzz_rhs - coef_B * pml_Tzz[iptr_a];
       hTxz[iptr] += coef_B_minus_1 * hTxz_rhs - coef_B * pml_Txz[iptr_a];
-      
+
       // 2: aux var
       //   a1 = alpha + d / beta, dealt in abs_set_cfspml
       pml_hVx[iptr_a]  = coef_D * hVx_rhs  - coef_A * pml_Vx[iptr_a];
@@ -755,97 +692,8 @@ sv_curv_col_el_iso_rhs_cfspml_gpu(int idim, int iside,
       pml_hTzz[iptr_a] = coef_D * hTzz_rhs - coef_A * pml_Tzz[iptr_a];
       pml_hTxz[iptr_a] = coef_D * hTxz_rhs - coef_A * pml_Txz[iptr_a];
 
-    } 
+    }
   } // if which dim
 
   return;
 }
-
-/*******************************************************************************
- * free surface coef
- * converted matrix for velocity gradient
- *  only implement z2 (top) right now
- ******************************************************************************/
-
-__global__ void
-sv_curv_col_el_aniso_dvh2dvz_gpu(gd_t        gd_d,
-                                 gdcurv_metric_t metric_d,
-                                 md_t       md_d,
-                                 bdry_t     bdry_d)
-{
-  int ni1 = gd_d.ni1;
-  int ni2 = gd_d.ni2;
-  int nk1 = gd_d.nk1;
-  int nk2 = gd_d.nk2;
-  int nx  = gd_d.nx;
-  int nz  = gd_d.nz;
-  size_t siz_iz   = gd_d.siz_iz;
-
-  // point to each var
-  float * xi_x = metric_d.xi_x;
-  float * xi_z = metric_d.xi_z;
-  float * zt_x = metric_d.zeta_x;
-  float * zt_z = metric_d.zeta_z;
-
-  float * c11d = md_d.c11;
-  float * c13d = md_d.c13;
-  float * c15d = md_d.c15;
-  float * c33d = md_d.c33;
-  float * c35d = md_d.c35;
-  float * c55d = md_d.c55;
-
-  float *vecVx2Vz = bdry_d.vecVx2Vz2;
-
-  float A[2][2], B[2][2], C[2][2];
-  float AB[2][2], AC[2][2];
-
-  float c11,    c13,    c15    ;
-  float         c33,    c35    ;
-  float                 c55    ;
-  float xix,xiz,ztx,ztz;
- 
-  size_t ix = blockIdx.x * blockDim.x + threadIdx.x;
-  if(ix<(ni2-ni1+1))
-  {
-    size_t iptr = (ix+ni1) + nk2 * siz_iz;
-    xix = xi_x[iptr];
-    xiz = xi_z[iptr];
-    ztx = zt_x[iptr];
-    ztz = zt_z[iptr];
-    
-    c11 = c11d[iptr];
-    c13 = c13d[iptr];
-    c15 = c15d[iptr];
-    c33 = c33d[iptr];
-    c35 = c35d[iptr];
-    c55 = c55d[iptr];
-
-    // first dim: irow; sec dim: jcol, as Fortran code
-    A[0][0] = (c11*ztx+c15*ztz)*ztx + (c15*ztx+c55*ztz)*ztz;
-    A[1][0] = (c15*ztx+c55*ztz)*ztx + (c13*ztx+c35*ztz)*ztz;
-
-    A[0][1] = (c15*ztx+c13*ztz)*ztx + (c55*ztx+c35*ztz)*ztz; 
-    A[1][1] = (c55*ztx+c35*ztz)*ztx + (c35*ztx+c33*ztz)*ztz; 
-
-    fdlib_math_invert2x2(A);
-                                                     
-    B[0][0] = (c11*xix+c15*xiz)*ztx + (c15*xix+c55*xiz)*ztz;
-    B[1][0] = (c15*xix+c55*xiz)*ztx + (c13*xix+c35*xiz)*ztz;
-
-    B[0][1] = (c15*xix+c13*xiz)*ztx + (c55*xix+c35*xiz)*ztz; 
-    B[1][1] = (c55*xix+c35*xiz)*ztx + (c35*xix+c33*xiz)*ztz; 
-     
-    fdlib_math_matmul2x2(A, B, AB);
-
-    size_t ij = (ix+ni1) * 4;
-
-    // save into mat
-    for(int irow = 0; irow < 2; irow++){
-      for(int jcol = 0; jcol < 2; jcol++){
-        vecVx2Vz[ij + irow*2 + jcol] = -AB[irow][jcol];
-      }
-    }
-  }
-  return;
-}
-

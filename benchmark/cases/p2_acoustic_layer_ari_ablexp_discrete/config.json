@@ -45,8 +45,8 @@
   },
   "medium": {
     "type": "acoustic_iso",
-    "input": "grid",
-    "grid_file": "benchmark/assets/converted/acoustic_layer.md2grd",
+    "input": "layer",
+    "layer_file": "benchmark/assets/phase2/acoustic_layer.md2lay",
     "equivalent_method": "ari"
   },
   "source": {

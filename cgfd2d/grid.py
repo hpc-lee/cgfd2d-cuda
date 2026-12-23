@@ -6,7 +6,7 @@ from typing import Dict, Optional
 
 import torch
 
-# Re-exported for the standalone prepare_physical_coordinates tool, which keeps
+# Re-exported for the standalone preprocess/prepare_physical_coordinates tool, which keeps
 # its existing cgfd2d.grid import path.
 from .locate import coord_to_local_index, depth_to_axis_values  # noqa: F401
 

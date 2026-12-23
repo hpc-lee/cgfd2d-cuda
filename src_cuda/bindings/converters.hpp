@@ -23,9 +23,11 @@ namespace bindings {
 
 Grid read_grid(const py::handle& inputs);
 Source parse_source_data(const py::dict& data);
-Medium build_medium_py(const Grid& gd, const py::dict& params);
 FdScheme parse_fd_scheme(const py::handle& obj);
 SimulationParams parse_params(const py::dict& d);
+DeviceBuffers parse_device_buffers(const py::dict& d, const Grid& g,
+                                   int medium_kind, const Source& src,
+                                   const SimulationParams& params);
 py::dict simulation_metadata_to_dict(const Simulation& sim);
 py::dict simulation_chunk_to_dict(const Simulation& sim,
                                   const SimulationChunk& chunk);

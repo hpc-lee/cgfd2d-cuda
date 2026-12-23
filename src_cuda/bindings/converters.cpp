@@ -1,6 +1,7 @@
 #include "converters.hpp"
 
-#include "../host/media_internal.hpp"
+#include <algorithm>
+#include <cstdint>
 
 namespace cgfd2d {
 namespace bindings {
@@ -18,90 +19,31 @@ py::list local_line_slots(const LineSamples& samples, size_t index) {
 }
 } // namespace
 
-GridModel grid_model_from_py(const py::dict& d) {
-  GridModel gm;
-  gm.media_type_code = d["media_type_code"].cast<int>();
-  gm.NL = d["NL"].cast<int>();
-  gm.NGz = d["NGz"].cast<std::vector<int>>();
-  gm.NI = d["NI"].cast<int>();
-  gm.NX = d["NX"].cast<int>();
-  gm.COL0 = d.contains("COL0") ? d["COL0"].cast<int>() : 0;
-  gm.MINX = d["MINX"].cast<float>();
-  gm.DX = d["DX"].cast<float>();
-  gm.CONTEXT_IX0 = d.contains("CONTEXT_IX0") ? d["CONTEXT_IX0"].cast<int>() : gm.COL0;
-  gm.CONTEXT_MINX = d.contains("CONTEXT_MINX") ? d["CONTEXT_MINX"].cast<float>() : gm.MINX;
-  py::dict fields = d["fields"].cast<py::dict>();
-  for (auto item : fields) {
-    std::string name = py::str(item.first);
-    TensorView view(item.second, name.c_str());
-    check_2d_tensor(view, gm.NI, gm.NX, name.c_str());
-    gm.fields[name] = std::vector<float>(
-        view.data(), view.data() + view.size());
+namespace {
+std::vector<std::string> medium_component_names(int kind) {
+  std::vector<std::string> names;
+  names.push_back("rho");
+  if (kind == static_cast<int>(MediumKind::AcousticIso)) {
+    names.push_back("kappa");
+  } else if (kind == static_cast<int>(MediumKind::ElasticIso)) {
+    names.push_back("lambda");
+    names.push_back("mu");
+  } else if (kind == static_cast<int>(MediumKind::ElasticVti)) {
+    names.push_back("c11");
+    names.push_back("c13");
+    names.push_back("c33");
+    names.push_back("c55");
+  } else if (kind == static_cast<int>(MediumKind::ElasticAniso)) {
+    names.push_back("c11");
+    names.push_back("c13");
+    names.push_back("c15");
+    names.push_back("c33");
+    names.push_back("c35");
+    names.push_back("c55");
   }
-  return gm;
+  return names;
 }
-
-Medium build_medium_py(const Grid& gd, const py::dict& d) {
-  const MediumKind kind =
-      static_cast<MediumKind>(d["kind"].cast<int>());
-  if (kind == MediumKind::ViscoelasticIso) {
-    throw std::runtime_error(
-        "viscoelastic media are not supported by the CUDA solver: "
-        "no viscoelastic kernels are implemented");
-  }
-  Medium md(gd, kind);
-  const std::string input = d["input"].cast<std::string>();
-  if (input == "code") {
-    md.set_code();
-  } else if (input == "import") {
-    if (!d.contains("components")) {
-      throw std::runtime_error(
-          "medium.input 'import' requires Python-read components");
-    }
-    py::dict components = d["components"].cast<py::dict>();
-    for (const std::string& name : md.component_names()) {
-      py::str key(name);
-      if (!components.contains(key)) {
-        throw std::runtime_error(
-            "missing imported medium component: " + name);
-      }
-      TensorView view(components[key], name.c_str());
-      check_2d_tensor(view, gd.nz, gd.nx, name.c_str());
-      md.set_component_full_grid(name, view.data());
-    }
-  } else if (input == "grid") {
-    std::string method = d.contains("equivalent_method")
-                             ? d["equivalent_method"].cast<std::string>()
-                             : "loc";
-    if (method == "tti") {
-      throw std::runtime_error(
-          "medium.equivalent_method 'tti' is not supported");
-    }
-    if (!d.contains("grid_model")) {
-      throw std::runtime_error(
-          "medium.input 'grid' requires Python-read grid_model");
-    }
-    GridModel gm = grid_model_from_py(d["grid_model"].cast<py::dict>());
-    if ((method == "har" || method == "ari") && gm.NL < 2) {
-      std::string msg =
-          "medium.equivalent_method '" + method +
-          "': grid media file has " + std::to_string(gm.NL) +
-          " layer(s) and no interface between layers; no averaging will be "
-          "applied";
-      if (PyErr_WarnEx(PyExc_RuntimeWarning, msg.c_str(), 1) != 0) {
-        throw py::error_already_set();
-      }
-    }
-    md.set_grid(gd, gm, method);
-  } else if (input == "layer") {
-    throw std::runtime_error(
-        "layer medium input is no longer supported; convert the .md2lay "
-        "file with cgfd2d-prepare-medium layer");
-  } else {
-    throw std::runtime_error("Unsupported medium input: " + input);
-  }
-  return md;
-}
+} // namespace
 
 Grid read_grid(const py::handle& inputs) {
   Grid g(py::getattr(inputs, "ni").cast<int>(),
@@ -116,13 +58,8 @@ Grid read_grid(const py::handle& inputs) {
   g.nk2 = py::getattr(inputs, "nk2").cast<int>();
   g.fdx_nghosts = py::getattr(inputs, "fdx_nghosts").cast<int>();
   g.fdz_nghosts = py::getattr(inputs, "fdz_nghosts").cast<int>();
-  g.npoint_ghosts = g.fdx_nghosts;
   g.siz_iz = static_cast<size_t>(g.nx);
   g.siz_icmp = static_cast<size_t>(g.nx) * static_cast<size_t>(g.nz);
-  g.xmin = py::getattr(inputs, "xmin").cast<float>();
-  g.xmax = py::getattr(inputs, "xmax").cast<float>();
-  g.zmin = py::getattr(inputs, "zmin").cast<float>();
-  g.zmax = py::getattr(inputs, "zmax").cast<float>();
   auto get_opt = [&](const char* name, auto fallback) {
     return py::hasattr(inputs, name)
                ? py::getattr(inputs, name).cast<decltype(fallback)>()
@@ -132,41 +69,15 @@ Grid read_grid(const py::handle& inputs) {
   g.global_nk = get_opt("global_nk", g.nk);
   g.gi0 = get_opt("gi0", 0);
   g.gk0 = get_opt("gk0", 0);
-  g.physical_left = get_opt("physical_left", true);
-  g.physical_right = get_opt("physical_right", true);
-  g.physical_bottom = get_opt("physical_bottom", true);
-  g.physical_top = get_opt("physical_top", true);
   g.mpi_rank = get_opt("mpi_rank", 0);
   g.mpi_size = get_opt("mpi_size", 1);
   g.mpi_launched = get_opt("mpi_launched", false);
-  g.npx = get_opt("npx", 1);
-  g.npz = get_opt("npz", 1);
   g.neigh_x_low = get_opt("neigh_x_low", -1);
   g.neigh_x_high = get_opt("neigh_x_high", -1);
   g.neigh_z_low = get_opt("neigh_z_low", -1);
   g.neigh_z_high = get_opt("neigh_z_high", -1);
-  auto get_ivec_opt = [&](const char* name, std::vector<int>& dst) {
-    if (!py::hasattr(inputs, name)) return;
-    py::object obj = py::getattr(inputs, name);
-    if (obj.is_none()) return;
-    dst = obj.cast<std::vector<int>>();
-  };
-  get_ivec_opt("x_part_starts", g.x_part_starts);
-  get_ivec_opt("x_part_sizes", g.x_part_sizes);
-  get_ivec_opt("z_part_starts", g.z_part_starts);
-  get_ivec_opt("z_part_sizes", g.z_part_sizes);
-  auto copy_tensor = [&](const char* name, std::vector<float>& dst) {
-    TensorView tv(py::getattr(inputs, name), name);
-    check_2d_tensor(tv, g.nz, g.nx, name);
-    dst.assign(tv.data(), tv.data() + tv.size());
-  };
-  copy_tensor("x", g.x2d);
-  copy_tensor("z", g.z2d);
-  copy_tensor("jac", g.jac);
-  copy_tensor("xi_x", g.xi_x);
-  copy_tensor("xi_z", g.xi_z);
-  copy_tensor("zeta_x", g.zeta_x);
-  copy_tensor("zeta_z", g.zeta_z);
+  // Coordinates and metric tensors are only consumed on the device through
+  // the buffers allocated by cgfd2d.solver.device; keep only metadata here.
   return g;
 }
 
@@ -184,6 +95,8 @@ Source parse_source_data(const py::dict& data) {
   s.max_ext = get_int("max_ext");
   s.force_actived = get_int("force_actived");
   s.moment_actived = get_int("moment_actived");
+  // Source arrays live on the device (allocated by the Python side).
+  // Keep only the metadata in the host Source object.
   IntTensorView it_begin(get("it_begin"), "source.it_begin");
   IntTensorView it_end(get("it_end"), "source.it_end");
   IntTensorView ext_num(get("ext_num"), "source.ext_num");
@@ -194,90 +107,266 @@ Source parse_source_data(const py::dict& data) {
   TensorView Mxx(get("Mxx"), "source.Mxx");
   TensorView Mzz(get("Mzz"), "source.Mzz");
   TensorView Mxz(get("Mxz"), "source.Mxz");
-  if (it_begin.size() != s.total_number || it_end.size() != s.total_number ||
-      ext_num.size() != s.total_number) {
+  const int n = s.total_number;
+  if (it_begin.size() != n || it_end.size() != n || ext_num.size() != n ||
+      ext_indx.size() != n * s.max_ext ||
+      ext_coef.size() != n * s.max_ext) {
     throw std::runtime_error("source array length mismatch");
   }
-  s.it_begin.assign(it_begin.data(), it_begin.data() + it_begin.size());
-  s.it_end.assign(it_end.data(), it_end.data() + it_end.size());
-  s.ext_num.assign(ext_num.data(), ext_num.data() + ext_num.size());
-  s.ext_indx.assign(ext_indx.data(), ext_indx.data() + ext_indx.size());
-  s.ext_coef.assign(ext_coef.data(), ext_coef.data() + ext_coef.size());
-  s.Fx.assign(Fx.data(), Fx.data() + Fx.size());
-  s.Fz.assign(Fz.data(), Fz.data() + Fz.size());
-  s.Mxx.assign(Mxx.data(), Mxx.data() + Mxx.size());
-  s.Mzz.assign(Mzz.data(), Mzz.data() + Mzz.size());
-  s.Mxz.assign(Mxz.data(), Mxz.data() + Mxz.size());
+  const int nt = n * s.max_nt * s.max_stage;
+  if (Fx.size() != nt || Fz.size() != nt || Mxx.size() != nt ||
+      Mzz.size() != nt || Mxz.size() != nt) {
+    throw std::runtime_error("source time array length mismatch");
+  }
   return s;
 }
 
 namespace {
-void load_fd_ops(FdOp* ops, const IntTensorView& indx,
-                 const TensorView& coef, const IntTensorView& len) {
-  const int* ip = indx.data();
-  const float* cp = coef.data();
+void load_fd_lengths(FdOp* ops, const IntTensorView& len) {
   const int* lp = len.data();
   for (int i = 0; i < len.size(); i++) {
-    ops[i].total_len = lp[i];
     if (lp[i] < 0 || lp[i] > kMaxStencil) {
       throw std::runtime_error("invalid finite-difference stencil length");
     }
-    for (int k = 0; k < lp[i]; k++) {
-      ops[i].indx[k] = ip[i * kMaxStencil + k];
-      ops[i].coef[k] = cp[i * kMaxStencil + k];
-    }
+    ops[i].total_len = lp[i];
   }
 }
 } // namespace
 
 FdScheme parse_fd_scheme(const py::handle& obj) {
   FdScheme fd;
-  auto get = [&](const char* name) -> py::object {
-    return py::getattr(obj, name);
-  };
   auto get_int = [&](const char* name) -> int {
     return py::getattr(obj, name).cast<int>();
   };
-  TensorView rk_a(get("rk_a"), "fd.rk_a");
-  TensorView rk_b(get("rk_b"), "fd.rk_b");
-  TensorView rk_time(get("rk_rhs_time"), "fd.rk_rhs_time");
-  if (rk_a.size() != 3 || rk_b.size() != 4 || rk_time.size() != 4) {
-    throw std::runtime_error("fd RK coefficient size mismatch");
-  }
-  for (int i = 0; i < 3; i++) fd.rk_a[i] = rk_a.data()[i];
-  for (int i = 0; i < 4; i++) fd.rk_b[i] = rk_b.data()[i];
-  for (int i = 0; i < 4; i++) fd.rk_rhs_time[i] = rk_time.data()[i];
   fd.num_of_pairs = get_int("num_of_pairs");
   fd.num_of_fdz_op = get_int("num_of_fdz_op");
 
-  IntTensorView fdx_indx(get("pair_fdx_indx"), "fd.pair_fdx_indx");
-  TensorView fdx_coef(get("pair_fdx_coef"), "fd.pair_fdx_coef");
-  IntTensorView fdx_len(get("pair_fdx_len"), "fd.pair_fdx_len");
-  IntTensorView fdz_indx(get("pair_fdz_indx"), "fd.pair_fdz_indx");
-  TensorView fdz_coef(get("pair_fdz_coef"), "fd.pair_fdz_coef");
-  IntTensorView fdz_len(get("pair_fdz_len"), "fd.pair_fdz_len");
-  if (fdx_indx.size() != NUM_RK_PAIRS * NUM_RK_STAGES * kMaxStencil ||
-      fdx_coef.size() != NUM_RK_PAIRS * NUM_RK_STAGES * kMaxStencil ||
-      fdx_len.size() != NUM_RK_PAIRS * NUM_RK_STAGES ||
-      fdz_indx.size() != NUM_RK_PAIRS * NUM_RK_STAGES * 4 * kMaxStencil ||
-      fdz_coef.size() != NUM_RK_PAIRS * NUM_RK_STAGES * 4 * kMaxStencil ||
-      fdz_len.size() != NUM_RK_PAIRS * NUM_RK_STAGES * 4) {
+  IntTensorView fdx_len(
+      py::getattr(obj, "pair_fdx_len"), "fd.pair_fdx_len");
+  IntTensorView fdz_len(
+      py::getattr(obj, "pair_fdz_len"), "fd.pair_fdz_len");
+  IntTensorView fdx_indx(
+      py::getattr(obj, "pair_fdx_indx"), "fd.pair_fdx_indx");
+  IntTensorView fdz_indx(
+      py::getattr(obj, "pair_fdz_indx"), "fd.pair_fdz_indx");
+  if (fdx_len.size() != NUM_RK_PAIRS * NUM_RK_STAGES ||
+      fdz_len.size() != NUM_RK_PAIRS * NUM_RK_STAGES * 4 ||
+      fdx_indx.size() != NUM_RK_PAIRS * NUM_RK_STAGES * kMaxStencil ||
+      fdz_indx.size() != NUM_RK_PAIRS * NUM_RK_STAGES * 4 * kMaxStencil) {
     throw std::runtime_error("fd table shape mismatch");
   }
-  load_fd_ops(&fd.pair_fdx_op[0][0][0], fdx_indx, fdx_coef, fdx_len);
-  load_fd_ops(&fd.pair_fdz_op[0][0][0], fdz_indx, fdz_coef, fdz_len);
-
-  IntTensorView fdc_indx(get("fdc_indx"), "fd.fdc_indx");
-  TensorView fdc_coef(get("fdc_coef"), "fd.fdc_coef");
-  fd.fdc_len = get_int("fdc_len");
-  if (fd.fdc_len != 7 || fdc_indx.size() != 7 || fdc_coef.size() != 7) {
-    throw std::runtime_error("fd centered operator shape mismatch");
-  }
-  for (int i = 0; i < 7; i++) {
-    fd.fdc_indx[i] = fdc_indx.data()[i];
-    fd.fdc_coef[i] = fdc_coef.data()[i];
+  load_fd_lengths(&fd.pair_fdx_op[0][0][0], fdx_len);
+  load_fd_lengths(&fd.pair_fdz_op[0][0][0], fdz_len);
+  // DRP stencils point forward (first offset -1) or backward (first offset -3).
+  auto stencil_dir = [](int first) -> int {
+    if (first == -1) return 0;
+    if (first == -3) return 1;
+    throw std::runtime_error("unexpected DRP stencil orientation");
+  };
+  const int* fdx_ip = fdx_indx.data();
+  const int* fdz_ip = fdz_indx.data();
+  for (int ipair = 0; ipair < NUM_RK_PAIRS; ipair++) {
+    for (int istage = 0; istage < NUM_RK_STAGES; istage++) {
+      const int stage = ipair * NUM_RK_STAGES + istage;
+      fd.pair_fdx_op[ipair][istage][0].dir =
+          stencil_dir(fdx_ip[stage * kMaxStencil]);
+      const int kdir =
+          stencil_dir(fdz_ip[(stage * 4 + 3) * kMaxStencil]);
+      for (int ilay = 0; ilay < 4; ilay++) {
+        fd.pair_fdz_op[ipair][istage][ilay].dir = kdir;
+      }
+    }
   }
   return fd;
+}
+
+namespace {
+
+struct DeviceTensorInfo {
+  uintptr_t addr = 0;
+  int64_t numel = 0;
+};
+
+std::string torch_dtype_name(const py::object& tensor) {
+  return py::str(tensor.attr("dtype")).cast<std::string>();
+}
+
+DeviceTensorInfo device_tensor_info(const py::dict& d,
+                                    const std::string& key,
+                                    const std::string& expected_dtype) {
+  py::str pkey(key);
+  if (!d.contains(pkey)) {
+    throw std::runtime_error("missing device buffer: " + key);
+  }
+  py::object t = d[pkey];
+  if (!py::hasattr(t, "data_ptr") || !py::hasattr(t, "is_cuda")) {
+    throw std::runtime_error("device buffer is not a torch tensor: " + key);
+  }
+  if (!t.attr("is_cuda").cast<bool>()) {
+    throw std::runtime_error("device buffer is not on CUDA: " + key);
+  }
+  if (!t.attr("is_contiguous")().cast<bool>()) {
+    throw std::runtime_error("device buffer is not contiguous: " + key);
+  }
+  const std::string actual = torch_dtype_name(t);
+  if (actual.find(expected_dtype) == std::string::npos) {
+    throw std::runtime_error(
+        "device buffer " + key + " has dtype " + actual +
+        ", expected " + expected_dtype);
+  }
+  DeviceTensorInfo info;
+  info.numel = t.attr("numel")().cast<int64_t>();
+  info.addr = t.attr("data_ptr")().cast<uintptr_t>();
+  return info;
+}
+
+template <typename T>
+T* device_ptr(const py::dict& d, const std::string& key,
+              const std::string& dtype, int64_t expected_numel) {
+  DeviceTensorInfo info = device_tensor_info(d, key, dtype);
+  if (info.numel != expected_numel) {
+    throw std::runtime_error(
+        "device buffer " + key + " has " + std::to_string(info.numel) +
+        " elements, expected " + std::to_string(expected_numel));
+  }
+  if (info.numel == 0) return nullptr;
+  return reinterpret_cast<T*>(info.addr);
+}
+
+template <typename T>
+T* optional_device_ptr(const py::dict& d, const std::string& key,
+                       const std::string& dtype, int64_t expected_numel) {
+  py::str pkey(key);
+  if (!d.contains(pkey)) return nullptr;
+  DeviceTensorInfo info = device_tensor_info(d, key, dtype);
+  if (info.numel == 0) return nullptr;
+  if (expected_numel >= 0 && info.numel != expected_numel) {
+    throw std::runtime_error(
+        "device buffer " + key + " has " + std::to_string(info.numel) +
+        " elements, expected " + std::to_string(expected_numel));
+  }
+  return reinterpret_cast<T*>(info.addr);
+}
+
+} // namespace
+
+DeviceBuffers parse_device_buffers(const py::dict& d, const Grid& g,
+                                   int medium_kind, const Source& src,
+                                   const SimulationParams& params) {
+  DeviceBuffers b;
+  const int64_t siz_icmp = static_cast<int64_t>(g.siz_icmp);
+  const int ncmp =
+      (medium_kind == static_cast<int>(MediumKind::AcousticIso)) ? 3 : 5;
+
+  b.wave = device_ptr<float>(d, "wave", "float32",
+                             4 * static_cast<int64_t>(ncmp) * siz_icmp);
+
+  auto metric = [&](const char* key, float** out) {
+    *out = device_ptr<float>(d, std::string("metric_") + key,
+                             "float32", siz_icmp);
+  };
+  metric("jac", &b.metric_jac);
+  metric("xi_x", &b.metric_xi_x);
+  metric("xi_z", &b.metric_xi_z);
+  metric("zeta_x", &b.metric_zeta_x);
+  metric("zeta_z", &b.metric_zeta_z);
+
+  for (const std::string& name : medium_component_names(medium_kind)) {
+    float* p = device_ptr<float>(d, "medium_" + name, "float32", siz_icmp);
+    if (name == "rho") b.md_rho = p;
+    else if (name == "kappa") b.md_kappa = p;
+    else if (name == "lambda") b.md_lambda = p;
+    else if (name == "mu") b.md_mu = p;
+    else if (name == "c11") b.md_c11 = p;
+    else if (name == "c13") b.md_c13 = p;
+    else if (name == "c15") b.md_c15 = p;
+    else if (name == "c33") b.md_c33 = p;
+    else if (name == "c35") b.md_c35 = p;
+    else if (name == "c55") b.md_c55 = p;
+  }
+
+  const int64_t nsrc = src.total_number;
+  const int64_t next = nsrc * src.max_ext;
+  const int64_t ntime = nsrc * src.max_nt * src.max_stage;
+  b.src_it_begin = device_ptr<int>(d, "source_it_begin", "int32", nsrc);
+  b.src_it_end = device_ptr<int>(d, "source_it_end", "int32", nsrc);
+  b.src_ext_num = device_ptr<int>(d, "source_ext_num", "int32", nsrc);
+  b.src_ext_indx = device_ptr<int>(d, "source_ext_indx", "int32", next);
+  b.src_ext_coef = device_ptr<float>(d, "source_ext_coef", "float32", next);
+  b.src_Fx = device_ptr<float>(d, "source_Fx", "float32", ntime);
+  b.src_Fz = device_ptr<float>(d, "source_Fz", "float32", ntime);
+  b.src_Mxx = device_ptr<float>(d, "source_Mxx", "float32", ntime);
+  b.src_Mzz = device_ptr<float>(d, "source_Mzz", "float32", ntime);
+  b.src_Mxz = device_ptr<float>(d, "source_Mxz", "float32", ntime);
+
+  b.boundary_ablexp_Ex = optional_device_ptr<float>(
+      d, "boundary_ablexp_Ex", "float32", g.nx);
+  b.boundary_ablexp_Ez = optional_device_ptr<float>(
+      d, "boundary_ablexp_Ez", "float32", g.nz);
+  const bool top_free = params.boundary.sides[1][1].free_surf == 1;
+  if (top_free) {
+    b.boundary_vecVx2Vz = device_ptr<float>(
+        d, "boundary_vecVx2Vz", "float32", static_cast<int64_t>(g.nx) * 4);
+  } else {
+    b.boundary_vecVx2Vz = optional_device_ptr<float>(
+        d, "boundary_vecVx2Vz", "float32", -1);
+  }
+
+  for (int idim = 0; idim < 2; idim++) {
+    for (int iside = 0; iside < 2; iside++) {
+      const PmlData& pd = params.boundary_data.pml[idim][iside];
+      if (pd.is_pml != 1) continue;
+      const std::string prefix = "boundary_pml_" +
+                                 std::to_string(idim) + "_" +
+                                 std::to_string(iside);
+      const int64_t npoints = static_cast<int64_t>(pd.num_layers) + 1;
+      b.pml_A[idim][iside] = device_ptr<float>(
+          d, prefix + "_A", "float32", npoints);
+      b.pml_B[idim][iside] = device_ptr<float>(
+          d, prefix + "_B", "float32", npoints);
+      b.pml_D[idim][iside] = device_ptr<float>(
+          d, prefix + "_D", "float32", npoints);
+      const int64_t ax = static_cast<int64_t>(pd.ni2) - pd.ni1 + 1;
+      const int64_t az = static_cast<int64_t>(pd.nk2) - pd.nk1 + 1;
+      const int64_t aux_n = 4 * static_cast<int64_t>(ncmp) * ax * az;
+      b.pml_aux[idim][iside] = device_ptr<float>(
+          d, prefix + "_aux", "float32", aux_n);
+    }
+  }
+
+  const int64_t fdx_n = static_cast<int64_t>(NUM_RK_PAIRS) *
+                        NUM_RK_STAGES * kMaxStencil;
+  const int64_t fdz_n = fdx_n * 4;
+  const int64_t fdz_len_n = static_cast<int64_t>(NUM_RK_PAIRS) *
+                            NUM_RK_STAGES * 4;
+  b.fd_fdx_indx = device_ptr<int>(d, "fd_fdx_indx", "int32", fdx_n);
+  b.fd_fdx_shift = device_ptr<int64_t>(d, "fd_fdx_shift", "int64", fdx_n);
+  b.fd_fdz_indx = device_ptr<int>(d, "fd_fdz_indx", "int32", fdz_n);
+  b.fd_fdz_shift = device_ptr<int64_t>(d, "fd_fdz_shift", "int64", fdz_n);
+  b.fd_fdz_len = device_ptr<int>(d, "fd_fdz_len", "int32", fdz_len_n);
+
+  if (g.mpi_size > 1) {
+    const int64_t xcount = static_cast<int64_t>(ncmp) * g.nz * 3;
+    const int64_t zcount = static_cast<int64_t>(ncmp) * 3 * g.nx;
+    b.halo_send_x = device_ptr<float>(
+        d, "halo_send_x", "float32", 2 * xcount);
+    b.halo_recv_x = device_ptr<float>(
+        d, "halo_recv_x", "float32", 2 * xcount);
+    b.halo_send_z = device_ptr<float>(
+        d, "halo_send_z", "float32", 2 * zcount);
+    b.halo_recv_z = device_ptr<float>(
+        d, "halo_recv_z", "float32", 2 * zcount);
+  }
+
+  {
+    DeviceTensorInfo idx = device_tensor_info(d, "sample_index", "int32");
+    DeviceTensorInfo raw = device_tensor_info(d, "sample_raw", "float32");
+    const int64_t cap = std::min(idx.numel, raw.numel);
+    b.sample_capacity = static_cast<size_t>(cap);
+    b.sample_index = cap > 0 ? reinterpret_cast<int*>(idx.addr) : nullptr;
+    b.sample_raw = cap > 0 ? reinterpret_cast<float*>(raw.addr) : nullptr;
+  }
+  return b;
 }
 
 SimulationParams parse_params(const py::dict& d) {
@@ -298,10 +387,6 @@ SimulationParams parse_params(const py::dict& d) {
     c.pml = sd["pml"].cast<int>();
     c.ablexp = sd["ablexp"].cast<int>();
     c.free_surf = sd["free_surf"].cast<int>();
-    c.num_layers = sd["num_layers"].cast<int>();
-    c.alpha_max = sd["alpha_max"].cast<float>();
-    c.beta_max = sd["beta_max"].cast<float>();
-    c.ref_vel = sd["ref_vel"].cast<float>();
   }
 
   if (!d.contains("boundary_data")) {
@@ -321,9 +406,6 @@ SimulationParams parse_params(const py::dict& d) {
       pml.ni2 = pd["ni2"].cast<int>();
       pml.nk1 = pd["nk1"].cast<int>();
       pml.nk2 = pd["nk2"].cast<int>();
-      pml.A = tensor_to_vec(pd["A"], "boundary.pml.A");
-      pml.B = tensor_to_vec(pd["B"], "boundary.pml.B");
-      pml.D = tensor_to_vec(pd["D"], "boundary.pml.D");
     }
   }
   py::list blk_list = bdata["blk"].cast<py::list>();
@@ -341,13 +423,6 @@ SimulationParams parse_params(const py::dict& d) {
     blk.nk1 = bd["nk1"].cast<int>();
     blk.nk2 = bd["nk2"].cast<int>();
   }
-  p.boundary_data.ablexp_Ex =
-      tensor_to_vec(bdata["ablexp_Ex"], "boundary.ablexp_Ex");
-  p.boundary_data.ablexp_Ez =
-      tensor_to_vec(bdata["ablexp_Ez"], "boundary.ablexp_Ez");
-  p.boundary_data.vecVx2Vz =
-      tensor_to_vec(bdata["vecVx2Vz"], "boundary.vecVx2Vz");
-
   py::list stations = d["stations"].cast<py::list>();
   p.stations.resize(stations.size());
   for (size_t i = 0; i < stations.size(); i++) {
@@ -373,6 +448,15 @@ SimulationParams parse_params(const py::dict& d) {
     li.inc_i = ld["inc_i"].cast<int>();
     li.inc_k = ld["inc_k"].cast<int>();
     li.count = ld["count"].cast<int>();
+    if (ld.contains("coords")) {
+      py::list coords = ld["coords"].cast<py::list>();
+      for (const auto& item : coords) {
+        py::list pt = item.cast<py::list>();
+        li.coord_slots.push_back(pt[0].cast<int>());
+        li.coord_x.push_back(pt[1].cast<float>());
+        li.coord_z.push_back(pt[2].cast<float>());
+      }
+    }
   }
 
   py::list snaps = d["snapshots"].cast<py::list>();

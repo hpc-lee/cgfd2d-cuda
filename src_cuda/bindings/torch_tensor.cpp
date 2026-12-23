@@ -7,6 +7,11 @@
 namespace cgfd2d {
 namespace bindings {
 
+bool is_tensor_like(const py::handle& obj) {
+  return py::hasattr(obj, "__dlpack__") || py::hasattr(obj, "__array__") ||
+         py::isinstance<py::array>(obj);
+}
+
 namespace {
 template <typename T>
 const char* tensor_dtype_name() {
@@ -58,41 +63,6 @@ int64_t TypedTensorView<T>::size() const {
   return n;
 }
 
-FloatTensorViewMut::FloatTensorViewMut(const py::handle& obj,
-                                       const char* name) {
-  array_ = ensure_contiguous_tensor_array<float>(obj, name);
-  int64_t n = 1;
-  for (py::ssize_t i = 0; i < array_.ndim(); i++) {
-    n *= static_cast<int64_t>(array_.shape(i));
-  }
-  size_ = n;
-  data_ = static_cast<float*>(array_.mutable_data());
-}
-
-template class TypedTensorView<float>;
-template class TypedTensorView<int>;
-
-bool is_tensor_like(const py::handle& obj) {
-  return py::hasattr(obj, "__dlpack__") || py::hasattr(obj, "__array__") ||
-         py::isinstance<py::array>(obj);
-}
-
-void check_2d_tensor(const TensorView& tensor, int64_t rows, int64_t cols,
-                     const char* name) {
-  if (tensor.ndim() != 2 || tensor.shape(0) != rows ||
-      tensor.shape(1) != cols) {
-    throw std::runtime_error(
-        std::string(name) + ": expected shape (" + std::to_string(rows) +
-        ", " + std::to_string(cols) + ")");
-  }
-}
-
-std::vector<float> tensor_to_vec(const py::handle& obj, const char* name) {
-  TensorView view(obj, name);
-  const float* ptr = view.data();
-  return std::vector<float>(ptr, ptr + view.size());
-}
-
 namespace {
 py::object torch_as_tensor() {
   static py::object* fn =
@@ -114,6 +84,9 @@ py::object vec_to_tensor(const std::vector<float>& data,
   }
   return torch_as_tensor()(arr);
 }
+
+template class TypedTensorView<float>;
+template class TypedTensorView<int>;
 
 } // namespace bindings
 } // namespace cgfd2d

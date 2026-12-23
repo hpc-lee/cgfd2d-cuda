@@ -39,9 +39,9 @@ import json
 import sys
 from typing import Any, List, Optional, Sequence, TextIO, Tuple
 
-from . import grid as grid_mod
-from .config.sections import parse_grid
-from .numeric import f32
+from cgfd2d import grid as grid_mod
+from cgfd2d.config.sections import parse_grid
+from cgfd2d.numeric import f32
 
 
 

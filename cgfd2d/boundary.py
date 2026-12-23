@@ -12,7 +12,7 @@ from typing import Any, Dict
 
 import torch
 
-from .numeric import f32, f32_add, f32_div, f32_mul, f32_sub
+from .numeric import f32, f32_add, f32_div, f32_mul
 
 _SIDE_NAMES = (
     ("x_left", "x_right"),
@@ -40,13 +40,21 @@ def _side(boundary_params, idim, iside):
 def _geom_len_sum(xs, zs, qni1, qni2, qnk1, qnk2, idim):
     L = 0.0
     num = 0
+    width = qni2 - qni1 + 1
+    height = qnk2 - qnk1 + 1
+    if width <= 0 or height <= 0:
+        return L, num
+    xsub = xs[qnk1:qnk2 + 1, qni1:qni2 + 1].tolist()
+    zsub = zs[qnk1:qnk2 + 1, qni1:qni2 + 1].tolist()
     if idim == 0:
-        for k in range(qnk1, qnk2 + 1):
-            x0 = xs[k][qni1]
-            z0 = zs[k][qni1]
-            for i in range(qni1 + 1, qni2 + 1):
-                x1 = xs[k][i]
-                z1 = zs[k][i]
+        for r in range(height):
+            xrow = xsub[r]
+            zrow = zsub[r]
+            x0 = xrow[0]
+            z0 = zrow[0]
+            for c in range(1, width):
+                x1 = xrow[c]
+                z1 = zrow[c]
                 dx = x1 - x0
                 dz = z1 - z0
                 L += math.sqrt(dx * dx + dz * dz)
@@ -54,12 +62,12 @@ def _geom_len_sum(xs, zs, qni1, qni2, qnk1, qnk2, idim):
                 z0 = z1
                 num += 1
     else:
-        for i in range(qni1, qni2 + 1):
-            x0 = xs[qnk1][i]
-            z0 = zs[qnk1][i]
-            for k in range(qnk1 + 1, qnk2 + 1):
-                x1 = xs[k][i]
-                z1 = zs[k][i]
+        for c in range(width):
+            x0 = xsub[0][c]
+            z0 = zsub[0][c]
+            for r in range(1, height):
+                x1 = xsub[r][c]
+                z1 = zsub[r][c]
                 dx = x1 - x0
                 dz = z1 - z0
                 L += math.sqrt(dx * dx + dz * dz)
@@ -172,19 +180,23 @@ def _fmaf(a, b, c):
 
 def _free_surface_matrix(inputs, md, nx):
     """Compute vecVx2Vz for the top physical row (elastic media)."""
-    comps = md.export()
-    if "kappa" in comps:
+    names = set(md.component_names())
+    if "kappa" in names:
         return torch.zeros(nx * 4, dtype=torch.float32)
-    ni1, ni2, nk2 = inputs.ni1, inputs.ni2, inputs.nk2
+    ni1, ni2, nk2 = int(inputs.ni1), int(inputs.ni2), int(inputs.nk2)
     xi_x = inputs.xi_x[nk2, ni1:ni2 + 1].tolist()
     xi_z = inputs.xi_z[nk2, ni1:ni2 + 1].tolist()
     zeta_x = inputs.zeta_x[nk2, ni1:ni2 + 1].tolist()
     zeta_z = inputs.zeta_z[nk2, ni1:ni2 + 1].tolist()
-    if "lambda" in comps and "c15" not in comps:
+
+    def top_row(name):
+        return md.row_component(name, nk2, ni1, ni2 + 1)
+
+    if "lambda" in names and "c15" not in names:
         # Match the compiled CUDA kernel arithmetic (including FMA
         # contraction) bit for bit.
-        lam_all = comps["lambda"][-1, :].tolist()
-        mu_all = comps["mu"][-1, :].tolist()
+        lam_all = top_row("lambda")
+        mu_all = top_row("mu")
         vals = []
         for idx in range(ni2 - ni1 + 1):
             e11 = float(xi_x[idx])
@@ -234,15 +246,15 @@ def _free_surface_matrix(inputs, md, nx):
         )
         return vec.contiguous()
 
-    if "c15" in comps:
+    if "c15" in names:
         # Match the compiled CUDA kernel arithmetic (including FMA
         # contraction and Gauss-Jordan operation order) bit for bit.
-        c11_all = comps["c11"][-1, :].tolist()
-        c13_all = comps["c13"][-1, :].tolist()
-        c15_all = comps["c15"][-1, :].tolist()
-        c33_all = comps["c33"][-1, :].tolist()
-        c35_all = comps["c35"][-1, :].tolist()
-        c55_all = comps["c55"][-1, :].tolist()
+        c11_all = top_row("c11")
+        c13_all = top_row("c13")
+        c15_all = top_row("c15")
+        c33_all = top_row("c33")
+        c35_all = top_row("c35")
+        c55_all = top_row("c55")
         vals = []
         for idx in range(ni2 - ni1 + 1):
             e11 = float(xi_x[idx])
@@ -344,10 +356,10 @@ def _free_surface_matrix(inputs, md, nx):
     e12 = torch.tensor(xi_z, dtype=torch.float32)
     e21 = torch.tensor(zeta_x, dtype=torch.float32)
     e22 = torch.tensor(zeta_z, dtype=torch.float32)
-    c11 = comps["c11"][-1, :]
-    c13 = comps["c13"][-1, :]
-    c33 = comps["c33"][-1, :]
-    c55 = comps["c55"][-1, :]
+    c11 = torch.tensor(top_row("c11"), dtype=torch.float32)
+    c13 = torch.tensor(top_row("c13"), dtype=torch.float32)
+    c33 = torch.tensor(top_row("c33"), dtype=torch.float32)
+    c55 = torch.tensor(top_row("c55"), dtype=torch.float32)
     A00 = (c11 * e21) * e21 + (c55 * e22) * e22
     A10 = (c55 * e22) * e21 + (c13 * e21) * e22
     A01 = (c13 * e22) * e21 + (c55 * e21) * e22
@@ -406,8 +418,8 @@ def prepare_boundary(boundary_params: Dict[str, Any], inputs, md, dt: float,
             if ablexp == 1:
                 is_enable_ablexp = 1
 
-    xs = inputs.x.tolist()
-    zs = inputs.z.tolist()
+    xs = inputs.x
+    zs = inputs.z
     ni1, ni2 = int(inputs.ni1), int(inputs.ni2)
     nk1, nk2 = int(inputs.nk1), int(inputs.nk2)
     nx, nz = int(inputs.nx), int(inputs.nz)

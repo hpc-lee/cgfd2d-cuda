@@ -3,8 +3,6 @@
 #include <string.h>
 #include <math.h>
 
-#include "fdlib_mem.h"
-#include "fdlib_math.h"
 
 #include "fd_t.h"
 #include "gd_t.h"
@@ -13,6 +11,7 @@
 #include "src_t.h"
 #include "bdry_t.h"
 #include "sv_curv_col_el_gpu.h"
+#include "fd_const.cuh"
 /*
  * implement traction image boundary 
  */
@@ -26,9 +25,11 @@ sv_curv_col_el_rhs_timg_z2_gpu(
                     float * jac3d, float * slw3d,
                     int ni1, int ni, int nk1, int nk2,
                     size_t siz_iz, 
-                    int fdx_len, int * lfdx_indx, float * lfdx_coef,
-                    int fdz_len, int * lfdz_indx, float * lfdz_coef)
+                    int fdx_len, int * lfdx_indx, int lfdx_coef_off,
+                    int fdz_len, int * lfdz_indx, int lfdz_coef_off)
 {
+  const float* lfdx_coef = c_fdx_coef + lfdx_coef_off;
+  const float* lfdz_coef = c_fdz_coef + lfdz_coef_off;
   // loop var for fd
   int n_fd; // loop var for fd
 

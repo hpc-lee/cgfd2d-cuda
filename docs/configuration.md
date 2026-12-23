@@ -113,32 +113,35 @@ Fields for `ablexp`:
 | Key | Type | Description |
 |---|---|---|
 | `type` | string | `acoustic_iso`, `elastic_iso`, `elastic_vti`, `elastic_aniso`, or `viscoelastic_iso`. |
-| `input` | string | `code`, `import`, or `grid`. |
+| `input` | string | `code`, `import`, `grid`, or `layer`. |
 
 Input-specific fields:
 
 - `input: "code"` uses the built-in synthetic medium definitions.
 - `input: "import"` requires `directory` containing `media_px0_pz0.nc`.
 - `input: "grid"` requires `grid_file` (a `.md2grd` layered regular-grid media table) and accepts optional `equivalent_method` (default `"loc"`).
+- `input: "layer"` requires `layer_file` (a `.md2lay` interface/layer description) and accepts optional `equivalent_method` (default `"loc"`).
 
-The simulation accepts only these three input modes. Python reads the
-`.md2grd` table (`cgfd2d/io/media.py`) or imported `media_px0_pz0.nc`
-components (`cgfd2d/io/netcdf.py`) and passes the arrays to the extension's
-`build_medium`, which performs the pointwise grid interpolation and
-`loc`/`har`/`ari` averaging on the grid. A layered `.md2lay`
-file is used only as an input to the standalone conversion script before a
-run; see [Medium input methods](#medium-input-methods). Setting
-`medium.input` to `"layer"` (or supplying `layer_file`) is rejected with a
-message pointing to the converter.
+Python reads `.md2grd` and `.md2lay` files (`cgfd2d/io/media.py`),
+imported `media_px0_pz0.nc` components (`cgfd2d/io/netcdf.py`), and builds
+the medium with CPU PyTorch (`cgfd2d/medium.py`, `cgfd2d/medium_grid.py`,
+`cgfd2d/medium_layer.py`).  `build_medium` performs pointwise interpolation,
+the `loc`/`har`/`ari` equivalent-medium averaging, and stiffness conversion
+on CPU; the final component arrays are uploaded once to the GPU before time
+stepping.  Medium files for both formats can be generated in
+`preprocess/prep_medium/`; see [Medium file preparation]
+(#medium-file-preparation).
 
 `equivalent_method` is one of `loc` (pointwise interpolation, default),
 `har` (harmonic averaging), or `ari` (arithmetic averaging). The former
 `tti` equivalent method has been removed and is rejected; TTI media types
 (`elastic_tti_thomsen`, `elastic_tti_bond`, and `elastic_aniso_cij`) remain
 supported as property formats, including their `dip`/stiffness conversion.
-When `grid_file` contains only one layer (`NL == 1`), `har` and `ari` have
-no inter-layer interface to average across; the run emits a runtime warning
-and the result is the same as `loc`.
+When a `.md2grd` file contains only one layer (`NL == 1`), `har` and `ari`
+have no inter-layer interface to average across; the run emits a runtime
+warning and the result is the same as `loc`.  For `layer` input, `har`/`ari`
+average cells whose four half-grid corners belong to different interface
+regions; interface points are excluded from the 81-subpoint average.
 
 Interface/elevation matching and coordinate-node snapping use the legacy
 fixed length tolerance `|a - b| < 1.0` (in the model's length units). This
@@ -165,30 +168,39 @@ For `type: "viscoelastic_iso"`, a `viscoelastic` object is required:
 | `min_frequency` | float | Required for `gmb`, lower band edge (Hz), `> 0`. |
 | `max_frequency` | float | Required for `gmb`, upper band edge (Hz), `min_frequency <= max_frequency`. |
 
-Medium coefficient storage: the C++ `Medium` object keeps physical density
-in its `rho` array; before time stepping, the simulation converts it to
-slowness `1/rho`, which is read by the velocity update kernels.
+Medium coefficient storage: the Python `Medium` container keeps physical
+density in its `rho` tensor; before time stepping, the simulation converts it
+to slowness `1/rho`, which is read by the velocity update kernels.
 
 ### Medium input methods
 
-There are four conceptual ways to provide material properties. Only `code`,
-`import`, and `grid` are simulation inputs; layer descriptions are converted
-to a grid table outside the simulation.
+There are four ways to provide material properties, all supported directly
+by the simulation.
 
-1. **`code` — built-in synthetic medium.** C++ defines the properties
-   directly on the computation grid (`Medium::set_code`). There is no
-   interpolation and no input file.
-2. **Layer description (`.md2lay`) — external converter only.** The file
+1. **`code` — built-in synthetic medium.** Python (`cgfd2d/medium.py`)
+   defines the properties directly on the computation grid (same formulas
+   as the former `Medium::set_code`). There is no interpolation and no
+   input file.
+2. **`layer` (`.md2lay`) — layered interface description.** The file
    describes horizontal/curved interfaces, each as a set of points with an
    `x` coordinate, an elevation, and base property values plus `_grad` and
-   `_pow` columns. The standalone `cgfd2d-prepare-medium layer` command
-   evaluates each layer's property profile
-   `base + (interface_elevation - z)^pow * grad`, samples it onto a regular
-   `x` grid and vertically within each layer, and writes a `.md2grd` table.
-   Each `.md2lay` layer becomes one `.md2grd` layer whose first and last rows
-   lie exactly on the adjacent interfaces. The simulation itself never reads
-   `.md2lay` files and performs no layer lookup; this conversion is the only
-   medium processing performed in Python and runs outside the simulation.
+   `_pow` columns.  For a point `(x, z)`, active interfaces are those whose
+   `x` range contains `x`; the elevation curve is linearly interpolated along
+   each active interface and the top-to-bottom interface with elevation
+   `>= z` is selected.  The property profile at depth
+   `dz = interface_elevation - z` is
+   `base + pow(dz, pow) * grad`, with `base`, `grad`, and `pow` linearly
+   interpolated along `x`.  Points above the first interface use the first
+   active interface's base values.  When `|dz| < 1.0` (the fixed matching
+   tolerance described below), `loc` averages the selected side with the
+   adjacent upper side; `har`/`ari` average the 81 subpoints of each cell
+   whose four half-grid corners lie in different interface regions, excluding
+   subpoints that lie on an interface.  A point whose `x` lies outside every
+   interface range is an error.  This direct evaluation is implemented in
+   Python + CPU torch (`cgfd2d/medium_layer.py`) following the reference C
+   layer-media implementation.  `preprocess/prep_medium/` provides
+   C-compatible writers and model generators for both `.md2lay` and
+   `.md2grd`; see [Medium file preparation](#medium-file-preparation).
 3. **`grid` (`.md2grd`) — layered regular-grid table.** The file stores a
    media type, layer count `NL`, the row count `NGz[i]` of each layer, the
    horizontal header `NX MINX DX`, and then `NI * NX` entries grouped by
@@ -216,83 +228,76 @@ to a grid table outside the simulation.
      `loc` instead of `har`.
 4. **`import` — NetCDF on the computation grid.** The file `media_px0_pz0.nc`
    already has one value per computation-grid point `(nk, ni)`. It is copied
-   directly into the C++ medium arrays without interpolation or equivalent
+   loaded into the Python medium tensors without interpolation or equivalent
    averaging; see [NetCDF inputs](#netcdf-inputs) for component names.
 
-The `har` and `ari` cell loop runs in C++ and scales with the number of
-interface-crossing cells times 81 subpoints times the media rows; `loc` is the
-pointwise table interpolation. There is no `tti` cell-angle averaging or
+The `har` and `ari` cell loops run in Python + CPU torch and scale with the
+number of interface-crossing cells times 81 subpoints times the media rows;
+`loc` is the pointwise evaluation. There is no `tti` cell-angle averaging or
 interface-intersection rotation. The TTI media types remain parameter formats
 converted to anisotropic coefficients in the usual way.
 
-### Standalone medium conversion
+### Medium file preparation
 
-The conversion tool is a standalone Python/torch module in the package
-(`cgfd2d/prepare_medium.py`, console command `cgfd2d-prepare-medium`). It is
-not part of simulation startup.
+`preprocess/prep_medium/` contains Python tools and model generators
+following the reference 3-D MATLAB `example/prep_medium` workflow:
 
-Convert a layer file to a `.md2grd` table:
+- `media_io.py`: `write_layer_file` / `write_grid_file` for C-compatible
+  `.md2lay` and `.md2grd` files.  Property names and column order follow
+  `cgfd2d.io.media` / the C reference readers; reading is done by
+  `cgfd2d.io.media` during simulation setup.
+- `gen_1cmp_lay.py`: `one_component` -> `basin_1cmp.md2lay`.
+- `gen_aciso_lay.py`: `acoustic_isotropic` -> `basin_ac_iso.md2lay`.
+- `gen_eliso_lay.py`: `elastic_isotropic` -> `basin_el_iso.md2lay`.
+- `gen_elvti_prem_lay.py`: `elastic_vti_prem` ->
+  `basin_el_vti_prem.md2lay`.
+- `gen_elvti_lay.py`: `elastic_vti_thomsen` -> `basin_el_vti.md2lay`.
+- `gen_elvti_cij_lay.py`: `elastic_vti_cij` -> `basin_el_vti_cij.md2lay`.
+- `gen_eltti_lay.py`: `elastic_tti_thomsen` -> `basin_el_tti.md2lay`.
+- `gen_eltti_bond_lay.py`: `elastic_tti_bond` ->
+  `basin_el_tti_bond.md2lay`.
+- `gen_elaniso_lay.py`: `elastic_aniso_cij` (`c11, c13, c15, c33, c35,
+  c55`) -> `basin_el_aniso.md2lay`.
+- Grid-format generators: `gen_1cmp_grid.py`, `gen_aciso_grid.py`,
+  `gen_eliso_grid.py`, `gen_elvti_prem_grid.py`, `gen_elvti_grid.py`,
+  `gen_elvti_cij_grid.py`, `gen_eltti_grid.py`,
+  `gen_eltti_bond_grid.py`, `gen_elaniso_grid.py`, writing
+  `topolay_*.md2grd` for the corresponding media types.
 
-```bash
-python3 -m cgfd2d.prepare_medium layer model.md2lay model.md2grd \
-    --vertical-spacing 10
-# or, after installation:
-cgfd2d-prepare-medium layer model.md2lay model.md2grd --vertical-spacing 10
-```
-
-Important options for `layer`:
-
-- `--vertical-spacing D` (default `10`, in elevation units): for each layer
-  the number of vertical samples is
-  `max(2, ceil(max_x(top(x) - bottom(x)) / D) + 1)`. Smaller values increase
-  vertical sampling density and reduce sampling error for nonlinear property
-  profiles; `--samples-per-layer N` (`N >= 2`) fixes the sample count for
-  every layer instead. Both interfaces (top/bottom of a layer) are always
-  sampled exactly, and the output writes one `.md2grd` layer per `.md2lay`
-  layer with `NGz[i]` equal to its sample count.
-- `--bottom-elevation Z`: constant bottom elevation for the last layer. By
-  default the last layer extends below its last interface by
-  `max(100, previous-layer vertical span)`; set this option explicitly when
-  properties with nonzero gradients must be preserved down to a specific
-  depth.
-- `--dx DX`, `--x-min XMIN`, `--x-max XMAX`: output horizontal columns. By
-  default the converter uses the common uniform interface `x` grid when all
-  interfaces share it; otherwise `--dx` is required, and the default range is
-  the intersection of all interface `x` ranges. Interface elevation and
-  property profiles are linearly resampled at the output columns.
-
-Convert a raw regular Cartesian-grid medium (for example a `.bin` property
-array) to a `.md2grd` table:
+Run them from the repository root:
 
 ```bash
-python3 -m cgfd2d.prepare_medium regular model.bin model.md2grd \
-    --media-type elastic_isotropic --nx 201 --nz 101 \
-    --x0 0 --dx 10 --z0 0 --dz 10 --z-order descending \
-    --fields rho,vp,vs --layout zxf --dtype float32 --byte-order little
+python3 preprocess/prep_medium/gen_1cmp_lay.py
+python3 preprocess/prep_medium/gen_aciso_lay.py
+python3 preprocess/prep_medium/gen_eliso_lay.py
+python3 preprocess/prep_medium/gen_elvti_prem_lay.py
+python3 preprocess/prep_medium/gen_elvti_lay.py
+python3 preprocess/prep_medium/gen_elvti_cij_lay.py
+python3 preprocess/prep_medium/gen_eltti_lay.py
+python3 preprocess/prep_medium/gen_eltti_bond_lay.py
+python3 preprocess/prep_medium/gen_elaniso_lay.py
+python3 preprocess/prep_medium/gen_1cmp_grid.py
+python3 preprocess/prep_medium/gen_aciso_grid.py
+python3 preprocess/prep_medium/gen_eliso_grid.py
+python3 preprocess/prep_medium/gen_elvti_prem_grid.py
+python3 preprocess/prep_medium/gen_elvti_grid.py
+python3 preprocess/prep_medium/gen_elvti_cij_grid.py
+python3 preprocess/prep_medium/gen_eltti_grid.py
+python3 preprocess/prep_medium/gen_eltti_bond_grid.py
+python3 preprocess/prep_medium/gen_elaniso_grid.py
 ```
 
-The input is a headerless contiguous binary array with axes `z` (vertical),
-`x` (horizontal), and `f` (property channel), in the order named by
-`--layout` (any permutation of `z`, `x`, `f`; default `zxf`). `--fields`
-lists property names in file channel order; it must match the media type's
-property set, and the output is written in the media type's canonical column
-order. `--dtype` is `float32` or `float64`; `--byte-order` is `little` or
-`big`. The vertical coordinates are `z0 + k*dz` for `--z-order ascending`
-(first sample at the bottom) and `z0 - k*dz` for `descending` (first sample
-at the top). The converter orders the `nz` sample heights from top to bottom
-and writes each adjacent pair of heights as one layer of two rows: the upper
-height with its properties, then the lower height with its properties. Thus
-`NL = nz - 1`, every `NGz[i] = 2`, and adjacent layers repeat the shared
-boundary height row. This mechanical conversion lets `har` and `ari` treat
-every input sample height as an interface between rows; no manual geological
-layer partition is needed. Consequently, for regular-grid input every
-adjacent pair of sample heights is treated as an interface: `har`/`ari`
-subdivide and average every computation cell crossed by these rows. For a
-uniform medium this has no effect; for a vertically graded medium it adds one
-extra per-cell averaging pass compared with `loc` (and can slightly smooth
-gradients). Because all interfaces produced this way are horizontal (the
-elevation is constant across columns), `tti`-style angle averaging would not
-be meaningful (and `tti` is removed).
+Running the scripts creates the files for direct simulation input:
+`preprocess/prep_medium/basin_el_iso.md2lay` with `medium.input: "layer"`
+(the runnable example uses this file), the anisotropic layer files
+`basin_el_vti.md2lay`, `basin_el_tti.md2lay`, `basin_el_aniso.md2lay`
+(with `medium.type` `elastic_vti`/`elastic_aniso`), and the grid files
+`topolay_el_iso.md2grd`/`topolay_el_vti.md2grd` with `medium.input: "grid"`.
+For another model, adapt a generator script to build the interface/layer
+arrays and call `write_layer_file` or `write_grid_file`.  The layered grid
+writer receives `ngz`, `nx`, `minx`, `dx`, the `(sum(ngz), nx)` elevation
+array, and property arrays of the same shape; adjacent layers repeat the
+shared boundary elevation row, as in the C grid table.
 
 ### `.md2grd` table format
 
@@ -487,7 +492,7 @@ points (for example station and source positions) with per-point flags
 standalone script with one point file:
 
 ```bash
-python3 -m cgfd2d.prepare_physical_coordinates \
+python3 -m preprocess.prepare_physical_coordinates \
   --grid <grid-or-config-json> points.txt \
   --converted-out converted_points.dat \
   --log-out prepare_physical_coordinates.log
@@ -507,10 +512,11 @@ resolved physical `(x, z)` coordinates.  `point_index` counts actual input
 points only, ignoring comments and blank lines; no separate bad-points data
 file is written.  The tool handles physical
 points only, not grid-index points or source/station JSON files.
-### Layer media `.md2lay` (converter input only)
+### Layer media `.md2lay`
 
-The simulation no longer parses this format; it is read only by
-`cgfd2d-prepare-medium layer`. Tokens (blank/comment lines skipped):
+This format is read directly by the simulation for `medium.input: "layer"`
+and written by `preprocess/prep_medium/media_io.py` / model generators
+such as `gen_eliso_lay.py`. Tokens (blank/comment lines skipped):
 
 1. Media type (the same names as the `.md2grd` table).
 2. Number of interfaces `NI`.
@@ -520,7 +526,12 @@ The simulation no longer parses this format; it is read only by
 
 The layer property at depth `dz = interface_elevation - z` is
 `base + pow(dz, pow) * grad`, with `base`, `grad`, and `pow` linearly
-interpolated along the interface `x` coordinates.
+interpolated along the interface `x` coordinates.  Interface elevations are
+ordered top to bottom; the selected interface's property curve describes the
+layer below it until the next interface, and points above the top interface
+use the top interface's base values.  The `|a - b| < 1.0` matching tolerance
+is used for interface snapping and smoothing as described under
+[`medium`](#medium).
 
 ### Grid media `.md2grd`
 
@@ -528,7 +539,7 @@ Layered regular-grid table with header `media_type`, `NL`, `NGz[0..NL-1]`,
 `NX MINX DX`, followed by `NI * NX` entries (`elevation` + properties)
 grouped by layer and row, with repeated boundary elevation rows between
 adjacent layers. See [`.md2grd` table format](#md2grd-table-format) and
-[Standalone medium conversion](#standalone-medium-conversion).
+[Medium file preparation](#medium-file-preparation).
 
 ### NetCDF inputs
 
@@ -609,7 +620,27 @@ Imported NetCDF medium:
 }
 ```
 
-Grid file (convert `.md2lay` first with `cgfd2d-prepare-medium layer`):
+Layer file (evaluated directly):
+
+```json
+"medium": {
+  "type": "elastic_vti",
+  "input": "layer",
+  "layer_file": "path/to/model.md2lay",
+  "equivalent_method": "har"
+}
+```
+
+```json
+"medium": {
+  "type": "elastic_aniso",
+  "input": "layer",
+  "layer_file": "path/to/model.md2lay",
+  "equivalent_method": "ari"
+}
+```
+
+Grid file:
 
 ```json
 "medium": {
@@ -642,11 +673,20 @@ Grid file (convert `.md2lay` first with `cgfd2d-prepare-medium layer`):
 
 ```json
 "grid": {
-  "shape": [61, 41],
+  "shape": [801, 401],
   "type": "import",
-  "directory": "example/my_model/inputs/grid"
+  "directory": "preprocess/prep_grid"
 }
 ```
+
+A simple grid generator is provided in `preprocess/prep_grid/gen_grid.py`.
+Its grid counts (`NX`, `NZ`), bottom boundary, and Gaussian mountain
+topography are set inside the script; it interpolates linearly between the
+bottom boundary and top surface and writes `coord_px0_pz0.nc` in the format
+read by `grid.type: "import"`.  The generator does not read the simulation
+JSON.  For full elliptic/hyperbolic/parabolic grid
+generation, the separate `2d_grid_generate_python` project can produce the
+same NetCDF layout.
 
 ```json
 "metric": {"type": "calculate"}
@@ -656,8 +696,8 @@ Grid file (convert `.md2lay` first with `cgfd2d-prepare-medium layer`):
 ## Adding a medium
 
 Medium support combines configuration and setup in Python
-(`cgfd2d/config/`, `cgfd2d/io/media.py`, `cgfd2d/boundary.py`) with the
-medium container and pointwise evaluation in `src_cuda/host/` and the CUDA
+(`cgfd2d/config/`, `cgfd2d/io/media.py`, `cgfd2d/medium.py`,
+`cgfd2d/medium_grid.py`, `cgfd2d/medium_layer.py`) with the CUDA
 time-stepping kernels in `src_cuda/cuda/`.
 
 See also [`docs/numerical_methods.md`](numerical_methods.md) for the spatial

@@ -14,55 +14,36 @@ using namespace cgfd2d::bindings;
 PYBIND11_MODULE(_cuda, m) {
   m.doc() = "CUDA kernels for the cgfd2d curvilinear-grid elastic wave solver";
 
-  py::class_<Medium>(m, "Medium")
-      .def("export",
-           [](const Medium& md) {
-             py::dict out;
-             for (const std::string& name : md.component_names()) {
-               out[py::str(name)] = vec_to_tensor(
-                   md.export_component(name), {md.nk, md.ni});
-             }
-             return out;
-           })
-      .def("estimate_dtmax",
-           [](const Medium& md, const py::object& inputs, float cfl) {
-             Grid g = read_grid(inputs);
-             DtEstimate est = md.estimate_dtmax(g, cfl);
-             py::dict d;
-             d["dtmax"] = est.dtmax;
-             d["Vp"] = est.Vp;
-             d["L"] = est.L;
-             d["i"] = est.i;
-             d["k"] = est.k;
-             return d;
-           },
-           py::arg("inputs"), py::arg("cfl") = 1.3f)
-      .def("raw_component",
-           [](const Medium& md, const std::string& name) {
-             std::vector<float> v = md.raw_component(name);
-             return vec_to_tensor(v, {md.nz, md.nx});
-           },
-           py::arg("name"));
-
   m.def("build_medium",
         [](const py::object& inputs, const py::dict& params) {
-          Grid g = read_grid(inputs);
-          return build_medium_py(g, params);
+          py::object mod = py::module_::import("cgfd2d.medium");
+          return mod.attr("build_medium")(inputs, params);
         },
         py::arg("inputs"), py::arg("params"));
 
   py::class_<Simulation>(m, "Simulation")
-      .def(py::init([](const py::object& inputs, Medium& md,
-                       const py::dict& params) {
+      .def(py::init([](const py::object& inputs, const py::object& medium,
+                       const py::dict& params, const py::object& buffers_in) {
              Grid g = read_grid(inputs);
              Source src = parse_source_data(
                  py::getattr(inputs, "source").cast<py::dict>());
              SimulationParams p = parse_params(params);
              p.fd = parse_fd_scheme(py::getattr(inputs, "fd"));
-             return std::make_unique<Simulation>(g, md, src, p);
+             const int medium_kind = py::getattr(medium, "kind").cast<int>();
+             medium.attr("rho_to_slow")();
+             if (buffers_in.is_none()) {
+               throw std::runtime_error(
+                   "device_buffers is required; allocate them in Python");
+             }
+             py::dict buffers = buffers_in.cast<py::dict>();
+             DeviceBuffers dev =
+                 parse_device_buffers(buffers, g, medium_kind, src, p);
+             return std::make_unique<Simulation>(g, medium_kind, src, p, dev);
            }),
            py::arg("inputs"), py::arg("medium"), py::arg("params"),
-           py::keep_alive<1, 2>(), py::keep_alive<1, 3>())
+           py::arg("device_buffers"),
+           py::keep_alive<1, 2>(), py::keep_alive<1, 3>(),
+           py::keep_alive<1, 5>())
       .def("metadata",
            [](const Simulation& s) {
              return simulation_metadata_to_dict(s);
@@ -90,7 +71,6 @@ PYBIND11_MODULE(_cuda, m) {
       .def("rk_combine", &Simulation::rk_combine,
            py::arg("coef_a"), py::arg("coef_b"), py::arg("stage_kind"))
       .def("apply_ablexp", &Simulation::apply_ablexp)
-      .def("zero_edge", &Simulation::zero_edge)
       .def("rotate_levels", &Simulation::rotate_levels)
       .def("sample_step", &Simulation::sample_step, py::arg("it"))
       .def("finish_chunk",

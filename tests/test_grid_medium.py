@@ -14,7 +14,7 @@ from cgfd2d import grid as grid_mod
 from cgfd2d.solver.inputs import SolverInputs
 from cgfd2d.io import netcdf as io_netcdf
 from cgfd2d.io import media as media_io
-from cgfd2d import prepare_medium as prepare_mod
+from preprocess.prep_medium import media_io as prep_media
 
 
 def make_inputs(gd):
@@ -46,6 +46,9 @@ def build_medium(gd, **overrides):
             params["grid_file"], float(inputs.xmin), float(inputs.xmax),
             gxmin, gxmax,
         )
+    elif params.get("input") == "layer":
+        params["layer_model"] = media_io.read_layer_media_file(
+            params["layer_file"])
     return _core.build_medium(inputs, params)
 
 
@@ -110,7 +113,29 @@ class TestGridMedium(unittest.TestCase):
         self.assertEqual(int(est["i"]), 3)
         self.assertEqual(int(est["k"]), 3)
 
-    def test_converted_layer_medium_uniform_matches_code(self):
+    def test_layer_writer_uniform_matches_code(self):
+        import torch
+        xloc = torch.linspace(-100.0, 700.0, 2)
+        itf = {
+            "xloc": xloc,
+            "elevation": torch.zeros(2),
+        }
+        for name, value in (("rho", 1500.0), ("vp", 3000.0), ("vs", 2000.0)):
+            itf[name] = torch.full((2,), value)
+            itf[name + "_grad"] = torch.zeros(2)
+            itf[name + "_pow"] = torch.ones(2)
+        gd = grid_mod.generate_cartesian(21, 11, 10.0, 10.0, 0.0, -100.0)
+        with tempfile.TemporaryDirectory() as td:
+            layer_path = os.path.join(td, "m.md2lay")
+            prep_media.write_layer_file(
+                layer_path, "elastic_isotropic", [itf])
+            md = build_medium(gd, input="layer", layer_file=layer_path)
+        md_code = build_medium(gd)
+        e1, e2 = md.export(), md_code.export()
+        for name in ("rho", "lambda", "mu"):
+            np.testing.assert_array_equal(e1[name], e2[name])
+
+    def test_layer_medium_direct_uniform_matches_code(self):
         content = """elastic_isotropic
 1
 2
@@ -120,15 +145,57 @@ class TestGridMedium(unittest.TestCase):
         gd = grid_mod.generate_cartesian(21, 11, 10.0, 10.0, 0.0, -100.0)
         with tempfile.TemporaryDirectory() as td:
             layer_path = os.path.join(td, "m.md2lay")
-            grid_path = os.path.join(td, "m.md2grd")
             with open(layer_path, "w") as f:
                 f.write(content)
-            prepare_mod.convert_layer_file(layer_path, grid_path)
-            md = build_medium(gd, input="grid", grid_file=grid_path)
+            md = build_medium(gd, input="layer", layer_file=layer_path)
         md_code = build_medium(gd)
         e1, e2 = md.export(), md_code.export()
         for name in ("rho", "lambda", "mu"):
             np.testing.assert_array_equal(e1[name], e2[name])
+
+    def test_layer_medium_gradient_and_equivalent_methods(self):
+        # Linear vertical gradient in each layer, horizontal interface z=0.
+        content = """elastic_isotropic
+2
+2
+-100 100 1500 0 1 3000 0 1 2000 0 1
+ 700 100 1500 0 1 3000 0 1 2000 0 1
+2
+-100 0 2000 0 1 3500 0 1 2500 0 1
+ 700 0 2000 0 1 3500 0 1 2500 0 1
+"""
+        gd = grid_mod.generate_cartesian(11, 7, 10.0, 10.0, 0.0, -30.0)
+        with tempfile.TemporaryDirectory() as td:
+            path = os.path.join(td, "m.md2lay")
+            with open(path, "w") as f:
+                f.write(content)
+            loc = build_medium(
+                gd, input="layer", layer_file=path,
+                equivalent_method="loc",
+            ).export()
+            har = build_medium(
+                gd, input="layer", layer_file=path,
+                equivalent_method="har",
+            ).export()
+            ari = build_medium(
+                gd, input="layer", layer_file=path,
+                equivalent_method="ari",
+            ).export()
+        # Interface at z=0 passes through half-grid cell centers at z=0?
+        # grid physical rows are -30,-20,...,30; row 3 is the interface.
+        mid = 3
+        self.assertTrue(bool((har["mu"] <= ari["mu"]).all()))
+        self.assertTrue(bool((ari["mu"] != loc["mu"]).any()))
+        self.assertTrue(bool((har["mu"] < ari["mu"]).any()))
+        # Lame parameters at the interface are averaged across both sides.
+        top_mu = ((np.float32(2000.0) * np.float32(2000.0)) *
+                  np.float32(1500.0))
+        bot_mu = ((np.float32(2500.0) * np.float32(2500.0)) *
+                  np.float32(2000.0))
+        self.assertAlmostEqual(
+            float(ari["mu"][mid, 5]), float((top_mu + bot_mu) / 2.0),
+            delta=1e5,
+        )
 
     def test_grid_medium_uniform_matches_code(self):
         lines = ["elastic_isotropic", "1", "1", "101 -30 10"]

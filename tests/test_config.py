@@ -118,16 +118,19 @@ class TestConfig(unittest.TestCase):
         with self.assertRaises(ValueError):
             config.parse_config(raw)
 
-    def test_layer_rejected_and_equivalent_methods(self):
-        raw = _minimal_raw()
-        raw["medium"] = {
-            "type": "elastic_iso",
-            "input": "layer",
-            "layer_file": "m.md2lay",
-        }
-        with self.assertRaises(ValueError) as ctx:
-            config.parse_config(raw)
-        self.assertIn("cgfd2d-prepare-medium", str(ctx.exception))
+    def test_layer_grid_and_equivalent_methods(self):
+        for method in ("loc", "har", "ari"):
+            raw = _minimal_raw()
+            raw["medium"] = {
+                "type": "elastic_iso",
+                "input": "layer",
+                "layer_file": "m.md2lay",
+                "equivalent_method": method,
+            }
+            cfg = config.parse_config(raw)
+            self.assertEqual(cfg.medium.input, "layer")
+            self.assertEqual(cfg.medium.layer_file, "m.md2lay")
+            self.assertEqual(cfg.medium.equivalent_method, method)
         for method in ("loc", "har", "ari"):
             raw = _minimal_raw()
             raw["medium"] = {
@@ -148,6 +151,32 @@ class TestConfig(unittest.TestCase):
         with self.assertRaises(ValueError) as ctx:
             config.parse_config(raw)
         self.assertIn("tti", str(ctx.exception))
+        raw = _minimal_raw()
+        raw["medium"] = {
+            "type": "elastic_iso",
+            "input": "layer",
+            "layer_file": "m.md2lay",
+            "equivalent_method": "tti",
+        }
+        with self.assertRaises(ValueError) as ctx:
+            config.parse_config(raw)
+        self.assertIn("tti", str(ctx.exception))
+        raw = _minimal_raw()
+        raw["medium"] = {
+            "type": "elastic_iso",
+            "input": "layer",
+            "layer_file": "m.md2lay",
+            "grid_file": "m.md2grd",
+        }
+        with self.assertRaises(ValueError):
+            config.parse_config(raw)
+        raw = _minimal_raw()
+        raw["medium"] = {
+            "type": "elastic_iso",
+            "input": "layer",
+        }
+        with self.assertRaises(ValueError):
+            config.parse_config(raw)
         raw = _minimal_raw()
         raw["medium"] = {
             "type": "elastic_iso",

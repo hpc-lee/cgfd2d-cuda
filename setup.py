@@ -16,12 +16,6 @@ NVCC = os.path.join(CUDAHOME, "bin", "nvcc")
 
 HOST_SOURCES = [
     "src_cuda/host/grid.cpp",
-    "src_cuda/host/medium.cpp",
-    "src_cuda/host/media_geometry.cpp",
-    "src_cuda/host/media_convert.cpp",
-    "src_cuda/host/media_eval.cpp",
-    "src_cuda/host/media_grid.cpp",
-    "src_cuda/host/media_dispatch.cpp",
     "src_cuda/host/boundary.cpp",
     "src_cuda/bindings/converters.cpp",
     "src_cuda/bindings/torch_tensor.cpp",
@@ -29,9 +23,10 @@ HOST_SOURCES = [
 ]
 
 CUDA_SOURCES = [
-    "src_cuda/cuda/cuda_common.cu",
-    "src_cuda/cuda/alloc.cu",
-    "src_cuda/cuda/kernels_extra.cu",
+    "src_cuda/cuda/rk_update.cu",
+    "src_cuda/cuda/ablexp.cu",
+    "src_cuda/cuda/halo_exchange.cu",
+    "src_cuda/cuda/sample_gather.cu",
     "src_cuda/cuda/sv_curv_col_el_gpu.cu",
     "src_cuda/cuda/sv_curv_col_el_iso_gpu.cu",
     "src_cuda/cuda/sv_curv_col_el_vti_gpu.cu",

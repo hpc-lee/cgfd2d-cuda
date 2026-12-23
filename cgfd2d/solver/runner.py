@@ -18,6 +18,7 @@ from ..io.station import parse_station_file
 from ..parallel import ParallelContext, local_boundary_dict
 from ..boundary import prepare_boundary
 from .contract import validate_metadata
+from .device import allocate_device_buffers
 from .distributed import (
     HaloExchange,
     complete_parallel_metadata,
@@ -82,7 +83,6 @@ def run_time_step(sim, fd_tables, dt: float, it: int, halo=None) -> None:
     for istage in range(int(fd_tables.num_rk_stages)):
         run_rk_stage(sim, fd_tables, dt, it, istage, halo=halo)
     sim.sample_step(it)
-    sim.zero_edge()
     sim.rotate_levels()
 
 
@@ -227,6 +227,30 @@ def _warn_receiver_lines(cfg: SimulationConfig, ni: int, nk: int) -> None:
             )
 
 
+def _receiver_line_params(cfg: SimulationConfig, gd) -> list:
+    """Build line parameter dicts with local point coordinates for C++."""
+    lines = []
+    for line in cfg.receiver_lines:
+        d = line.to_dict()
+        coords = []
+        gi0, gk0 = int(gd.gi0), int(gd.gk0)
+        for slot in range(int(d["count"])):
+            gi = int(d["start_i"]) + slot * int(d["inc_i"])
+            gk = int(d["start_k"]) + slot * int(d["inc_k"])
+            if (gi >= gi0 and gi < gi0 + int(gd.ni) and
+                    gk >= gk0 and gk < gk0 + int(gd.nk)):
+                i = gi - gi0 + int(gd.fdx_nghosts)
+                k = gk - gk0 + int(gd.fdz_nghosts)
+                coords.append([
+                    slot,
+                    float(gd.x[k, i]),
+                    float(gd.z[k, i]),
+                ])
+        d["coords"] = coords
+        lines.append(d)
+    return lines
+
+
 def _prepare_boundary_data(cfg: SimulationConfig, inputs, md, dt: float,
                            parallel):
     boundary_params = (
@@ -316,7 +340,7 @@ def _run_simulation(cfg: SimulationConfig, verbose: int,
         "boundary": boundary_params,
         "boundary_data": boundary_data,
         "stations": station_res["stations"],
-        "lines": [line.to_dict() for line in cfg.receiver_lines],
+        "lines": _receiver_line_params(cfg, gd),
         "snapshots": [snap.to_dict() for snap in cfg.snapshots],
         "chunk_steps": int(cfg.output.chunk_steps),
     }
@@ -328,7 +352,8 @@ def _run_simulation(cfg: SimulationConfig, verbose: int,
         verbose,
     )
     log_info("start solver ...", verbose)
-    sim = _core.Simulation(inputs, md, params)
+    device_buffers = allocate_device_buffers(inputs, md, params)
+    sim = _core.Simulation(inputs, md, params, device_buffers)
     meta = sim.metadata()
     validate_metadata(meta)
     meta = complete_parallel_metadata(meta, parallel)

@@ -211,7 +211,7 @@ def attach_imported_medium_components(inputs, params: Dict[str, Any]) -> None:
     Under MPI only the local physical region plus the three ghost layers is
     read from the shared NetCDF file using start/count slicing.  Physical
     outer ghost cells are symmetrized in Python (torch FP32) and the full
-    local block is passed to Medium::set_component_physical_region.
+    local block is handed to the Python Medium container.
     """
     from .media import medium_component_names
 

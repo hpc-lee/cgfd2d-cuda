@@ -113,8 +113,8 @@ def read_grid_media_file(path: str, xmin_req: float, xmax_req: float,
     """Read and range-select a regular-grid ``.md2grd`` table in Python.
 
     This reproduces the former C++ reader's FP32 range selection and format
-    validation exactly; the selected field tensors are passed to the C++
-    pointwise ``loc``/``har``/``ari`` evaluator.
+    validation exactly; the selected field tensors are passed to the CPU
+    torch ``loc``/``har``/``ari`` evaluator in ``cgfd2d.medium_grid``.
     """
     try:
         tokens = iter(iter_media_tokens(path))
@@ -249,4 +249,90 @@ def read_grid_media_file(path: str, xmin_req: float, xmax_req: float,
         "CONTEXT_IX0": int(ix0_glob),
         "CONTEXT_MINX": float(minx_glob),
         "fields": fields,
+    }
+
+
+def read_layer_media_file(path: str) -> Dict[str, Any]:
+    """Read a layered ``.md2lay`` file into CPU torch tensors.
+
+    Each interface stores ``xloc``, ``elevation`` and, for every property in
+    ``MEDIA_FIELDS[media_type]``, the base, ``_grad`` and ``_pow`` curves.
+    """
+    tokens = list(iter_media_tokens(path))
+    if not tokens:
+        raise ValueError(f"Error: Please give a media_type in {path}")
+    media_type = tokens[0]
+    if media_type not in MEDIA_TYPE_CODES:
+        raise ValueError(
+            f"Error: media_type={media_type} is not supported, please check "
+            f"{path}"
+        )
+    pos = 1
+    if pos >= len(tokens):
+        raise ValueError(f"Error: please give a number of layers in {path}")
+    try:
+        NI = int(tokens[pos])
+    except ValueError as exc:
+        raise ValueError(
+            f"Error: please give a number of layers in {path}"
+        ) from exc
+    pos += 1
+    if NI < 1:
+        raise ValueError(
+            f"Error: No enough interfaces (minimum is 1), please check file "
+            f"{path}"
+        )
+
+    base_fields = MEDIA_FIELDS[media_type]
+    all_fields: List[str] = []
+    for name in base_fields:
+        all_fields.extend([name, name + "_grad", name + "_pow"])
+    ncol = 2 + len(all_fields)
+
+    interfaces: List[Dict[str, torch.Tensor]] = []
+    for ni in range(NI):
+        if pos >= len(tokens):
+            raise ValueError(
+                f"Error: please check the given interfaces mesh in {path}"
+            )
+        try:
+            npoint = int(tokens[pos])
+        except ValueError as exc:
+            raise ValueError(
+                f"Error: please check the given interfaces mesh in {path}"
+            ) from exc
+        pos += 1
+        if npoint < 2:
+            raise ValueError(
+                f"Error: No enough point (minimum is 2), please check file "
+                f"{path}"
+            )
+        end = pos + npoint * ncol
+        if end > len(tokens):
+            raise ValueError(f"Error: Insufficient data in {path}")
+        values = torch.tensor(
+            [float(tok) for tok in tokens[pos:end]], dtype=torch.float32
+        ).reshape(npoint, ncol)
+        pos = end
+        xloc = values[:, 0]
+        if npoint > 1 and bool((xloc[1:] < xloc[:-1]).any()):
+            bad = int(torch.nonzero(xloc[1:] < xloc[:-1])[0, 0]) + 1
+            raise ValueError(
+                "Error: interface point must be sorted in increasing X, "
+                f"please check #{bad} point of #{ni} interface in {path}"
+            )
+        elev = values[:, 1]
+        fields: Dict[str, torch.Tensor] = {
+            "xloc": xloc.contiguous(),
+            "elevation": elev.contiguous(),
+        }
+        for j, name in enumerate(all_fields):
+            fields[name] = values[:, 2 + j].contiguous()
+        interfaces.append(fields)
+
+    return {
+        "media_type": media_type,
+        "media_type_code": MEDIA_TYPE_CODES[media_type],
+        "NI": NI,
+        "interfaces": interfaces,
     }

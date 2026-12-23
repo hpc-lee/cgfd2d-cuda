@@ -12,7 +12,7 @@ from .grid import Grid
 from .locate import coord_to_local_index
 from .numeric import f32, f32_add, f32_div, f32_mul, f32_sub
 
-PI_D = 3.14159265358979323846264338327950288419716939937510
+PI = math.pi
 
 
 @dataclass
@@ -71,7 +71,7 @@ def _ricker(t: float, fc: float, t0: float) -> float:
     fc = f32(fc)
     t0 = f32(t0)
     d = f32_sub(t, t0)
-    u = f32(d * 2.0 * PI_D * fc)
+    u = f32(d * 2.0 * PI * fc)
     uu = f32_mul(u, u)
     v = (1.0 - uu / 2.0) * math.exp(-uu / 4.0)
     return f32(v)
@@ -82,9 +82,9 @@ def _ricker_deriv(t: float, fc: float, t0: float) -> float:
     fc = f32(fc)
     t0 = f32(t0)
     d = f32_sub(t, t0)
-    u = f32(d * 2.0 * PI_D * fc)
+    u = f32(d * 2.0 * PI * fc)
     v = (
-        u * (-3.0 + 0.5 * u * u) * math.exp(-0.25 * u * u) * PI_D
+        u * (-3.0 + 0.5 * u * u) * math.exp(-0.25 * u * u) * PI
         * fc
     )
     return f32(v)
@@ -101,7 +101,7 @@ def _gauss(t: float, a: float, t0: float) -> float:
     d = t32 - t0_32
     num = -(d * d) / (a32 * a32)
     e = torch.exp(num.to(torch.float64))
-    denom = _t32(_sqrtf(f32(PI_D))) * a32
+    denom = _t32(_sqrtf(f32(PI))) * a32
     return float((e / denom.to(torch.float64)).to(torch.float32))
 
 
@@ -112,7 +112,7 @@ def _gauss_deriv(t: float, a: float, t0: float) -> float:
     d = t32 - t0_32
     num = -(d * d) / (a32 * a32)
     e = torch.exp(num.to(torch.float64))
-    denom = _t32(_sqrtf(f32(PI_D))) * a32
+    denom = _t32(_sqrtf(f32(PI))) * a32
     der = _t32(-2.0) * d / (a32 * a32)
     v = (e / denom.to(torch.float64)) * der.to(torch.float64)
     return float(v.to(torch.float32))

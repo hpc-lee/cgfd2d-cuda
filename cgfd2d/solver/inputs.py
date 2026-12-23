@@ -55,10 +55,6 @@ class SolverInputs:
     global_xmax: float = 0.0
     global_zmin: float = 0.0
     global_zmax: float = 0.0
-    x_part_starts: Any = None
-    x_part_sizes: Any = None
-    z_part_starts: Any = None
-    z_part_sizes: Any = None
 
     @classmethod
     def from_grid_and_fd(cls, grid, fd_tables) -> "SolverInputs":
@@ -107,8 +103,4 @@ class SolverInputs:
             global_xmax=float(getattr(grid, "global_xmax", grid.xmax)),
             global_zmin=float(getattr(grid, "global_zmin", grid.zmin)),
             global_zmax=float(getattr(grid, "global_zmax", grid.zmax)),
-            x_part_starts=getattr(grid, "x_part_starts", None),
-            x_part_sizes=getattr(grid, "x_part_sizes", None),
-            z_part_starts=getattr(grid, "z_part_starts", None),
-            z_part_sizes=getattr(grid, "z_part_sizes", None),
         )

@@ -35,15 +35,10 @@ SNAPSHOT_CHUNK_BASE_KEYS = frozenset({
     "index", "name", "local_active", "local_i0", "local_k0",
     "local_ni", "local_nk", "times",
 })
-SNAPSHOT_FIELD_KEYS = frozenset({
-    "Vx", "Vz", "Txx", "Tzz", "Txz", "Tii", "Exx", "Ezz", "Exz",
-})
 SNAPSHOT_META_FIELD_KEYS = frozenset({
     "index", "name", "times", "local_active", "local_i0", "local_k0",
     "local_ni", "local_nk",
 })
-
-
 def snapshot_fields(info: Dict[str, Any]) -> tuple:
     """Return the snapshot data keys implied by a metadata snapshot entry."""
     fields = []

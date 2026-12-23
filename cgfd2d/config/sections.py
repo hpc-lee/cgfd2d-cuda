@@ -396,12 +396,6 @@ def parse_medium(section: Any) -> MediumConfig:
             + ", ".join(MEDIUM_KINDS)
         )
     input_method = _string(_required(data, "input", "medium"), "medium.input")
-    if input_method == "layer" or "layer_file" in data:
-        raise ValueError(
-            "medium.input 'layer' is no longer supported by the simulation; "
-            "convert the .md2lay file to .md2grd with the standalone command "
-            "'cgfd2d-prepare-medium layer INPUT OUTPUT' and use input 'grid'"
-        )
     if input_method not in MEDIUM_INPUT_METHODS:
         raise ValueError(
             f"medium.input: invalid value {input_method!r}; expected one of "
@@ -416,21 +410,32 @@ def parse_medium(section: Any) -> MediumConfig:
         cfg.directory = _string(
             _required(data, "directory", "medium"), "medium.directory"
         )
-        if "grid_file" in data:
-            raise ValueError(
-                "medium.grid_file: only valid for medium.input 'grid'"
-            )
+        for field in ("grid_file", "layer_file"):
+            if field in data:
+                raise ValueError(
+                    f"medium.{field}: only valid for medium.input "
+                    "'grid' or 'layer'"
+                )
         if "equivalent_method" in data:
             raise ValueError(
-                "medium.equivalent_method: only valid for medium.input 'grid'"
+                "medium.equivalent_method: only valid for medium.input "
+                "'grid' or 'layer'"
             )
-    elif input_method == "grid":
-        cfg.grid_file = _string(
-            _required(data, "grid_file", "medium"), "medium.grid_file"
+    elif input_method in ("grid", "layer"):
+        file_field = input_method + "_file"
+        cfg_value = _string(
+            _required(data, file_field, "medium"), f"medium.{file_field}"
         )
+        setattr(cfg, file_field, cfg_value)
         if "directory" in data:
             raise ValueError(
                 "medium.directory: only valid for medium.input 'import'"
+            )
+        other = "layer_file" if input_method == "grid" else "grid_file"
+        if other in data:
+            raise ValueError(
+                f"medium.{other}: only valid for medium.input "
+                f"'{'layer' if input_method == 'grid' else 'grid'}'"
             )
         method = _string(
             data.get("equivalent_method", "loc"), "medium.equivalent_method"
@@ -447,15 +452,16 @@ def parse_medium(section: Any) -> MediumConfig:
             )
         cfg.equivalent_method = method
     else:
-        for field in ("directory", "grid_file"):
+        for field in ("directory", "grid_file", "layer_file"):
             if field in data:
                 raise ValueError(
                     f"medium.{field}: only valid for medium.input "
-                    "'import' or 'grid'"
+                    "'import', 'grid', or 'layer'"
                 )
         if "equivalent_method" in data:
             raise ValueError(
-                "medium.equivalent_method: only valid for medium.input 'grid'"
+                "medium.equivalent_method: only valid for medium.input "
+                "'grid' or 'layer'"
             )
 
     visco = data.get("viscoelastic")
@@ -470,7 +476,6 @@ def parse_medium(section: Any) -> MediumConfig:
             "medium.viscoelastic: only valid for viscoelastic_iso"
         )
     return cfg
-
 
 def parse_source_section(section: Any) -> str:
     data = _expect_dict(section, "source")

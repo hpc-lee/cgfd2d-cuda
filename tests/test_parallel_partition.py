@@ -8,7 +8,6 @@ from cgfd2d.config.models import (
 )
 from cgfd2d.parallel import (
     NGHOSTS,
-    AxisPartition,
     make_partition,
     mpi_launched,
     pml_layers_from_boundaries,

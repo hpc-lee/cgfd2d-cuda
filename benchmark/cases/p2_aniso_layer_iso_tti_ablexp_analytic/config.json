@@ -45,8 +45,8 @@
   },
   "medium": {
     "type": "elastic_aniso",
-    "input": "grid",
-    "grid_file": "benchmark/assets/converted/el_iso.md2grd",
+    "input": "layer",
+    "layer_file": "benchmark/assets/phase2/el_iso.md2lay",
     "equivalent_method": "tti"
   },
   "source": {
