@@ -7,7 +7,7 @@ import os
 import matplotlib.pyplot as plt
 import torch
 
-from ..config import load_config
+from cgfd2d.config import load_config
 from ._shared import event_name, to_plot_array
 from .netcdf_io import open_netcdf
 

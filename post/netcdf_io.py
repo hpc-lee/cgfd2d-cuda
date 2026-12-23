@@ -7,8 +7,8 @@ import os
 import torch
 from netCDF4 import Dataset
 
-from ..io.netcdf import read_2d_var, subsample_bounds
-from ..config import load_config
+from cgfd2d.io.netcdf import read_2d_var, subsample_bounds
+from cgfd2d.config import load_config
 
 
 def _open_check(fname: str, func_name: str) -> Dataset:

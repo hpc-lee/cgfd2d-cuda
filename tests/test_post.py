@@ -14,7 +14,7 @@ import torch
 from cgfd2d import config, solver
 from cgfd2d.solver.strain import compute_strain_traces
 from netCDF4 import Dataset
-from cgfd2d.post import (
+from post import (
     draw_grid_coord,
     draw_media,
     draw_metric,

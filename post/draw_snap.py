@@ -9,7 +9,7 @@ import os
 import matplotlib.pyplot as plt
 from PIL import Image
 
-from ..config import load_config
+from cgfd2d.config import load_config
 from ._shared import to_plot_array
 from .netcdf_io import gather_coord, gather_snap
 

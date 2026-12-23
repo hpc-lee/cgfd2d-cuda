@@ -2,13 +2,17 @@
 
 `cgfd2d-cuda` is a GPU simulator for 2D elastic/acoustic wave propagation on
 Cartesian or curvilinear finite-difference grids. Its overall structure
-matches `cgfd2d-cpu`: a Python package (`cgfd2d`) handles the configuration,
-CLI, I/O, all one-time preprocessing, the time-step loop, and
-post-processing, while a pybind11 CUDA/C++17 extension (`cgfd2d._cuda`)
-provides the per-step CUDA operators and the one-time pointwise medium
-evaluation. Inter-process halo exchange uses CUDA-aware MPI in C++ with the
-same partition rule and RK-stage exchange order as the CPU package. Serial
-runs never initialize MPI.
+matches `cgfd2d-cpu`.  The repository is organized in three stages:
+`preprocess/` for preparation tools and simulation inputs, `cgfd2d/` for the
+simulation runtime, and `post/` for post-processing and plotting.  A Python
+package (`cgfd2d`) handles the configuration, CLI, I/O, all one-time
+preprocessing, the time-step loop, and output writing, while a pybind11
+CUDA/C++17 extension (`cgfd2d._cuda`) provides the per-step CUDA operators.
+All grid, metric, boundary, and medium preparation (including grid and layer
+`loc`/`har`/`ari` equivalent-media evaluation) runs in Python with CPU
+PyTorch; persistent GPU buffers are owned by PyTorch CUDA tensors.  Inter-process
+halo exchange uses CUDA-aware MPI in C++ with the same partition rule and
+RK-stage exchange order as the CPU package. Serial runs never initialize MPI.
 
 ## Features
 
@@ -23,10 +27,10 @@ runs never initialize MPI.
   - `elastic_vti`
   - `elastic_aniso` (including TTI Bond rotation)
 - Media input methods: `code`, `import` (NetCDF on the computation grid),
-  and `grid` (`.md2grd` layered regular-grid table). Layered `.md2lay` files
-  are converted to `.md2grd` offline with `cgfd2d.prepare_medium`.
-- Grid-media equivalent methods: `loc`, `har`, and `ari`; the `tti`
-  equivalent method is not present.
+  `grid` (`.md2grd` layered regular-grid table), and `layer` (`.md2lay`
+  layer/interface description evaluated directly).
+- Grid- and layer-media equivalent methods: `loc`, `har`, and `ari`; the
+  `tti` equivalent method is not present.
 - Sources: analytic wavelets (Ricker, Ricker derivative, Gaussian, Gaussian
   derivative) and discrete source-time functions, with force and moment
   mechanisms. Source and station inputs use the JSON formats of
@@ -37,8 +41,8 @@ runs never initialize MPI.
 - Optional 2D MPI execution over an x/z process grid, with halo slabs
   exchanged directly between GPUs by CUDA-aware MPI; output files match the
   serial format.
-- Post-processing helpers in `cgfd2d.post` for gathering and plotting grids,
-  media, metrics, snapshots, and seismograms.
+- Post-processing helpers in the top-level `post/` package for gathering and
+  plotting grids, media, metrics, snapshots, and seismograms.
 
 Not supported by this GPU implementation:
 
@@ -87,39 +91,63 @@ point are compiled. The split is:
 
 | Component | Language | Location | Why |
 |---|---|---|---|
-| Configuration, CLI, progress, chunked NetCDF writers, post-processing | Python | `cgfd2d/config`, `__main__.py`, `solver/outputs.py`, `post/` | Control/I/O logic, low cost |
+| Configuration, CLI, progress, chunked NetCDF writers | Python | `cgfd2d/config`, `__main__.py`, `solver/outputs.py` | Control/I/O logic, low cost |
+| Preprocessing tools and simulation inputs | Python | `preprocess/` | Medium/coordinate preparation outside the simulation runtime |
+| Post-processing and plotting | Python | `post/` | Reads saved NetCDF outputs |
 | Grid/metric generation and import, coordinate export | Python (torch FP32) | `grid.py` | One-time setup |
 | Station/source localization, depth conversion, FD tables, source wavelets and injection coefficients | Python (torch FP32/NumPy-compatible scalar FP32) | `locate.py`, `fd.py`, `source.py` | One-time setup; keeps FP32 results identical to the reference |
-| Source/station JSON, `.md2grd` text reading and validation | Python | `io/source.py`, `io/station.py`, `io/media.py` | One-time file parsing |
+| Source/station JSON, `.md2grd`/`.md2lay` text reading and validation | Python | `io/source.py`, `io/station.py`, `io/media.py` | One-time file parsing |
 | Imported medium NetCDF reading (local slice + ghost symmetry) | Python (`netCDF4`, torch) | `io/netcdf.py` | One-time I/O |
 | Boundary coefficients (CFSPML profiles, ABLEXP masks, free-surface conversion matrices) | Python (torch/scalar FP32; MPI geometry reductions) | `boundary.py` | One-time setup |
-| GMB viscoelastic coefficient preparation | Python | `gmb.py` | Present for format compatibility; GPU solver rejects viscoelastic runs |
 | Time-step/RK-stage/chunk orchestration | Python | `solver/runner.py` (`run_rk_stage`, `run_time_step`, `run_simulation`) | Keeps the control flow in Python, same structure as CPU |
 | MPI halo transport (`MPI_Irecv`/`MPI_Isend` on device buffers) | C++ / CUDA-aware MPI | `src_cuda/solver_cuda.cu` | Device-to-device halo exchange without host staging; see below |
-| Medium container and per-point evaluation (`loc`/`har`/`ari`, formula media, Thomsen/Bond stiffness conversion) | C++/CUDA | `src_cuda/host/medium.cpp`, `src_cuda/host/media_dispatch.cpp`, bindings | Evaluated at every grid point |
+| Grid-medium equivalent processing (`loc`/`har`/`ari`, Thomsen/Bond/CIJ stiffness conversion) | Python (CPU torch) | `cgfd2d/medium_grid.py` | One-time CPU setup, vectorized on CPU; final components uploaded once |
+| Layer-medium equivalent processing (`loc`/`har`/`ari`, interface interpolation and gradients, 81-point submesh averaging) | Python (CPU torch) | `cgfd2d/medium_layer.py` | One-time CPU setup; direct `.md2lay` input; final components uploaded once |
+| Medium container, `code`/`import` construction, export, `rho_to_slow`, dtmax estimate | Python (CPU torch) | `cgfd2d/medium.py` | CPU torch tensors; final components uploaded once to GPU |
 | Spatial stencils, free surface, CFSPML kernels, ABLEXP damping, source injection, RK updates, sampling | CUDA | `src_cuda/cuda/*.cu`, `src_cuda/solver_cuda.cu` | Called every RK stage/time step |
-| Halo slab pack/unpack and sample gathering | CUDA | `src_cuda/cuda/kernels_extra.cu` | Small kernels that read/write the persistent device wavefield |
+| RK level updates, ABLEXP damping, MPI halo pack/unpack, sample gathering | CUDA | `src_cuda/cuda/{rk_update,ablexp,halo_exchange,sample_gather}.cu` | Small kernels that update or read the persistent device wavefield |
+| Persistent GPU buffer allocation and ownership | Python (PyTorch CUDA tensors) | `solver/device.py` | One torch allocation per array; the extension receives raw device pointers once |
 
 Prepared grid/metric/source inputs are assembled in Python
 (`cgfd2d/solver/inputs.py`) and passed to the extension once. Python builds
-boundary coefficient arrays in `boundary.py`; the extension stores them in
-its persistent `Simulation`/`Boundary` state. The `Simulation` object owns
-the GPU wavefields and exposes:
+boundary coefficient arrays in `boundary.py`. All persistent GPU arrays
+(wavefield levels, metric, medium components, source arrays, boundary/PML
+coefficients and auxiliary levels, preloaded finite-difference operator
+tables, halo buffers, and sampling buffers) are allocated as contiguous
+`torch.Tensor` objects on the CUDA device in `cgfd2d/solver/device.py`.
+The extension validates each tensor (CUDA, contiguous, dtype, size) and
+stores its raw pointer in the `Simulation`/`Boundary`/`Medium` device
+descriptors; it performs no `cudaMalloc`/`cudaFree` of its own. Python keeps
+the tensors alive for the lifetime of the `Simulation` object. Grid
+generation and metric calculation, medium generation/import, and the grid and
+layer medium `loc`/`har`/`ari`/stiffness conversion (`cgfd2d/medium_grid.py`,
+`cgfd2d/medium_layer.py`) all run on the CPU; only the metric coefficients
+and final medium component arrays are uploaded once as read-only inputs to the
+CUDA stencil kernels. Finite-difference coefficients are fixed compile-time
+values stored in CUDA `__constant__` memory (`src_cuda/cuda/fd_const.cuh`),
+selected by per-`(pair, stage)` offsets in the stencil kernels; index, shift,
+and length tables are uploaded once at setup, with no per-stage host-to-device
+copies. The `Simulation` object references these
+device buffers and exposes:
 
 - `metadata()`, `halo_plan()`
 - non-looping operators `.onestage(it, istage)`,
   `.rk_combine(coef_a, coef_b, stage_kind)`, `.apply_ablexp()`,
-  `.zero_edge()`, `.rotate_levels()`, `.sample_step(it)`,
+  `.rotate_levels()`, `.sample_step(it)`,
   `.finish_chunk()`
 - halo helpers `.halo_begin()`, `.halo_send(stage_kind)`, and
   `.halo_finish(stage_kind)`
 - `_debug_wavefield(...)` for tests
 
-`build_medium(inputs, params)` performs the expensive pointwise medium
-evaluation and stiffness conversion on the GPU. `Simulation(inputs, medium,
-params)` sets up the GPU problem once; Python's `solver/runner.py` performs
-every stage and time step by calling the operators above, exactly as it does
-for `_core` in `cgfd2d-cpu`.
+`build_medium(inputs, params)` evaluates the medium and converts stiffness
+components in Python on CPU torch and returns a CPU-backed `Medium` object.
+The normal Python entry point uploads those components and allocates the
+persistent CUDA tensors with
+`allocate_device_buffers(inputs, medium, params)` and calls
+`Simulation(inputs, medium, params, device_buffers)`; the device buffer
+dictionary is required and must be allocated and kept alive by Python. Python's
+`solver/runner.py` performs every stage and time step by calling the
+operators above, exactly as it does for `_core` in `cgfd2d-cpu`.
 
 Sampling in `sample_step` gathers only station corners and receiver-line
 points into a compact device buffer on ordinary steps, then copies that small
@@ -136,8 +164,9 @@ buffers:
 - `solver/distributed.py:HaloExchange` is a thin Python wrapper that calls
   `sim.halo_begin`, `sim.halo_send`, and `sim.halo_finish`; the partition and
   claim rules, metadata reductions, and output gathering remain in Python.
-- The C++/CUDA layer knows the local block layout and owns the wavefield
-  pointers, so pack/unpack kernels and `MPI_Irecv`/`MPI_Isend` operate on
+- The C++/CUDA layer knows the local block layout and holds the wavefield
+  pointers into the PyTorch-owned tensors, so pack/unpack kernels and
+  `MPI_Irecv`/`MPI_Isend` operate on
   device buffers directly. This avoids staging each halo slab through host
   memory and keeps CUDA-aware MPI transfers asynchronous; doing the same
   through Python would require exporting wavefield pointers and synchronizing
@@ -149,25 +178,38 @@ buffers:
   station interpolation. Requests are nonblocking: x-face receives are
   posted before the stage update so transfers can overlap local computation,
   and sends use `MPI_Isend` on the device halo buffers.
-- Device selection follows the process rank for any run launched by `mpirun`
-  (`cudaSetDevice(rank)` when the rank is a valid visible device index).
-  `MPI_Init_thread` is called by the extension if MPI was not already
-  initialized. A run without `mpirun` never initializes MPI or calls
-  `cudaSetDevice`.
+- Device selection follows the process rank for any run launched by `mpirun`:
+  `solver/device.py` calls `torch.cuda.set_device(rank)` for the torch
+  allocations, and the C++ constructor calls `cudaSetDevice(rank)` for the
+  kernel launches and halo pointers. `MPI_Init_thread` is called by the
+  extension if MPI was not already initialized (mpi4py normally initializes
+  it first). A run without `mpirun` never initializes MPI or changes the
+  CUDA device.
 
 ## Quick start
 
-A complete runnable example is in `example/elastic_iso_cfspml_code_analytic/`:
+A complete runnable example is in `preprocess/config.json`:
 
 ```bash
-python3 -m cgfd2d example/elastic_iso_cfspml_code_analytic/config.json
-python3 example/elastic_iso_cfspml_code_analytic/plot.py
+python3 preprocess/prep_medium/gen_eliso_lay.py
+python3 preprocess/prep_source/gen_source.py
+python3 preprocess/prep_station/gen_station.py
+python3 -m cgfd2d preprocess/config.json
+python3 post/plot_example.py
 ```
 
-The example writes output to `example/elastic_iso_cfspml_code_analytic/output/`
-and creates `figure.png`. See `example/README.md` and
-[`docs/configuration.md`](docs/configuration.md) for the configuration schema,
-media input methods, boundary options, and source/station formats.
+The generators create the example medium/source/station inputs on demand.
+The example writes output to `output/` at the repository root (the directory
+is selected by `output.directory` in the JSON configuration); the
+post-processing script writes `post/example_figure.png`. The layered medium
+file `preprocess/prep_medium/basin_el_iso.md2lay` is generated by
+`preprocess/prep_medium/gen_eliso_lay.py`; `prep_medium/` also provides all
+C-supported media types in both `.md2lay` and `.md2grd` formats. The
+curvilinear grid `preprocess/prep_grid/coord_px0_pz0.nc` is generated by
+`preprocess/prep_grid/gen_grid.py` from an undulating top surface and bottom
+boundary by interpolation. See `preprocess/README.md`
+and [`docs/configuration.md`](docs/configuration.md) for the configuration
+schema, media input methods, boundary options, and source/station formats.
 
 CLI usage:
 
@@ -185,7 +227,7 @@ same as `cgfd2d-cpu`; see [`docs/configuration.md`](docs/configuration.md)
 and [`docs/numerical_methods.md`](docs/numerical_methods.md).
 
 - Mediums: `acoustic_iso`, `elastic_iso`, `elastic_vti`, `elastic_aniso`;
-  input via `code`, `import`, or `grid`.
+  input via `code`, `import`, `grid`, or `layer`.
 - Boundaries: `cfspml`, `ablexp`, and `free` on the top side.
 - Sources and stations use JSON files; station traces and receiver-line
   traces are NetCDF files (`<event>.stations.nc`, `<event>.<line>.nc`); no
@@ -227,7 +269,7 @@ Measured on the available A40 GPU (`CUDA_VISIBLE_DEVICES=3`, single process):
 
 | Version | Wall time (s) | Solve time (s) | Peak GPU memory (MiB) | Peak RSS (MiB) |
 |---|---:|---:|---:|---:|
-| This version (Python loop, `cgfd2d-cuda`) | 121.390 | 114.134 | 1934 | 2591.3 |
+| This version (Python loop, `cgfd2d-cuda`) | 116.780 | 111.109 | 1976 | 1822.3 |
 | Standalone C++ program (`gpu-CGFD2D-elastic`) | 119.355 | 116.000 | 1934 | 1855.0 |
 
 The large-case output was also compared numerically against the standalone
@@ -244,13 +286,18 @@ Whole-case serial wall times on the same A40 GPU:
 
 | Case | Standalone C++ program (s) | This version (s) |
 |---|---:|---:|
-| `b01_cart_cfspml_analytic_code` | 2.58 | 3.50 |
-| `p2_aniso_code_loc_cfspml_analytic` | 0.47 | 2.33 |
+| `b01_cart_cfspml_analytic_code` | 2.58 | 3.60 |
+| `p2_aniso_code_loc_cfspml_analytic` | 0.47 | 2.49 |
 
-For `p2_aniso_code_loc_cfspml_analytic`, preprocessing takes 0.56 s in this
-version and the solver time loop takes about 0.08 s. The slowdown on small
+For `p2_aniso_code_loc_cfspml_analytic`, preprocessing takes 0.60 s in this
+version and the solver time loop takes about 0.05 s. The slowdown on small
 cases therefore comes mainly from Python startup (including the torch import)
-and preprocessing rather than from the Python time loop.
+and preprocessing rather than from the Python time loop. On the large case,
+allocating all persistent GPU buffers as PyTorch tensors, removing per-stage
+finite-difference uploads and synchronization, and avoiding full-grid host
+copies reduce peak RSS from 2591.3 MiB to 1822.3 MiB and solve time from
+114.134 s to 111.109 s while keeping the outputs bitwise identical to the
+previous version.
 
 For the small 61 x 41 acoustic step-1 timing case (101 steps), driving
 `onestage` and `rk_combine` from Python added about 7-15 us per time step
@@ -266,7 +313,7 @@ Run the unit tests serially:
 MPLBACKEND=Agg python3 -m unittest discover -s tests -p 'test_*.py' -v
 ```
 
-The suite has 91 tests (1 skipped: the MPI corner test is enabled only with
+The suite has 97 tests (1 skipped: the MPI corner test is enabled only with
 `CGFD2D_RUN_MPI_TESTS=1`) covering configuration, grid/metric localization,
 CSR/stencil operators, the Python time loop, Python preprocessing, media
 evaluation, output contracts, and post-processing.
@@ -340,22 +387,29 @@ both on the nearly zero `Txz` component of the vertical receiver line in
 cgfd2d/                 Python package
   config/               configuration schema and validation
   grid.py, locate.py    grid/metric setup and coordinate localization
-  source.py, boundary.py, gmb.py
-  io/                   JSON, .md2grd, and NetCDF I/O
-  solver/               preprocessing, Python time loop, distributed helpers, writers
+  source.py, boundary.py
+  io/                   JSON, .md2grd/.md2lay, and NetCDF I/O
+  solver/               setup, Python time loop, device buffer owner, distributed helpers, writers
+  medium.py             CPU torch medium container, code/import media, export, dtmax
+  medium_grid.py        CPU torch grid-medium loc/har/ari and stiffness conversion
+  medium_layer.py       CPU torch layer-medium loc/har/ari
   parallel.py           MPI process partition rules
-  post/                 gather/plot helpers
-  prepare_medium.py     standalone .md2lay/.bin -> .md2grd converter
-  prepare_physical_coordinates.py
 src_cuda/
   include/              extension/declaration headers
-  host/                 C++ medium/grid/boundary helpers used by the extension
+  host/                 C++ grid/boundary metadata and input conversion helpers
   bindings/             pybind11 tensor and parameter converters
   cuda/                 CUDA kernels and device headers
   solver_cuda.cu        persistent GPU Simulation object, operators, C++ MPI halo exchange
   pybind_module.cpp     `cgfd2d._cuda` pybind11 module
+preprocess/             example inputs and preparation tools
+  config.json, source.json, station.json  runnable example inputs
+  prep_grid/            simple top/bottom interpolation grid generator
+  prep_medium/          C-compatible .md2lay/.md2grd I/O and generators
+  prep_source/          source JSON generator
+  prep_station/         station JSON generator
+  prepare_physical_coordinates.py
+post/                   gather/plot helpers and example plotting script
 tests/                  unit tests and baseline comparison tool
 benchmark/              cases, assets, comparison reports
 docs/                   configuration and numerical method references
-example/                single runnable example
 ```
