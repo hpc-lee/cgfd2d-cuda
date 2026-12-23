@@ -271,6 +271,10 @@ The suite has 91 tests (1 skipped: the MPI corner test is enabled only with
 CSR/stencil operators, the Python time loop, Python preprocessing, media
 evaluation, output contracts, and post-processing.
 
+The gated MPI corner regression test uses `parallel.process_grid = [3, 2]`
+and starts `mpirun -np 6` internally, so it requires 6 MPI processes and is
+intended for a six-rank run rather than a single-process launch.
+
 ### Comparison with reference outputs
 
 The 102 benchmark configurations in `benchmark/cases/` include 99 supported
