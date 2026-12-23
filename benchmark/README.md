@@ -43,6 +43,32 @@ python3 benchmark/run_all_cases.py
 
 Outputs are written under `benchmark/output/<case>/`.
 
+## MPI case runs
+
+`benchmark/run_mpi_cases.sh` runs `b01_cart_cfspml_analytic_code`,
+`b03_import_cfspml_analytic_code`, and `large_cart_5000x3000` under `mpirun`,
+compares each output directory byte for byte with a serial reference run,
+and prints a timing table:
+
+```bash
+# Validate arguments and print planned paths/commands without running
+benchmark/run_mpi_cases.sh --check 4 2 2
+
+# One visible GPU, one process
+CUDA_VISIBLE_DEVICES=3 benchmark/run_mpi_cases.sh 1 1 1
+
+# Two or four visible GPUs (use when that many GPUs are free)
+CUDA_VISIBLE_DEVICES=0,1 benchmark/run_mpi_cases.sh 2 1 2
+CUDA_VISIBLE_DEVICES=0,1,2,3 benchmark/run_mpi_cases.sh 4 2 2
+```
+
+Arguments are `<nprocs> <npx> <npz>`; their product must satisfy
+`npx * npz == nprocs`. The serial reference is generated without `mpirun`
+using `process_grid [1, 1]`; MPI outputs, logs, generated configs, and the
+`timing_<nprocs>_<npx>x<npz>.tsv` table are written under
+`benchmark/output/mpi_test` by default (`CGFD2D_WORK_ROOT` overrides it).
+See `--help` for the `REUSE_SERIAL` and `RERUN_SERIAL` options.
+
 ## Reference comparison
 
 `tests/compare_baselines.py` compares candidate NetCDF outputs against the
