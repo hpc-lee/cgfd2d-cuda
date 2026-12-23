@@ -53,26 +53,6 @@ struct Grid {
 
   // Geometric symmetry for a single component over the full grid.
   void geometric_symmetry(std::vector<float>& v) const;
-  // Mirror symmetry for a single component over the full grid.
-  void mirror_symmetry(std::vector<float>& v) const;
-
-
-  bool lindx_is_inner(int i, int k) const {
-    return (i >= ni1 && i <= ni2 && k >= nk1 && k <= nk2);
-  }
-  bool pindx_is_inner(int i_phy, int k_phy) const {
-    int i = i_phy + fdx_nghosts;
-    int k = k_phy + fdz_nghosts;
-    return (i >= ni1 && i <= ni2 && k >= nk1 && k <= nk2);
-  }
-  bool pindx_is_inner_i(int i_phy) const {
-    int i = i_phy + fdx_nghosts;
-    return (i >= ni1 && i <= ni2);
-  }
-  bool pindx_is_inner_k(int k_phy) const {
-    int k = k_phy + fdz_nghosts;
-    return (k >= nk1 && k <= nk2);
-  }
 
   float coord_get_x(int i, int k) const {
     return x2d[static_cast<size_t>(i) + static_cast<size_t>(k) * siz_iz];
