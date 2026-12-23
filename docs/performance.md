@@ -94,3 +94,29 @@ multi-x loop (`INNER_PTS`) available.
 | Per RK stage, large case | 7.29 ms | 6.76 ms | -0.53 ms |
 
 The large-case output remains bitwise identical to the baseline.
+
+## Step 2: unified PyTorch state and Python RK/ABLEXP/rotation
+
+All four persistent time levels are now stored in one PyTorch CUDA tensor
+`(4, layer_len)`. Each row contains the wavefield component blocks followed
+by the auxiliary component blocks of each active PML face. RK combination,
+ABLEXP damping, and level rotation run in Python with PyTorch; the
+`rk_update` and `ablexp` CUDA kernels and the C++ `rk_combine`,
+`apply_ablexp`, and `rotate_levels` entry points were removed.
+
+The four RK stages still require four full levels (`pre`, `tmp`, `rhs`,
+`end`) to preserve the existing RK coefficients and update formula.
+
+### Validation and timing
+
+| Case | Step 1 solve | Step 2 solve | Output difference vs baseline |
+|---|---:|---:|---|
+| `b01_cart_cfspml_analytic_code` | 0.850 s | 0.839 s | 0 (bitwise identical) |
+| `large_cart_5000x3000` | 101.338 s | 103.932 s | 0 (bitwise identical) |
+| Per step, large case | 20.26 ms | 20.78 ms | - |
+| Per RK stage, large case | 6.76 ms | 6.93 ms | - |
+
+The four representative medium cases (elastic-isotropic acoustic VTI and
+anisotropic) and the large case all remained bitwise identical to the
+baseline; the step 2 solve-time difference is within run-to-run measurement
+variation of the memory-bound RK combination.

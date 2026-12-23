@@ -26,6 +26,7 @@ from .distributed import (
 )
 from .inputs import SolverInputs
 from .outputs import OutputWriters, estimate_snapshot_bytes
+from .state import WaveLevels
 from .progress import (
     log_detail,
     log_diagnostic,
@@ -50,7 +51,7 @@ def _stage_kind(istage: int, nstages: int) -> int:
 
 
 def run_rk_stage(sim, fd_tables, dt: float, it: int, istage: int,
-                 halo=None) -> None:
+                 levels: WaveLevels, halo=None) -> None:
     """Run one RK stage in the required operator/halo order.
 
     This is the reference helper for custom Python orchestration.  The
@@ -69,21 +70,23 @@ def run_rk_stage(sim, fd_tables, dt: float, it: int, istage: int,
     sim.onestage(it, istage)
     if stage_kind in (STAGE_FIRST, STAGE_MIDDLE):
         coef_a = f32(float(dt32) * float(fd_tables.rk_a[istage]))
-        sim.rk_combine(coef_a, coef_b, stage_kind)
+        levels.rk_combine(coef_a, coef_b, stage_kind)
     else:
-        sim.rk_combine(0.0, coef_b, STAGE_FINAL)
-        sim.apply_ablexp()
+        levels.rk_combine(0.0, coef_b, STAGE_FINAL)
+        levels.apply_ablexp()
     if halo is not None:
         halo.send(stage_kind)
         halo.finish(stage_kind)
 
 
-def run_time_step(sim, fd_tables, dt: float, it: int, halo=None) -> None:
+def run_time_step(sim, fd_tables, dt: float, it: int,
+                  levels: WaveLevels, halo=None) -> None:
     """Advance one time step using the Python orchestration loop."""
     for istage in range(int(fd_tables.num_rk_stages)):
-        run_rk_stage(sim, fd_tables, dt, it, istage, halo=halo)
+        run_rk_stage(sim, fd_tables, dt, it, istage, levels, halo=halo)
     sim.sample_step(it)
-    sim.rotate_levels()
+    levels.rotate_levels()
+    sim.set_levels(levels.pre, levels.tmp, levels.rhs, levels.end)
 
 
 def _load_input_records(cfg: SimulationConfig):
@@ -264,7 +267,8 @@ def _prepare_boundary_data(cfg: SimulationConfig, inputs, md, dt: float,
 
 
 def _run_solver_chunks(sim, cfg: SimulationConfig, fd_tables, dt: float,
-                       steps: int, writers, parallel, meta) -> None:
+                       steps: int, writers, parallel, meta,
+                       levels: WaveLevels) -> None:
     try:
         chunk_steps = int(cfg.output.chunk_steps)
         halo = HaloExchange(sim, parallel)
@@ -273,7 +277,8 @@ def _run_solver_chunks(sim, cfg: SimulationConfig, fd_tables, dt: float,
         for start in range(0, int(steps), chunk_steps):
             n = min(chunk_steps, int(steps) - start)
             for it in range(start, start + n):
-                run_time_step(sim, fd_tables, float(dt), it, halo=halo)
+                run_time_step(sim, fd_tables, float(dt), it, levels,
+                              halo=halo)
             local_chunk = sim.finish_chunk()
             chunk = gather_chunk_outputs(local_chunk, parallel, meta)
             if writers is not None and chunk is not None:
@@ -355,6 +360,11 @@ def _run_simulation(cfg: SimulationConfig, verbose: int,
     device_buffers = allocate_device_buffers(inputs, md, params)
     sim = _core.Simulation(inputs, md, params, device_buffers)
     meta = sim.metadata()
+    levels = WaveLevels.from_buffers(
+        device_buffers, boundary_data, boundary_params,
+        meta["ncmp"], int(inputs.nz), int(inputs.nx),
+    )
+    sim.set_levels(levels.pre, levels.tmp, levels.rhs, levels.end)
     validate_metadata(meta)
     meta = complete_parallel_metadata(meta, parallel)
     result = dict(meta)
@@ -363,7 +373,7 @@ def _run_simulation(cfg: SimulationConfig, verbose: int,
     t_preprocess = time.perf_counter() - t_start
     t_solve = time.perf_counter()
     _run_solver_chunks(
-        sim, cfg, fd_tables, dt, steps, writers, parallel, meta
+        sim, cfg, fd_tables, dt, steps, writers, parallel, meta, levels
     )
     t_solve = time.perf_counter() - t_solve
     result["timings"] = {

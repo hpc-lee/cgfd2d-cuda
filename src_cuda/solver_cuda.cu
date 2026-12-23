@@ -30,8 +30,6 @@
 #include "sv_curv_col_el_vti_gpu.h"
 #include "sv_curv_col_el_aniso_gpu.h"
 #include "sv_curv_col_ac_iso_gpu.h"
-#include "rk_update.cuh"
-#include "ablexp.cuh"
 #include "halo_exchange.cuh"
 #include "sample_gather.cuh"
 
@@ -489,6 +487,7 @@ struct Simulation::Impl {
     std::memset(&bdry_host, 0, sizeof(bdry_host));
     bdry_host.is_enable_pml = bdry_holder.is_enable_pml;
     bdry_host.is_enable_ablexp = bdry_holder.is_enable_ablexp;
+    size_t aux_layer_off = static_cast<size_t>(siz_ilevel);
     for (int idim = 0; idim < 2; idim++) {
       for (int iside = 0; iside < 2; iside++) {
         bdry_host.is_sides_pml[idim][iside] =
@@ -513,17 +512,11 @@ struct Simulation::Impl {
         av.Tzz_pos = ps.aux_pos[3];
         av.Txz_pos = ps.aux_pos[4];
         if (ps.is_pml == 1) {
-          av.var = dev.pml_aux[idim][iside];
-          if (av.var == nullptr && av.siz_ilevel > 0) {
-            throw std::runtime_error("missing PML auxiliary device buffer");
-          }
-          if (av.var != nullptr) {
-            av.pre = av.var + av.siz_ilevel * 0;
-            av.tmp = av.var + av.siz_ilevel * 1;
-            av.rhs = av.var + av.siz_ilevel * 2;
-            av.end = av.var + av.siz_ilevel * 3;
-            av.cur = av.pre;
-          }
+          av.layer_offset = aux_layer_off;
+          const size_t aux_siz_icmp =
+              static_cast<size_t>(ps.ni2 - ps.ni1 + 1) *
+              static_cast<size_t>(ps.nk2 - ps.nk1 + 1);
+          aux_layer_off += static_cast<size_t>(ncmp) * aux_siz_icmp;
         }
       }
     }
@@ -556,10 +549,13 @@ struct Simulation::Impl {
       throw std::runtime_error("missing wavefield device buffer");
     }
 
-    w_pre_d = wav_d.v4d + wav_d.siz_ilevel * 0;
-    w_tmp_d = wav_d.v4d + wav_d.siz_ilevel * 1;
-    w_rhs_d = wav_d.v4d + wav_d.siz_ilevel * 2;
-    w_end_d = wav_d.v4d + wav_d.siz_ilevel * 3;
+    if (dev.wave_layer_len == 0) {
+      throw std::runtime_error("missing unified wavefield layer length");
+    }
+    w_pre_d = wav_d.v4d + dev.wave_layer_len * 0;
+    w_tmp_d = wav_d.v4d + dev.wave_layer_len * 1;
+    w_rhs_d = wav_d.v4d + dev.wave_layer_len * 2;
+    w_end_d = wav_d.v4d + dev.wave_layer_len * 3;
 
     if (halo_active_mpi) {
       halo_xcount = static_cast<size_t>(ncmp) *
@@ -682,95 +678,6 @@ struct Simulation::Impl {
         w, ncmp, g.nx, g.nz, g.siz_iz, g.siz_icmp, halo_recv_z[0],
         halo_recv_z[1], g.neigh_z_low >= 0, g.neigh_z_high >= 0);
     CUDACHECK(cudaStreamSynchronize(0));
-  }
-
-  void apply_ablexp() {
-    if (bdry_d.is_enable_ablexp == 1) {
-      bdry_ablexp_apply_device(bdry_d, &gd_d, w_end_d, wav_d.ncmp);
-    }
-  }
-
-  void rk_combine(float coef_a, float coef_b, int stage_kind) {
-    auto launch_update = [&](size_t size, float coef, float* out,
-                             float* in1, float* in2) {
-      dim3 block(256);
-      dim3 grid;
-      grid.x = (size + block.x - 1) / block.x;
-      wav_update<<<grid, block>>>(size, coef, out, in1, in2);
-    };
-    auto launch_update_end = [&](size_t size, float coef, float* out,
-                                 float* in2) {
-      dim3 block(256);
-      dim3 grid;
-      grid.x = (size + block.x - 1) / block.x;
-      wav_update_end<<<grid, block>>>(size, coef, out, in2);
-    };
-    if (stage_kind == 0) {
-      launch_update(wav_d.siz_ilevel, coef_a, w_tmp_d, w_pre_d, w_rhs_d);
-      if (bdry_d.is_enable_pml == 1) {
-        for (int idim = 0; idim < CONST_NDIM; idim++) {
-          for (int iside = 0; iside < 2; iside++) {
-            if (bdry_d.is_sides_pml[idim][iside] == 1) {
-              bdrypml_auxvar_t* auxvar_d = &bdry_d.auxvar[idim][iside];
-              launch_update(auxvar_d->siz_ilevel, coef_a, auxvar_d->tmp,
-                            auxvar_d->pre, auxvar_d->rhs);
-            }
-          }
-        }
-      }
-      launch_update(wav_d.siz_ilevel, coef_b, w_end_d, w_pre_d, w_rhs_d);
-      if (bdry_d.is_enable_pml == 1) {
-        for (int idim = 0; idim < CONST_NDIM; idim++) {
-          for (int iside = 0; iside < 2; iside++) {
-            if (bdry_d.is_sides_pml[idim][iside] == 1) {
-              bdrypml_auxvar_t* auxvar_d = &bdry_d.auxvar[idim][iside];
-              launch_update(auxvar_d->siz_ilevel, coef_b, auxvar_d->end,
-                            auxvar_d->pre, auxvar_d->rhs);
-            }
-          }
-        }
-      }
-    } else if (stage_kind == 1) {
-      launch_update(wav_d.siz_ilevel, coef_a, w_tmp_d, w_pre_d, w_rhs_d);
-      if (bdry_d.is_enable_pml == 1) {
-        for (int idim = 0; idim < CONST_NDIM; idim++) {
-          for (int iside = 0; iside < 2; iside++) {
-            if (bdry_d.is_sides_pml[idim][iside] == 1) {
-              bdrypml_auxvar_t* auxvar_d = &bdry_d.auxvar[idim][iside];
-              launch_update(auxvar_d->siz_ilevel, coef_a, auxvar_d->tmp,
-                            auxvar_d->pre, auxvar_d->rhs);
-            }
-          }
-        }
-      }
-      launch_update_end(wav_d.siz_ilevel, coef_b, w_end_d, w_rhs_d);
-      if (bdry_d.is_enable_pml == 1) {
-        for (int idim = 0; idim < CONST_NDIM; idim++) {
-          for (int iside = 0; iside < 2; iside++) {
-            if (bdry_d.is_sides_pml[idim][iside] == 1) {
-              bdrypml_auxvar_t* auxvar_d = &bdry_d.auxvar[idim][iside];
-              launch_update_end(auxvar_d->siz_ilevel, coef_b, auxvar_d->end,
-                                auxvar_d->rhs);
-            }
-          }
-        }
-      }
-    } else if (stage_kind == 2) {
-      launch_update_end(wav_d.siz_ilevel, coef_b, w_end_d, w_rhs_d);
-      if (bdry_d.is_enable_pml == 1) {
-        for (int idim = 0; idim < CONST_NDIM; idim++) {
-          for (int iside = 0; iside < 2; iside++) {
-            if (bdry_d.is_sides_pml[idim][iside] == 1) {
-              bdrypml_auxvar_t* auxvar_d = &bdry_d.auxvar[idim][iside];
-              launch_update_end(auxvar_d->siz_ilevel, coef_b, auxvar_d->end,
-                                auxvar_d->rhs);
-            }
-          }
-        }
-      }
-    } else {
-      throw std::runtime_error("rk_combine invalid stage_kind");
-    }
   }
 
   void init_chunk_storage() {
@@ -1109,22 +1016,6 @@ struct Simulation::Impl {
     return chunk;
   }
 
-  void rotate_levels() {
-    float* w_cur_d = w_pre_d;
-    w_pre_d = w_end_d;
-    w_end_d = w_cur_d;
-    if (bdry_d.is_enable_pml == 1) {
-      for (int idim = 0; idim < CONST_NDIM; idim++) {
-        for (int iside = 0; iside < 2; iside++) {
-          bdrypml_auxvar_t* auxvar_d = &bdry_d.auxvar[idim][iside];
-          auxvar_d->cur = auxvar_d->pre;
-          auxvar_d->pre = auxvar_d->end;
-          auxvar_d->end = auxvar_d->cur;
-        }
-      }
-    }
-  }
-
   void onestage(int it, int istage) {
     if (it < 0 || it >= nt_total) {
       throw std::runtime_error("onestage step index out of range");
@@ -1132,24 +1023,14 @@ struct Simulation::Impl {
     if (istage < 0 || istage >= fd.num_rk_stages) {
       throw std::runtime_error("onestage RK stage index out of range");
     }
-    float* w_cur_d;
-    if (istage == 0) {
-      w_cur_d = w_pre_d;
-      if (bdry_d.is_enable_pml == 1) {
-        for (int idim = 0; idim < CONST_NDIM; idim++) {
-          for (int iside = 0; iside < 2; iside++) {
-            bdry_d.auxvar[idim][iside].cur =
-                bdry_d.auxvar[idim][iside].pre;
-          }
-        }
-      }
-    } else {
-      w_cur_d = w_tmp_d;
-      if (bdry_d.is_enable_pml == 1) {
-        for (int idim = 0; idim < CONST_NDIM; idim++) {
-          for (int iside = 0; iside < 2; iside++) {
-            bdry_d.auxvar[idim][iside].cur =
-                bdry_d.auxvar[idim][iside].tmp;
+    float* w_cur_d = (istage == 0) ? w_pre_d : w_tmp_d;
+    if (bdry_d.is_enable_pml == 1) {
+      for (int idim = 0; idim < CONST_NDIM; idim++) {
+        for (int iside = 0; iside < 2; iside++) {
+          if (bdry_d.is_sides_pml[idim][iside] == 1) {
+            bdrypml_auxvar_t& av = bdry_d.auxvar[idim][iside];
+            av.cur = w_cur_d + av.layer_offset;
+            av.rhs = w_rhs_d + av.layer_offset;
           }
         }
       }
@@ -1230,16 +1111,11 @@ void Simulation::onestage(int it, int istage) {
   impl_->onestage(it, istage);
 }
 
-void Simulation::rk_combine(float coef_a, float coef_b, int stage_kind) {
-  impl_->rk_combine(coef_a, coef_b, stage_kind);
-}
-
-void Simulation::apply_ablexp() {
-  impl_->apply_ablexp();
-}
-
-void Simulation::rotate_levels() {
-  impl_->rotate_levels();
+void Simulation::set_levels(float* pre, float* tmp, float* rhs, float* end) {
+  impl_->w_pre_d = pre;
+  impl_->w_tmp_d = tmp;
+  impl_->w_rhs_d = rhs;
+  impl_->w_end_d = end;
 }
 
 void Simulation::sample_step(int it) {

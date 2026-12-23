@@ -23,6 +23,7 @@ typedef struct {
   float *rhs;
   float *end;
   float *tmp;
+  size_t layer_offset;
 } bdrypml_auxvar_t;
 
 typedef struct {

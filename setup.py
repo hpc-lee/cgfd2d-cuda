@@ -23,8 +23,6 @@ HOST_SOURCES = [
 ]
 
 CUDA_SOURCES = [
-    "src_cuda/cuda/rk_update.cu",
-    "src_cuda/cuda/ablexp.cu",
     "src_cuda/cuda/halo_exchange.cu",
     "src_cuda/cuda/sample_gather.cu",
     "src_cuda/cuda/sv_curv_col_el_gpu.cu",

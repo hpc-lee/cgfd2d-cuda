@@ -77,6 +77,7 @@ struct SimulationChunk {
 
 struct DeviceBuffers {
   float* wave = nullptr;
+  size_t wave_layer_len = 0;
 
   float* metric_jac = nullptr;
   float* metric_xi_x = nullptr;
@@ -112,7 +113,6 @@ struct DeviceBuffers {
   float* pml_A[2][2] = {{nullptr, nullptr}, {nullptr, nullptr}};
   float* pml_B[2][2] = {{nullptr, nullptr}, {nullptr, nullptr}};
   float* pml_D[2][2] = {{nullptr, nullptr}, {nullptr, nullptr}};
-  float* pml_aux[2][2] = {{nullptr, nullptr}, {nullptr, nullptr}};
 
   int* fd_fdx_indx = nullptr;
   int64_t* fd_fdx_shift = nullptr;
@@ -159,9 +159,7 @@ class Simulation {
   void halo_send(int stage_kind);
   void halo_finish(int stage_kind);
   void onestage(int it, int istage);
-  void rk_combine(float coef_a, float coef_b, int stage_kind);
-  void apply_ablexp();
-  void rotate_levels();
+  void set_levels(float* pre, float* tmp, float* rhs, float* end);
   void sample_step(int it);
   const SimulationChunk& finish_chunk();
   std::vector<float> debug_wavefield(int level) const;

@@ -68,10 +68,16 @@ PYBIND11_MODULE(_cuda, m) {
       .def("halo_finish", &Simulation::halo_finish, py::arg("stage_kind"))
       .def("onestage", &Simulation::onestage,
            py::arg("it"), py::arg("istage"))
-      .def("rk_combine", &Simulation::rk_combine,
-           py::arg("coef_a"), py::arg("coef_b"), py::arg("stage_kind"))
-      .def("apply_ablexp", &Simulation::apply_ablexp)
-      .def("rotate_levels", &Simulation::rotate_levels)
+      .def("set_levels",
+           [](Simulation& s, const py::object& pre, const py::object& tmp,
+              const py::object& rhs, const py::object& end) {
+             s.set_levels(
+                 parse_device_float_ptr(pre, "level.pre"),
+                 parse_device_float_ptr(tmp, "level.tmp"),
+                 parse_device_float_ptr(rhs, "level.rhs"),
+                 parse_device_float_ptr(end, "level.end"));
+           },
+           py::arg("pre"), py::arg("tmp"), py::arg("rhs"), py::arg("end"))
       .def("sample_step", &Simulation::sample_step, py::arg("it"))
       .def("finish_chunk",
            [](Simulation& s) {

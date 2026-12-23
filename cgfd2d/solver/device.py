@@ -47,10 +47,23 @@ def allocate_device_buffers(inputs, md, params: Dict[str, Any]) -> Dict[str, tor
     ncmp = 3 if int(md.kind) == 1 else 5
 
     buffers: Dict[str, torch.Tensor] = {}
+    bdata = params["boundary_data"]
+    pml_rows = bdata["pml"]
 
-    # Wavefield: [level (pre,tmp,rhs,end), component, k, i].
+    # Unified four-layer state: each layer is a contiguous row containing the
+    # wavefield component blocks followed by each active PML face's auxiliary
+    # component blocks.
+    layer_len = ncmp * siz_icmp
+    for idim in range(2):
+        for iside in range(2):
+            pd = pml_rows[idim][iside]
+            if int(pd["is_pml"]) != 1:
+                continue
+            ax = int(pd["ni2"]) - int(pd["ni1"]) + 1
+            az = int(pd["nk2"]) - int(pd["nk1"]) + 1
+            layer_len += ncmp * ax * az
     buffers["wave"] = torch.zeros(
-        (4, ncmp, nz, nx), dtype=torch.float32, device=device
+        (4, layer_len), dtype=torch.float32, device=device
     )
 
     # Metric arrays (full grid including ghosts).
@@ -95,7 +108,6 @@ def allocate_device_buffers(inputs, md, params: Dict[str, Any]) -> Dict[str, tor
             buffers[f"source_{key}"] = _to_gpu(value, dtype, device)
 
     # Boundary coefficient/mask arrays.
-    bdata = params["boundary_data"]
     buffers["boundary_vecVx2Vz"] = _to_gpu(
         bdata["vecVx2Vz"], torch.float32, device
     )
@@ -105,7 +117,6 @@ def allocate_device_buffers(inputs, md, params: Dict[str, Any]) -> Dict[str, tor
     buffers["boundary_ablexp_Ez"] = _to_gpu(
         bdata["ablexp_Ez"], torch.float32, device
     )
-    pml_rows = bdata["pml"]
     for idim in range(2):
         for iside in range(2):
             pd = pml_rows[idim][iside]
@@ -116,11 +127,6 @@ def allocate_device_buffers(inputs, md, params: Dict[str, Any]) -> Dict[str, tor
                 buffers[f"{prefix}_{key}"] = _to_gpu(
                     pd[key], torch.float32, device
                 )
-            ax = int(pd["ni2"]) - int(pd["ni1"]) + 1
-            az = int(pd["nk2"]) - int(pd["nk1"]) + 1
-            buffers[f"{prefix}_aux"] = torch.zeros(
-                (4, ncmp, az, ax), dtype=torch.float32, device=device
-            )
 
     # Finite-difference operator tables, preloaded once for all
     # (pair, stage, layer) combinations.

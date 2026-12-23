@@ -26,6 +26,7 @@ from cgfd2d.solver.contract import (
 )
 from cgfd2d.solver.runner import run_time_step
 from cgfd2d.solver.device import allocate_device_buffers
+from cgfd2d.solver.state import WaveLevels
 
 
 def _make_simulation(steps=2, chunk_steps=2, outputs=False,
@@ -98,87 +99,101 @@ def _make_simulation(steps=2, chunk_steps=2, outputs=False,
         "chunk_steps": chunk_steps,
     }
     buffers = allocate_device_buffers(inputs, md, params)
-    return _core.Simulation(inputs, md, params, buffers), fd, gd
+    sim = _core.Simulation(inputs, md, params, buffers)
+    levels = WaveLevels.from_buffers(
+        buffers, boundary_data, boundary_params, 5, gd.nz, gd.nx
+    )
+    sim.set_levels(levels.pre, levels.tmp, levels.rhs, levels.end)
+    return sim, fd, levels
 
 
 class TestOperatorInterface(unittest.TestCase):
     def test_onestage_and_rk_combine_three_stage_kinds(self):
-        sim, fd, _ = _make_simulation()
+        sim, fd, levels = _make_simulation()
         dt = 0.001
+        n = levels.wave_numel
         for istage in range(fd.num_rk_stages):
             sim.onestage(0, istage)
-            rhs = sim._debug_wavefield(2)
-            pre = sim._debug_wavefield(0)
-            tmp_before = sim._debug_wavefield(1)
-            end_before = sim._debug_wavefield(3)
+            rhs = levels.rhs[:n].clone()
+            pre = levels.pre[:n].clone()
+            tmp_before = levels.tmp[:n].clone()
+            end_before = levels.end[:n].clone()
             self.assertGreater(float(rhs.abs().max()), 0.0)
             if istage == 0:
                 coef_a = f32(float(fd.rk_a[istage]) * dt)
                 coef_b = f32(float(fd.rk_b[istage]) * dt)
-                sim.rk_combine(coef_a, coef_b, 0)
-                tmp = sim._debug_wavefield(1)
-                end = sim._debug_wavefield(3)
-                self.assertTrue(torch.allclose(tmp, pre + coef_a * rhs, rtol=1e-5, atol=0.0))
-                self.assertTrue(torch.allclose(end, pre + coef_b * rhs, rtol=1e-5, atol=0.0))
+                levels.rk_combine(coef_a, coef_b, 0)
+                self.assertTrue(torch.allclose(
+                    levels.tmp[:n], pre + coef_a * rhs,
+                    rtol=1e-5, atol=0.0))
+                self.assertTrue(torch.allclose(
+                    levels.end[:n], pre + coef_b * rhs,
+                    rtol=1e-5, atol=0.0))
             elif istage < fd.num_rk_stages - 1:
                 coef_a = f32(float(fd.rk_a[istage]) * dt)
                 coef_b = f32(float(fd.rk_b[istage]) * dt)
-                sim.rk_combine(coef_a, coef_b, 1)
-                tmp = sim._debug_wavefield(1)
-                end = sim._debug_wavefield(3)
-                self.assertTrue(torch.allclose(tmp, pre + coef_a * rhs, rtol=1e-5, atol=0.0))
-                self.assertTrue(torch.allclose(end, end_before + coef_b * rhs, rtol=1e-5, atol=0.0))
+                levels.rk_combine(coef_a, coef_b, 1)
+                self.assertTrue(torch.allclose(
+                    levels.tmp[:n], pre + coef_a * rhs,
+                    rtol=1e-5, atol=0.0))
+                self.assertTrue(torch.allclose(
+                    levels.end[:n], end_before + coef_b * rhs,
+                    rtol=1e-5, atol=0.0))
             else:
                 coef_b = f32(float(fd.rk_b[istage]) * dt)
-                sim.rk_combine(0.0, coef_b, 2)
-                tmp = sim._debug_wavefield(1)
-                end = sim._debug_wavefield(3)
-                self.assertTrue(torch.equal(tmp, tmp_before))
-                self.assertTrue(torch.allclose(end, end_before + coef_b * rhs, rtol=1e-5, atol=0.0))
+                levels.rk_combine(0.0, coef_b, 2)
+                self.assertTrue(torch.equal(levels.tmp[:n], tmp_before))
+                self.assertTrue(torch.allclose(
+                    levels.end[:n], end_before + coef_b * rhs,
+                    rtol=1e-5, atol=0.0))
 
     def test_python_stepped_chunk_sequence(self):
         steps, chunk_steps = 7, 3
-        sim, fd, _ = _make_simulation(
+        sim, fd, levels = _make_simulation(
             steps=steps, chunk_steps=chunk_steps, outputs=True
         )
         dt = f32(0.001)
         for start in range(0, steps, chunk_steps):
             n = min(chunk_steps, steps - start)
             for it in range(start, start + n):
-                run_time_step(sim, fd, dt, it)
+                run_time_step(sim, fd, dt, it, levels)
             chunk = sim.finish_chunk()
             self.assertEqual(chunk["start_step"], start)
             self.assertEqual(chunk["nsteps"], n)
 
     def test_interface_contract_metadata_chunk_and_halo_plan(self):
-        sim, fd, _ = _make_simulation(steps=2, chunk_steps=2, outputs=True)
+        sim, fd, levels = _make_simulation(
+            steps=2, chunk_steps=2, outputs=True
+        )
         meta = sim.metadata()
         validate_metadata(meta)
         validate_halo_plan(sim.halo_plan())
         dt = f32(0.001)
         for it in range(2):
-            run_time_step(sim, fd, dt, it)
+            run_time_step(sim, fd, dt, it, levels)
         validate_chunk(sim.finish_chunk(), meta)
 
     def test_rotate_levels_swaps_pre_and_end(self):
-        sim, fd, _ = _make_simulation()
+        sim, fd, levels = _make_simulation()
+        n = levels.wave_numel
         sim.onestage(0, 0)
-        sim.rk_combine(0.5 * 0.001, 1.0 * 0.001, 0)
-        pre = sim._debug_wavefield(0)
-        end = sim._debug_wavefield(3)
+        levels.rk_combine(0.5 * 0.001, 1.0 * 0.001, 0)
+        pre = levels.pre[:n].clone()
+        end = levels.end[:n].clone()
         self.assertFalse(torch.equal(pre, end))
-        sim.rotate_levels()
-        self.assertTrue(torch.equal(sim._debug_wavefield(0), end))
-        self.assertTrue(torch.equal(sim._debug_wavefield(3), pre))
+        levels.rotate_levels()
+        self.assertTrue(torch.equal(levels.pre[:n], end))
+        self.assertTrue(torch.equal(levels.end[:n], pre))
+        sim.set_levels(levels.pre, levels.tmp, levels.rhs, levels.end)
 
     def test_operator_index_validation(self):
-        sim, _, _ = _make_simulation()
+        sim, _, levels = _make_simulation()
         with self.assertRaises(RuntimeError):
             sim.onestage(2, 0)
         with self.assertRaises(RuntimeError):
             sim.onestage(0, 4)
         with self.assertRaises(RuntimeError):
-            sim.rk_combine(0.0, 0.0, 3)
+            levels.rk_combine(0.0, 0.0, 3)
 
 
 if __name__ == "__main__":

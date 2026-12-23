@@ -258,8 +258,18 @@ DeviceBuffers parse_device_buffers(const py::dict& d, const Grid& g,
   const int ncmp =
       (medium_kind == static_cast<int>(MediumKind::AcousticIso)) ? 3 : 5;
 
-  b.wave = device_ptr<float>(d, "wave", "float32",
-                             4 * static_cast<int64_t>(ncmp) * siz_icmp);
+  int64_t wave_layer_len = static_cast<int64_t>(ncmp) * siz_icmp;
+  for (int idim = 0; idim < 2; idim++) {
+    for (int iside = 0; iside < 2; iside++) {
+      const PmlData& pd = params.boundary_data.pml[idim][iside];
+      if (pd.is_pml != 1) continue;
+      const int64_t ax = static_cast<int64_t>(pd.ni2) - pd.ni1 + 1;
+      const int64_t az = static_cast<int64_t>(pd.nk2) - pd.nk1 + 1;
+      wave_layer_len += static_cast<int64_t>(ncmp) * ax * az;
+    }
+  }
+  b.wave_layer_len = static_cast<size_t>(wave_layer_len);
+  b.wave = device_ptr<float>(d, "wave", "float32", 4 * wave_layer_len);
 
   auto metric = [&](const char* key, float** out) {
     *out = device_ptr<float>(d, std::string("metric_") + key,
@@ -326,11 +336,6 @@ DeviceBuffers parse_device_buffers(const py::dict& d, const Grid& g,
           d, prefix + "_B", "float32", npoints);
       b.pml_D[idim][iside] = device_ptr<float>(
           d, prefix + "_D", "float32", npoints);
-      const int64_t ax = static_cast<int64_t>(pd.ni2) - pd.ni1 + 1;
-      const int64_t az = static_cast<int64_t>(pd.nk2) - pd.nk1 + 1;
-      const int64_t aux_n = 4 * static_cast<int64_t>(ncmp) * ax * az;
-      b.pml_aux[idim][iside] = device_ptr<float>(
-          d, prefix + "_aux", "float32", aux_n);
     }
   }
 
@@ -367,6 +372,29 @@ DeviceBuffers parse_device_buffers(const py::dict& d, const Grid& g,
     b.sample_raw = cap > 0 ? reinterpret_cast<float*>(raw.addr) : nullptr;
   }
   return b;
+}
+
+float* parse_device_float_ptr(const py::object& tensor,
+                              const std::string& name) {
+  if (!py::hasattr(tensor, "data_ptr") || !py::hasattr(tensor, "is_cuda")) {
+    throw std::runtime_error(name + " is not a torch tensor");
+  }
+  if (!tensor.attr("is_cuda").cast<bool>()) {
+    throw std::runtime_error(name + " is not on CUDA");
+  }
+  if (!tensor.attr("is_contiguous")().cast<bool>()) {
+    throw std::runtime_error(name + " is not contiguous");
+  }
+  const std::string actual = torch_dtype_name(tensor);
+  if (actual.find("float32") == std::string::npos) {
+    throw std::runtime_error(name + " has dtype " + actual +
+                             ", expected torch.float32");
+  }
+  if (tensor.attr("numel")().cast<int64_t>() <= 0) {
+    throw std::runtime_error(name + " is empty");
+  }
+  return reinterpret_cast<float*>(
+      tensor.attr("data_ptr")().cast<uintptr_t>());
 }
 
 SimulationParams parse_params(const py::dict& d) {
