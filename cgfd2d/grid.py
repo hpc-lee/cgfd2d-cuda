@@ -104,6 +104,7 @@ class Grid:
             self.global_nk = int(global_shape[1])
         self.mpi_rank = 0
         self.mpi_size = 1
+        self.mpi_launched = False
         self.npx = 1
         self.npz = 1
         self.neigh_x_low = -1

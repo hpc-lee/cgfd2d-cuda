@@ -138,6 +138,7 @@ Grid read_grid(const py::handle& inputs) {
   g.physical_top = get_opt("physical_top", true);
   g.mpi_rank = get_opt("mpi_rank", 0);
   g.mpi_size = get_opt("mpi_size", 1);
+  g.mpi_launched = get_opt("mpi_launched", false);
   g.npx = get_opt("npx", 1);
   g.npz = get_opt("npz", 1);
   g.neigh_x_low = get_opt("neigh_x_low", -1);

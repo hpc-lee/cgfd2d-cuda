@@ -149,9 +149,11 @@ buffers:
   station interpolation. Requests are nonblocking: x-face receives are
   posted before the stage update so transfers can overlap local computation,
   and sends use `MPI_Isend` on the device halo buffers.
-- Device selection follows the process rank (`cudaSetDevice(rank)` when the
-  rank is a valid device index). `MPI_Init_thread` is called only when
-  `process_grid` has more than one process.
+- Device selection follows the process rank for any run launched by `mpirun`
+  (`cudaSetDevice(rank)` when the rank is a valid visible device index).
+  `MPI_Init_thread` is called by the extension if MPI was not already
+  initialized. A run without `mpirun` never initializes MPI or calls
+  `cudaSetDevice`.
 
 ## Quick start
 

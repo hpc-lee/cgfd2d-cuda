@@ -44,6 +44,7 @@ class SolverInputs:
     physical_top: bool = True
     mpi_rank: int = 0
     mpi_size: int = 1
+    mpi_launched: bool = False
     npx: int = 1
     npz: int = 1
     neigh_x_low: int = -1
@@ -95,6 +96,7 @@ class SolverInputs:
             physical_top=bool(physical[3]),
             mpi_rank=int(getattr(grid, "mpi_rank", 0)),
             mpi_size=int(getattr(grid, "mpi_size", 1)),
+            mpi_launched=bool(getattr(grid, "mpi_launched", False)),
             npx=int(getattr(grid, "npx", 1)),
             npz=int(getattr(grid, "npz", 1)),
             neigh_x_low=int(getattr(grid, "neigh_x_low", -1)),

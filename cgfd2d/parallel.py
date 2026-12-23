@@ -296,6 +296,7 @@ class ParallelContext:
                    neighbors)
 
     def attach_grid(self, gd) -> None:
+        gd.mpi_launched = True
         gd.mpi_rank = self.rank
         gd.mpi_size = self.size
         gd.npx = self.partition.npx

@@ -40,6 +40,7 @@ struct Grid {
   bool physical_left = true, physical_right = true;
   bool physical_bottom = true, physical_top = true;
   int mpi_rank = 0, mpi_size = 1;
+  bool mpi_launched = false;
   int npx = 1, npz = 1;
   int neigh_x_low = -1, neigh_x_high = -1;
   int neigh_z_low = -1, neigh_z_high = -1;

@@ -196,7 +196,7 @@ struct Simulation::Impl {
     md_host = &md;
     fd = params.fd;
     halo_active_mpi = gd.mpi_size > 1;
-    if (halo_active_mpi) {
+    if (gd.mpi_launched || gd.mpi_size > 1) {
       int mpi_initialized = 0;
       MPI_Initialized(&mpi_initialized);
       if (!mpi_initialized) {
