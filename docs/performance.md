@@ -52,3 +52,45 @@ NCU metrics were collected with `gpu__time_duration.sum`,
 `lts__throughput.avg.pct_of_peak_sustained_elapsed`,
 `launch__registers_per_thread`, `launch__grid_size`, and
 `launch__block_size`.
+
+## Step 1: inner solve kernel memory access
+
+The inner elastic-isotropic kernel was changed to use compile-time DRP
+offsets, `__restrict__` pointers, and a configurable multi-x loop, and the
+thread-block shape was benchmarked. All four media kernels
+(elastic-isotropic, VTI, anisotropic, acoustic-isotropic) remain bitwise
+identical to the baseline on their reference cases.
+
+### Thread-block and multi-x comparison
+
+NCU measurements on the same 5000 x 3000 elastic-isotropic short run
+(`gpu__time_duration.sum`, `dram__bytes.sum`):
+
+| Configuration | Threads/block | Points/thread | Kernel time | DRAM bytes | DRAM throughput |
+|---|---:|---:|---:|---:|---:|
+| Baseline (runtime offsets, 16 x 16) | 256 | 1 | 2.37 ms | 1.58 GB | 95.71% |
+| 16 x 16, compile-time offsets | 256 | 1 | 2.27 ms | 1.51 GB | 95.81% |
+| 32 x 4, compile-time offsets | 128 | 1 | 2.04 ms | 1.35 GB | 95.07% |
+| 64 x 4, compile-time offsets (selected) | 256 | 1 | 1.99 ms | 1.32 GB | 94.83% |
+| 32 x 4, shared-memory multi-x | 128 | 4 | 3.49 ms | 2.29 GB | 94.31% |
+| 16 x 16, striped multi-x | 256 | 4 | 4.73 ms | 3.03 GB | 92.33% |
+| 16 x 16, shared-memory striped multi-x | 256 | 4 | 3.49 ms | 2.06 GB | 85.03% |
+| 16 x 16, contiguous multi-x | 256 | 4 | 4.80 ms | 3.10 GB | 92.92% |
+| 16 x 16, shared-memory contiguous multi-x | 256 | 4 | 3.62 ms | 2.18 GB | 86.89% |
+| 16 x 16, striped multi-x | 256 | 8 | 5.33 ms | 3.21 GB | 86.56% |
+
+The multi-x configurations increased DRAM traffic because the larger x tile
+and the scattered active x chunks reduced L2 locality; the selected
+configuration is 64 x 4 threads with one point per thread, keeping the
+multi-x loop (`INNER_PTS`) available.
+
+### End-to-end change
+
+| Case | Baseline solve | Step 1 solve | Change |
+|---|---:|---:|---:|
+| `b01_cart_cfspml_analytic_code` (801 steps) | 0.887 s | 0.850 s | -4.2% |
+| `large_cart_5000x3000` (5001 steps) | 109.298 s | 101.338 s | -7.3% |
+| Per step, large case | 21.86 ms | 20.26 ms | -1.60 ms |
+| Per RK stage, large case | 7.29 ms | 6.76 ms | -0.53 ms |
+
+The large-case output remains bitwise identical to the baseline.

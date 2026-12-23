@@ -1175,6 +1175,8 @@ struct Simulation::Impl {
     fd_ops.fdx_coef_off = fdx_op.dir * kMaxStencil;
     fd_ops.fdz_coef_off = (3 + fdz_op.dir) * kMaxStencil;
     fd_ops.fdz_coef_low_off = (1 + fdz_op.dir) * kMaxStencil;
+    fd_ops.fdx_dir = fdx_op.dir;
+    fd_ops.fdz_dir = fdz_op.dir;
     fd_ops.fdx_indx = dev.fd_fdx_indx + fdx_off;
     fd_ops.fdx_shift =
         reinterpret_cast<size_t*>(dev.fd_fdx_shift + fdx_off);

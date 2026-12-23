@@ -36,6 +36,8 @@ typedef struct
   int fdx_coef_off;
   int fdz_coef_off;
   int fdz_coef_low_off;
+  int fdx_dir;
+  int fdz_dir;
 
   int *fdx_indx;
   size_t *fdx_shift;
