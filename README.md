@@ -85,6 +85,11 @@ Set `CUDAHOME` and `MPI_HOME` explicitly when the toolchains are installed
 in non-standard locations.  The host C++ code is compiled with
 `-std=c++17 -O3`; CUDA kernels are compiled with `-O3` in parallel.
 
+> Branch note: commit `63853ef` removed the legacy device descriptor
+> structs and converter layer.  Any branch developed against the old
+> structures must be rebased onto current `main` (or adopt the remote
+> version) before merging.
+
 ## Architecture: Python, CUDA, and C++ MPI
 
 The division follows `cgfd2d-cpu`: control flow and all one-time setup live
