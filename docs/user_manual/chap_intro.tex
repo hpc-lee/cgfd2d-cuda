@@ -92,6 +92,11 @@ are also listed in \texttt{pyproject.toml}.
 
 \subsection{Environment variables}
 
+In a standard installation no environment variables need to be set; the
+build script auto-detects the CUDA and MPI toolchains.  The only normal
+runtime option is \texttt{CGFD2D\_LOWMEM=fp16} (FP16 low-memory mode).  The
+remaining variables are optional build or diagnostic controls.
+
 \begin{table}[h!]
 \centering
 \begin{tabular}{p{0.23\textwidth}p{0.68\textwidth}}

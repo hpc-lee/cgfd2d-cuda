@@ -87,6 +87,11 @@ The host C++ code is compiled with `-std=c++17 -O3`; CUDA kernels are
 compiled with `-O3` in parallel.  The package dependencies are also listed
 in `pyproject.toml` (`numpy`, `netCDF4`, `torch`, `mpi4py`).
 
+In a standard installation no environment variables need to be set: the
+build script auto-detects CUDA and MPI.  Only `CGFD2D_LOWMEM=fp16` is a normal
+runtime option; the remaining variables are optional build or diagnostic
+controls.
+
 Environment variables:
 
 | Variable | Default / detection | Meaning |
