@@ -2,88 +2,71 @@
  * solver of isotropic elastic 1st-order eqn using curv grid and macdrp schem
  ******************************************************************************/
 
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <math.h>
-
 #include "sv_curv_col_el_aniso_gpu.h"
 #include "cuda_common.h"
 #include "inner_drp.cuh"
-#include "sv_curv_col_boundary_gpu.cuh"
 
-int
-sv_curv_col_el_aniso_onestage(
-               float * w_cur_d,
-               float * w_rhs_d,
-               wav_t  wav_d,
-               fd_stage_ops_t fd_ops,
-               gd_t   gd_d,
-               gdcurv_metric_t  metric_d,
-               md_t md_d,
-               bdry_t bdry_d,
-               src_t src_d)
+void
+sv_curv_col_el_aniso_rhs_inner(
+    const float* w_cur, float* w_rhs, size_t siz_icmp, size_t siz_iz,
+    int ni1, int ni, int nk1, int nk,
+    const float* xi_x, const float* xi_z,
+    const float* zeta_x, const float* zeta_z,
+    const float* cart_x_xi, const float* cart_x_zt,
+    const float* cart_z_xi, const float* cart_z_zt,
+    int metric_cart,
+    const float* c11, const float* c13, const float* c15, const float* c33, const float* c35, const float* c55, const float* rho,
+    fd_stage_ops_t fd_ops, rk_combine_t comb,
+    int top_free, int vel_fs_min, int stress_fs_min)
 {
-  float * Vx    = w_cur_d + wav_d.Vx_pos ;
-  float * Vz    = w_cur_d + wav_d.Vz_pos ;
-  float * Txx   = w_cur_d + wav_d.Txx_pos;
-  float * Tzz   = w_cur_d + wav_d.Tzz_pos;
-  float * Txz   = w_cur_d + wav_d.Txz_pos;
-  float * hVx   = w_rhs_d + wav_d.Vx_pos ;
-  float * hVz   = w_rhs_d + wav_d.Vz_pos ;
-  float * hTxx  = w_rhs_d + wav_d.Txx_pos;
-  float * hTzz  = w_rhs_d + wav_d.Tzz_pos;
-  float * hTxz  = w_rhs_d + wav_d.Txz_pos;
-  float * xi_x  = metric_d.xi_x;
-  float * xi_z  = metric_d.xi_z;
-  float * zt_x  = metric_d.zeta_x;
-  float * zt_z  = metric_d.zeta_z;
-  float * c11   = md_d.c11;
-  float * c13   = md_d.c13;
-  float * c15   = md_d.c15;
-  float * c33   = md_d.c33;
-  float * c35   = md_d.c35;
-  float * c55   = md_d.c55;
-  float * slw3d = md_d.rho;
-  int ni1 = gd_d.ni1;
-  int ni = gd_d.ni;
-  int nk1 = gd_d.nk1;
-  int nk = gd_d.nk;
-  size_t siz_iz = gd_d.siz_iz;
-
+  const float* Vx = w_cur;
+  const float* Vz = w_cur + siz_icmp;
+  const float* Txx = w_cur + 2 * siz_icmp;
+  const float* Tzz = w_cur + 3 * siz_icmp;
+  const float* Txz = w_cur + 4 * siz_icmp;
+  float* hVx = w_rhs;
+  float* hVz = w_rhs + siz_icmp;
+  float* hTxx = w_rhs + 2 * siz_icmp;
+  float* hTzz = w_rhs + 3 * siz_icmp;
+  float* hTxz = w_rhs + 4 * siz_icmp;
+  const float* c11d = c11;
+  const float* c13d = c13;
+  const float* c15d = c15;
+  const float* c33d = c33;
+  const float* c35d = c35;
+  const float* c55d = c55;
+  const float* slw3d = rho;
   dim3 block(INNER_BLOCK_X, INNER_BLOCK_Y);
   dim3 grid;
   grid.x = (ni + INNER_BLOCK_X * INNER_PTS - 1) /
            (INNER_BLOCK_X * INNER_PTS);
-  grid.y = (nk + INNER_BLOCK_Y - 1) / INNER_BLOCK_Y;
+  grid.y = (nk + INNER_BLOCK_Y * INNER_ZPTS - 1) /
+           (INNER_BLOCK_Y * INNER_ZPTS);
   static bool carveout_set = false;
   if (!carveout_set) {
     INNER_SET_MAX_L1(sv_curv_col_el_aniso_rhs_inner_kernel);
     carveout_set = true;
   }
   const int dir = fd_ops.fdx_dir * 2 + fd_ops.fdz_dir;
-  if (fd_ops.metric_cart) {
+  if (metric_cart) {
     LAUNCH_INNER_DRP_CART(sv_curv_col_el_aniso_rhs_inner_kernel, grid, block, dir,
                      Vx, Vz, Txx, Tzz, Txz,
                      hVx, hVz, hTxx, hTzz, hTxz,
-                     xi_x, xi_z, zt_x, zt_z,
-                     c11, c13, c15, c33, c35, c55, slw3d,
+                     xi_x, xi_z, zeta_x, zeta_z,
+                     c11d, c13d, c15d, c33d, c35d, c55d, slw3d,
                      ni1, ni, nk1, nk, siz_iz,
-                     fd_ops.comb, gd_d.siz_icmp);
+                     comb, siz_icmp, top_free, vel_fs_min, stress_fs_min,
+                     cart_x_xi, cart_x_zt, cart_z_xi, cart_z_zt);
   } else {
     LAUNCH_INNER_DRP(sv_curv_col_el_aniso_rhs_inner_kernel, grid, block, dir,
                      Vx, Vz, Txx, Tzz, Txz,
                      hVx, hVz, hTxx, hTzz, hTxz,
-                     xi_x, xi_z, zt_x, zt_z,
-                     c11, c13, c15, c33, c35, c55, slw3d,
+                     xi_x, xi_z, zeta_x, zeta_z,
+                     c11d, c13d, c15d, c33d, c35d, c55d, slw3d,
                      ni1, ni, nk1, nk, siz_iz,
-                     fd_ops.comb, gd_d.siz_icmp);
+                     comb, siz_icmp, top_free, vel_fs_min, stress_fs_min,
+                     cart_x_xi, cart_x_zt, cart_z_xi, cart_z_zt);
   }
-
-  sv_curv_col_boundary_post_inner(
-      CONST_MEDIUM_ELASTIC_ANISO, w_cur_d, w_rhs_d, wav_d, fd_ops, gd_d,
-      metric_d, md_d, bdry_d, src_d);
-  return 0;
 }
 
 /*******************************************************************************
@@ -115,7 +98,12 @@ sv_curv_col_el_aniso_rhs_inner_kernel(
                 const float * __restrict__ c55d,
                 const float * __restrict__ slw3d,
                 int ni1, int ni, int nk1, int nk, size_t siz_iz,
-                rk_combine_t comb, size_t siz_icmp)
+                rk_combine_t comb, size_t siz_icmp,
+                int top_free, int vel_fs_min, int stress_fs_min,
+                const float* __restrict__ cart_x_xi,
+                const float* __restrict__ cart_x_zt,
+                const float* __restrict__ cart_z_xi,
+                const float* __restrict__ cart_z_zt)
 {
   constexpr int TILE_X = INNER_BLOCK_X * INNER_PTS;
   const int x0 = blockIdx.x * TILE_X;
@@ -155,10 +143,10 @@ sv_curv_col_el_aniso_rhs_inner_kernel(
       // metric
       float xix, xiz, ztx, ztz;
       if constexpr (CART) {
-        const float xxi = comb.cart_x_xi[ix];
-        const float xzt = comb.cart_x_zt[ix];
-        const float zxi = comb.cart_z_xi[iz];
-        const float zzt = comb.cart_z_zt[iz];
+        const float xxi = cart_x_xi[ix];
+        const float xzt = cart_x_zt[ix];
+        const float zxi = cart_z_xi[iz];
+        const float zzt = cart_z_zt[iz];
         const float cross = __fsub_rn(__fmul_rn(xxi, zzt),
                                        __fmul_rn(zxi, xzt));
         const float jac = fabsf(cross);
@@ -198,7 +186,9 @@ sv_curv_col_el_aniso_rhs_inner_kernel(
       hTxx[iptr] = outTxx;
       hTzz[iptr] = outTzz;
       hTxz[iptr] = outTxz;
-      rk_combine_five(comb, siz_icmp, iptr, iz + nk1, outVx, outVz,
+      rk_combine_five(comb, siz_icmp, iptr, iz + nk1,
+                      top_free, vel_fs_min, stress_fs_min,
+                      outVx, outVz,
                       outTxx, outTzz, outTxz);
     }
   }

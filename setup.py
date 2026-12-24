@@ -15,9 +15,6 @@ MPI_HOME = os.environ.get(
 NVCC = os.path.join(CUDAHOME, "bin", "nvcc")
 
 HOST_SOURCES = [
-    "src_cuda/host/grid.cpp",
-    "src_cuda/host/boundary.cpp",
-    "src_cuda/bindings/converters.cpp",
     "src_cuda/bindings/torch_tensor.cpp",
     "src_cuda/pybind_module.cpp",
 ]

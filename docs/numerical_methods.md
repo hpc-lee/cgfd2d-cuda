@@ -265,31 +265,36 @@ CPU torch tensors (`x`, `z`, `jac`, `xi_x`, `xi_z`, `zeta_x`, `zeta_z`)
 covering the full grid in serial or the local block (including ghosts) under
 MPI, finite-difference tables (`cgfd2d/fd.py`), source injection arrays
 (`cgfd2d/source.py`, built from wavelets/localization in Python), and MPI
-partition/layout metadata. Setup reads only metadata and precomputed
-line-coordinate lookups from Python; coordinate and metric arrays stay on the
-CPU until uploaded to the device buffers. Input arrays must be CPU,
-contiguous, float32 (or int32 for index tables).
+partition/layout metadata. Setup reads only metadata and precomputed line-coordinate lookups from
+Python; coordinate and metric arrays stay on the CPU until uploaded to the
+device buffers. Input arrays must be contiguous torch tensors with the
+expected dtype (float32 or int32/int64 index tables).
 
 All persistent GPU buffers are separate CUDA torch tensors allocated once in
 `cgfd2d/solver/device.py:allocate_device_buffers`: the four wavefield levels,
-metric arrays, medium components, source arrays, boundary/PML coefficients
-and auxiliary levels, finite-difference index/shift/length tables (fixed
-coefficients live in CUDA constant memory), MPI halo buffers, and compact
-sampling buffers. The extension validates each
-tensor (CUDA, contiguous, dtype, element count), reads its `data_ptr()` once
-at setup, and fills the `Simulation` device descriptors; it performs no CUDA
-allocations or per-stage host-to-device copies. Python keeps the returned
-dictionary alive alongside the `Simulation` (the extension also retains a
-reference), and the finite-difference operators are selected by compile-time
-constant-memory coefficient offsets for each RK stage. The extension module `cgfd2d._cuda`
-exposes `build_medium`, `Medium.export`, `Medium.row_component`,
-`Medium.estimate_dtmax`, `Simulation(inputs, medium, params,
-device_buffers)` (device buffers are required and owned by Python), its
-stepping operators (`onestage`, `rk_combine`,
-`apply_ablexp`, `rotate_levels`, `sample_step`,
-`finish_chunk`), `metadata`, the C++ MPI halo methods (`halo_plan`,
-`halo_begin`, `halo_send`, `halo_finish`), and the test-only
-`_debug_wavefield`.
+metric arrays (including the optional separable Cartesian 1-D tables), medium
+components, source arrays, boundary/PML coefficients and auxiliary levels,
+finite-difference index/shift/length tables (fixed coefficients live in CUDA
+constant memory), MPI halo buffers, compact sampling buffers
+(`sample_weights` of shape `[points, ncmp, 4]`, `sample_accum` of shape
+`[chunk_steps, points, ncmp]`), source footprint masks/combine indices, and
+snapshot staging tensors of shape `[max_frames, ncomp, frame_elems]`.
+`simulation_setup(inputs, medium, params, device_buffers)` validates the
+tensors and flattens all grid/boundary/source/output metadata and device
+tensor addresses into primitive integer, double, address, and name vectors.
+The extension receives only those vectors, calls the kernels with raw tensor
+addresses and scalar integers, and performs no CUDA allocations or per-stage
+host-to-device copies. Python keeps the buffer dictionary alive for the
+lifetime of the `Simulation`, and the finite-difference operators are selected
+by compile-time constant-memory coefficient offsets for each RK stage. The
+extension module `cgfd2d._cuda` exposes `build_medium`, `Medium.export`,
+`Medium.row_component`, `Medium.estimate_dtmax`,
+`Simulation(inputs, medium, params, device_buffers)` (device buffers are
+required and owned by Python), its stepping operators (`onestage`,
+`set_levels`, `sample_step`, `finish_chunk`), `metadata`, `fused_rk`, and the
+C++ MPI halo methods (`halo_plan`, `halo_begin`, `halo_send`, `halo_finish`).
+Python reads wavefield level views directly from the `wave` tensor in the
+device buffer dictionary.
 
 Grid-media `.md2grd` text reading, format checking and FP32 x-range selection
 are implemented in Python (`cgfd2d/io/media.py`), as is imported medium

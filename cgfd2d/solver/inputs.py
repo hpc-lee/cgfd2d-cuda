@@ -32,7 +32,12 @@ class SolverInputs:
     xi_z: torch.Tensor
     zeta_x: torch.Tensor
     zeta_z: torch.Tensor
-    fd: Any
+    metric_cart: int = 0
+    metric_cart_x_xi: Any = None
+    metric_cart_x_zt: Any = None
+    metric_cart_z_xi: Any = None
+    metric_cart_z_zt: Any = None
+    fd: Any = None
     source: Any = None
     global_ni: int = 0
     global_nk: int = 0
@@ -81,6 +86,11 @@ class SolverInputs:
             xi_z=grid.xi_z,
             zeta_x=grid.zeta_x,
             zeta_z=grid.zeta_z,
+            metric_cart=int(getattr(grid, "metric_cart", 0)),
+            metric_cart_x_xi=getattr(grid, "metric_cart_x_xi", None),
+            metric_cart_x_zt=getattr(grid, "metric_cart_x_zt", None),
+            metric_cart_z_xi=getattr(grid, "metric_cart_z_xi", None),
+            metric_cart_z_zt=getattr(grid, "metric_cart_z_zt", None),
             fd=fd_tables,
             global_ni=int(getattr(grid, "global_ni", grid.ni)),
             global_nk=int(getattr(grid, "global_nk", grid.nk)),

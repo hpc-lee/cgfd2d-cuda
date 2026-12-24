@@ -7,7 +7,9 @@
 #include <string>
 #include <vector>
 
-#include "solver.hpp"
+#include "fd_operators.hpp"
+#include "grid.hpp"
+#include "medium.hpp"
 
 namespace cgfd2d {
 
@@ -75,73 +77,10 @@ struct SimulationChunk {
   std::vector<SnapshotChunk> snapshots;
 };
 
-struct DeviceBuffers {
-  float* wave = nullptr;
-  size_t wave_layer_len = 0;
-
-  float* metric_jac = nullptr;
-  float* metric_xi_x = nullptr;
-  float* metric_xi_z = nullptr;
-  float* metric_zeta_x = nullptr;
-  float* metric_zeta_z = nullptr;
-  float* metric_cart = nullptr;
-  float* metric_cart_x_xi = nullptr;
-  float* metric_cart_x_zt = nullptr;
-  float* metric_cart_z_xi = nullptr;
-  float* metric_cart_z_zt = nullptr;
-
-  float* md_rho = nullptr;
-  float* md_kappa = nullptr;
-  float* md_lambda = nullptr;
-  float* md_mu = nullptr;
-  float* md_c11 = nullptr;
-  float* md_c13 = nullptr;
-  float* md_c15 = nullptr;
-  float* md_c33 = nullptr;
-  float* md_c35 = nullptr;
-  float* md_c55 = nullptr;
-
-  int* src_it_begin = nullptr;
-  int* src_it_end = nullptr;
-  int* src_ext_num = nullptr;
-  int* src_ext_indx = nullptr;
-  float* src_ext_coef = nullptr;
-  float* src_Fx = nullptr;
-  float* src_Fz = nullptr;
-  float* src_Mxx = nullptr;
-  float* src_Mzz = nullptr;
-  float* src_Mxz = nullptr;
-
-  float* boundary_vecVx2Vz = nullptr;
-  float* boundary_ablexp_Ex = nullptr;
-  float* boundary_ablexp_Ez = nullptr;
-  float* pml_A[2][2] = {{nullptr, nullptr}, {nullptr, nullptr}};
-  float* pml_B[2][2] = {{nullptr, nullptr}, {nullptr, nullptr}};
-  float* pml_D[2][2] = {{nullptr, nullptr}, {nullptr, nullptr}};
-
-  int* fd_fdx_indx = nullptr;
-  int64_t* fd_fdx_shift = nullptr;
-  int* fd_fdz_indx = nullptr;
-  int64_t* fd_fdz_shift = nullptr;
-  int* fd_fdz_len = nullptr;
-
-  float* halo_send_x = nullptr;
-  float* halo_recv_x = nullptr;
-  float* halo_send_z = nullptr;
-  float* halo_recv_z = nullptr;
-
-  int* sample_index = nullptr;
-  size_t sample_capacity = 0;
-
-  unsigned char* source_mask = nullptr;
-  int* source_combine_index = nullptr;
-
-};
-
 class Simulation {
  public:
-  Simulation(Grid gd, int medium_kind, Source src,
-             const SimulationParams& params, const DeviceBuffers& devices);
+  Simulation(std::vector<int64_t> vi, std::vector<double> vf,
+             std::vector<uint64_t> ptrs, std::vector<std::string> names);
   ~Simulation();
 
   Simulation(const Simulation&) = delete;
@@ -161,6 +100,7 @@ class Simulation {
   const std::vector<std::vector<LocalLineSample>>& local_line_samples() const;
   const std::vector<LocalSnapBlock>& local_snap_blocks() const;
   bool halo_active() const;
+  bool fused_rk() const;
 
   void halo_begin();
   void halo_send(int stage_kind);

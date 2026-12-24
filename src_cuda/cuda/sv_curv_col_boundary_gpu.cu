@@ -7,11 +7,6 @@
 
 #include "constants.h"
 #include "fd_t.h"
-#include "gd_t.h"
-#include "md_t.h"
-#include "src_t.h"
-#include "wav_t.h"
-#include "bdry_t.h"
 #include "sv_curv_col_boundary_gpu.cuh"
 #include "fd_const.cuh"
 #include "inner_drp.cuh"
@@ -30,29 +25,31 @@ struct Policy {
   static constexpr bool acoustic = (MEDIUM == CONST_MEDIUM_ACOUSTIC_ISO);
 
   __device__ __forceinline__ static void load_medium(
-      const md_t& md, size_t iptr, MedVals& v) {
+      const float* rho, const float* a, const float* b, const float* c,
+      const float* d, const float* e, const float* f,
+      size_t iptr, MedVals& v) {
     if constexpr (MEDIUM == CONST_MEDIUM_ACOUSTIC_ISO) {
-      v.kappa = md.kappa[iptr];
-      v.slw = md.rho[iptr];
+      v.kappa = a[iptr];
+      v.slw = rho[iptr];
     } else if constexpr (MEDIUM == CONST_MEDIUM_ELASTIC_ISO) {
-      v.lam = md.lambda[iptr];
-      v.mu = md.mu[iptr];
-      v.slw = md.rho[iptr];
+      v.lam = a[iptr];
+      v.mu = b[iptr];
+      v.slw = rho[iptr];
       v.lam2mu = v.lam + 2.0 * v.mu;
     } else if constexpr (MEDIUM == CONST_MEDIUM_ELASTIC_VTI) {
-      v.slw = md.rho[iptr];
-      v.c11 = md.c11[iptr];
-      v.c13 = md.c13[iptr];
-      v.c33 = md.c33[iptr];
-      v.c55 = md.c55[iptr];
+      v.slw = rho[iptr];
+      v.c11 = a[iptr];
+      v.c13 = b[iptr];
+      v.c33 = c[iptr];
+      v.c55 = d[iptr];
     } else {
-      v.slw = md.rho[iptr];
-      v.c11 = md.c11[iptr];
-      v.c13 = md.c13[iptr];
-      v.c15 = md.c15[iptr];
-      v.c33 = md.c33[iptr];
-      v.c35 = md.c35[iptr];
-      v.c55 = md.c55[iptr];
+      v.slw = rho[iptr];
+      v.c11 = a[iptr];
+      v.c13 = b[iptr];
+      v.c15 = c[iptr];
+      v.c33 = d[iptr];
+      v.c35 = e[iptr];
+      v.c55 = f[iptr];
     }
   }
 
@@ -148,20 +145,19 @@ struct Policy {
 
 template <int MEDIUM>
 __device__ __forceinline__ void run_timg_elastic(
-    const wav_t& wav_d, const gdcurv_metric_t& metric_d, const md_t& md_d,
-    const fd_stage_ops_t& fd_ops, const gd_t& gd_d,
+    size_t siz_icmp, size_t siz_iz,
+    int ni1, int ni, int nk2,
+    const float* xi_x, const float* xi_z,
+    const float* zt_x, const float* zt_z,
+    const float* jac3d, const float* rho,
+    const fd_stage_ops_t& fd_ops, const rk_combine_t& comb,
     float* w_cur_d, float* w_rhs_d) {
-  float* Txx = w_cur_d + wav_d.Txx_pos;
-  float* Tzz = w_cur_d + wav_d.Tzz_pos;
-  float* Txz = w_cur_d + wav_d.Txz_pos;
-  float* hVx = w_rhs_d + wav_d.Vx_pos;
-  float* hVz = w_rhs_d + wav_d.Vz_pos;
-  float* xi_x = metric_d.xi_x;
-  float* xi_z = metric_d.xi_z;
-  float* zt_x = metric_d.zeta_x;
-  float* zt_z = metric_d.zeta_z;
-  float* jac3d = metric_d.jac;
-  float* slw3d = md_d.rho;
+  float* Txx = w_cur_d + 2 * siz_icmp;
+  float* Tzz = w_cur_d + 3 * siz_icmp;
+  float* Txz = w_cur_d + 4 * siz_icmp;
+  float* hVx = w_rhs_d + 0 * siz_icmp;
+  float* hVz = w_rhs_d + 1 * siz_icmp;
+  const float* slw3d = rho;
 
   const float* lfdx_coef = c_fdx_coef + fd_ops.fdx_coef_off;
   const float* lfdz_coef = c_fdz_coef + fd_ops.fdz_coef_off;
@@ -173,10 +169,6 @@ __device__ __forceinline__ void run_timg_elastic(
   float veczt[5] = {0.0};
   int n, iptr4vec;
 
-  int ni1 = gd_d.ni1;
-  int ni = gd_d.ni;
-  int nk2 = gd_d.nk2;
-  size_t siz_iz = gd_d.siz_iz;
   int fdx_len = fd_ops.fdx_len;
   int* lfdx_indx = fd_ops.fdx_indx;
   int fdz_len = fd_ops.fdz_len;
@@ -216,11 +208,11 @@ __device__ __forceinline__ void run_timg_elastic(
       M_FD_NOINDX(DzTz, veczt, fdz_len, lfdz_coef, n_fd);
       const float outVx = ( DxTx + DzTz ) * slwjac;
       hVx[iptr] = outVx;
-      if (fd_ops.comb.stage_kind >= 0 &&
-          (fd_ops.comb.source_mask[iptr] & 3) == 0) {
-        rk_combine_elem(fd_ops.comb, fd_ops.comb.pre + wav_d.Vx_pos,
-                        fd_ops.comb.tmp + wav_d.Vx_pos,
-                        fd_ops.comb.end + wav_d.Vx_pos, iptr, outVx);
+      if (comb.stage_kind >= 0 &&
+          (comb.source_mask[iptr] & 3) == 0) {
+        rk_combine_elem(comb, comb.pre + 0 * siz_icmp,
+                        comb.tmp + 0 * siz_icmp,
+                        comb.end + 0 * siz_icmp, iptr, outVx);
       }
 
       for (n = 0; n < fdx_len; n++) {
@@ -244,11 +236,11 @@ __device__ __forceinline__ void run_timg_elastic(
       M_FD_NOINDX(DzTz, veczt, fdz_len, lfdz_coef, n_fd);
       const float outVz = ( DxTx + DzTz ) * slwjac;
       hVz[iptr] = outVz;
-      if (fd_ops.comb.stage_kind >= 0 &&
-          (fd_ops.comb.source_mask[iptr] & 3) == 0) {
-        rk_combine_elem(fd_ops.comb, fd_ops.comb.pre + wav_d.Vz_pos,
-                        fd_ops.comb.tmp + wav_d.Vz_pos,
-                        fd_ops.comb.end + wav_d.Vz_pos, iptr, outVz);
+      if (comb.stage_kind >= 0 &&
+          (comb.source_mask[iptr] & 3) == 0) {
+        rk_combine_elem(comb, comb.pre + 1 * siz_icmp,
+                        comb.tmp + 1 * siz_icmp,
+                        comb.end + 1 * siz_icmp, iptr, outVz);
       }
     }
   }
@@ -256,18 +248,24 @@ __device__ __forceinline__ void run_timg_elastic(
 
 template <int MEDIUM>
 __device__ __forceinline__ void run_vlow(
-    const wav_t& wav_d, const gdcurv_metric_t& metric_d, const md_t& md_d,
-    const fd_stage_ops_t& fd_ops, const gd_t& gd_d,
+    size_t siz_icmp, size_t siz_iz,
+    int ni1, int ni, int nk2,
+    const float* xi_x, const float* xi_z,
+    const float* zt_x, const float* zt_z,
+    const float* rho, const float* md_a, const float* md_b,
+    const float* md_c, const float* md_d, const float* md_e,
+    const float* md_f,
+    const fd_stage_ops_t& fd_ops, const rk_combine_t& comb,
     float* w_cur_d, float* w_rhs_d, float* vecVx2Vz) {
   constexpr bool acoustic = Policy<MEDIUM>::acoustic;
-  float* Vx = w_cur_d + wav_d.Vx_pos;
-  float* Vz = w_cur_d + wav_d.Vz_pos;
-  float* hTxx = w_rhs_d + wav_d.Txx_pos;
+  float* Vx = w_cur_d + 0 * siz_icmp;
+  float* Vz = w_cur_d + 1 * siz_icmp;
+  float* hTxx = w_rhs_d + 2 * siz_icmp;
   float* hTzz = nullptr;
   float* hTxz = nullptr;
   if constexpr (!acoustic) {
-    hTzz = w_rhs_d + wav_d.Tzz_pos;
-    hTxz = w_rhs_d + wav_d.Txz_pos;
+    hTzz = w_rhs_d + 3 * siz_icmp;
+    hTxz = w_rhs_d + 4 * siz_icmp;
   }
   const float* lfdx_coef = c_fdx_coef + fd_ops.fdx_coef_off;
   int k;
@@ -280,10 +278,6 @@ __device__ __forceinline__ void run_vlow(
   size_t lfdz_shift[5] = {0};
   size_t ix = blockIdx.x * blockDim.x + threadIdx.x;
 
-  int ni1 = gd_d.ni1;
-  int ni = gd_d.ni;
-  int nk2 = gd_d.nk2;
-  size_t siz_iz = gd_d.siz_iz;
   int fdx_len = fd_ops.fdx_len;
   size_t* lfdx_shift = fd_ops.fdx_shift;
   int* fdz_len = fd_ops.fdz_len_all;
@@ -302,12 +296,12 @@ __device__ __forceinline__ void run_vlow(
     }
     if (ix < static_cast<size_t>(ni)) {
       size_t iptr = (ix + ni1) + k * siz_iz;
-      xix = metric_d.xi_x[iptr];
-      xiz = metric_d.xi_z[iptr];
-      ztx = metric_d.zeta_x[iptr];
-      ztz = metric_d.zeta_z[iptr];
+      xix = xi_x[iptr];
+      xiz = xi_z[iptr];
+      ztx = zt_x[iptr];
+      ztz = zt_z[iptr];
       MedVals mv;
-      Policy<MEDIUM>::load_medium(md_d, iptr, mv);
+      Policy<MEDIUM>::load_medium(rho, md_a, md_b, md_c, md_d, md_e, md_f, iptr, mv);
       M_FD_SHIFT(DxVx, Vx, iptr, fdx_len, lfdx_shift, lfdx_coef, n_fd);
       M_FD_SHIFT(DxVz, Vz, iptr, fdx_len, lfdx_shift, lfdx_coef, n_fd);
       if constexpr (acoustic) {
@@ -323,11 +317,11 @@ __device__ __forceinline__ void run_vlow(
           outTxx = hxx;
         }
         hTxx[iptr] = outTxx;
-        if (fd_ops.comb.stage_kind >= 0 &&
-          (fd_ops.comb.source_mask[iptr] & 3) == 0) {
-          rk_combine_elem(fd_ops.comb, fd_ops.comb.pre + wav_d.Txx_pos,
-                          fd_ops.comb.tmp + wav_d.Txx_pos,
-                          fd_ops.comb.end + wav_d.Txx_pos, iptr, outTxx);
+        if (comb.stage_kind >= 0 &&
+          (comb.source_mask[iptr] & 3) == 0) {
+          rk_combine_elem(comb, comb.pre + 2 * siz_icmp,
+                          comb.tmp + 2 * siz_icmp,
+                          comb.end + 2 * siz_icmp, iptr, outTxx);
         }
       } else {
         if (k == nk2) {
@@ -346,17 +340,17 @@ __device__ __forceinline__ void run_vlow(
         hTxx[iptr] = hxx;
         hTzz[iptr] = hzz;
         hTxz[iptr] = hxz;
-        if (fd_ops.comb.stage_kind >= 0 &&
-          (fd_ops.comb.source_mask[iptr] & 3) == 0) {
-          rk_combine_elem(fd_ops.comb, fd_ops.comb.pre + wav_d.Txx_pos,
-                          fd_ops.comb.tmp + wav_d.Txx_pos,
-                          fd_ops.comb.end + wav_d.Txx_pos, iptr, hxx);
-          rk_combine_elem(fd_ops.comb, fd_ops.comb.pre + wav_d.Tzz_pos,
-                          fd_ops.comb.tmp + wav_d.Tzz_pos,
-                          fd_ops.comb.end + wav_d.Tzz_pos, iptr, hzz);
-          rk_combine_elem(fd_ops.comb, fd_ops.comb.pre + wav_d.Txz_pos,
-                          fd_ops.comb.tmp + wav_d.Txz_pos,
-                          fd_ops.comb.end + wav_d.Txz_pos, iptr, hxz);
+        if (comb.stage_kind >= 0 &&
+          (comb.source_mask[iptr] & 3) == 0) {
+          rk_combine_elem(comb, comb.pre + 2 * siz_icmp,
+                          comb.tmp + 2 * siz_icmp,
+                          comb.end + 2 * siz_icmp, iptr, hxx);
+          rk_combine_elem(comb, comb.pre + 3 * siz_icmp,
+                          comb.tmp + 3 * siz_icmp,
+                          comb.end + 3 * siz_icmp, iptr, hzz);
+          rk_combine_elem(comb, comb.pre + 4 * siz_icmp,
+                          comb.tmp + 4 * siz_icmp,
+                          comb.end + 4 * siz_icmp, iptr, hxz);
         }
       }
     }
@@ -365,59 +359,67 @@ __device__ __forceinline__ void run_vlow(
 
 template <int MEDIUM>
 __device__ __forceinline__ void run_source(
-    const wav_t& wav_d, const gdcurv_metric_t& metric_d, const md_t& md_d,
-    float* w_rhs_d, const src_t& src_d, size_t source_thread) {
+    size_t siz_icmp, const float* jac3d, const float* rho,
+    float* w_rhs_d,
+    int src_total_number, int src_max_nt, int src_max_stage,
+    int src_max_ext, int src_it, int src_istage,
+    int src_force_actived, int src_moment_actived,
+    const int* src_it_begin, const int* src_it_end,
+    const int* src_ext_num, const int* src_ext_indx,
+    const float* src_ext_coef,
+    const float* src_Fx, const float* src_Fz,
+    const float* src_Mxx, const float* src_Mzz, const float* src_Mxz,
+    size_t source_thread) {
   constexpr bool acoustic = Policy<MEDIUM>::acoustic;
-  float* hVx = w_rhs_d + wav_d.Vx_pos;
-  float* hVz = w_rhs_d + wav_d.Vz_pos;
-  float* hTxx = w_rhs_d + wav_d.Txx_pos;
+  float* hVx = w_rhs_d + 0 * siz_icmp;
+  float* hVz = w_rhs_d + 1 * siz_icmp;
+  float* hTxx = w_rhs_d + 2 * siz_icmp;
   float* hTzz = nullptr;
   float* hTxz = nullptr;
   if constexpr (!acoustic) {
-    hTzz = w_rhs_d + wav_d.Tzz_pos;
-    hTxz = w_rhs_d + wav_d.Txz_pos;
+    hTzz = w_rhs_d + 3 * siz_icmp;
+    hTxz = w_rhs_d + 4 * siz_icmp;
   }
-  float* jac3d = metric_d.jac;
-  float* slw3d = md_d.rho;
-  int max_ext = src_d.max_ext;
+  const float* slw3d = rho;
+  int max_ext = src_max_ext;
   float fx, fz;
   float Mxx, Mzz, Mxz;
-  int it = src_d.it;
-  int istage = src_d.istage;
+  int it = src_it;
+  int istage = src_istage;
   size_t ix = source_thread;
-  if (ix < static_cast<size_t>(src_d.total_number)) {
-    int it_start = src_d.it_begin[ix];
-    int it_end = src_d.it_end[ix];
+  if (ix < static_cast<size_t>(src_total_number)) {
+    int it_start = src_it_begin[ix];
+    int it_end = src_it_end[ix];
     if (it >= it_start && it <= it_end) {
-      int* ptr_ext_indx = src_d.ext_indx + ix * max_ext;
-      float* ptr_ext_coef = src_d.ext_coef + ix * max_ext;
+      const int* ptr_ext_indx = src_ext_indx + ix * max_ext;
+      const float* ptr_ext_coef = src_ext_coef + ix * max_ext;
       int it_to_it_start = it - it_start;
-      int iptr_cur_stage = ix * src_d.max_nt * src_d.max_stage
-                         + it_to_it_start * src_d.max_stage
+      int iptr_cur_stage = ix * src_max_nt * src_max_stage
+                         + it_to_it_start * src_max_stage
                          + istage;
-      if (src_d.force_actived == 1) {
-        fx = src_d.Fx[iptr_cur_stage];
-        fz = src_d.Fz[iptr_cur_stage];
+      if (src_force_actived == 1) {
+        fx = src_Fx[iptr_cur_stage];
+        fz = src_Fz[iptr_cur_stage];
       }
-      if (src_d.moment_actived == 1) {
-        Mxx = src_d.Mxx[iptr_cur_stage];
+      if (src_moment_actived == 1) {
+        Mxx = src_Mxx[iptr_cur_stage];
         if constexpr (acoustic) {
           Mzz = 0.0f;
           Mxz = 0.0f;
         } else {
-          Mzz = src_d.Mzz[iptr_cur_stage];
-          Mxz = src_d.Mxz[iptr_cur_stage];
+          Mzz = src_Mzz[iptr_cur_stage];
+          Mxz = src_Mxz[iptr_cur_stage];
         }
       }
-      for (int i_ext = 0; i_ext < src_d.ext_num[ix]; i_ext++) {
+      for (int i_ext = 0; i_ext < src_ext_num[ix]; i_ext++) {
         int iptr = ptr_ext_indx[i_ext];
         float coef = ptr_ext_coef[i_ext];
-        if (src_d.force_actived == 1) {
+        if (src_force_actived == 1) {
           float V = coef * slw3d[iptr] / jac3d[iptr];
           atomicAdd(&hVx[iptr], fx * V);
           atomicAdd(&hVz[iptr], fz * V);
         }
-        if (src_d.moment_actived == 1) {
+        if (src_moment_actived == 1) {
           float rjac = coef / jac3d[iptr];
           atomicAdd(&hTxx[iptr], -Mxx * rjac);
           if constexpr (!acoustic) {
@@ -432,35 +434,57 @@ __device__ __forceinline__ void run_source(
 
 template <int MEDIUM>
 __global__ void boundary_post_kernel(
-    float* w_cur_d, float* w_rhs_d, wav_t wav_d,
-    gdcurv_metric_t metric_d, md_t md_d, fd_stage_ops_t fd_ops,
-    gd_t gd_d, src_t src_d, float* vecVx2Vz, int top_free,
-    int free_blocks) {
+    float* w_cur_d, float* w_rhs_d,
+    size_t siz_icmp, size_t siz_iz,
+    int ni1, int ni, int nk2,
+    const float* xi_x, const float* xi_z,
+    const float* zt_x, const float* zt_z,
+    const float* jac3d,
+    const float* rho, const float* md_a, const float* md_b,
+    const float* md_c, const float* md_d, const float* md_e,
+    const float* md_f,
+    fd_stage_ops_t fd_ops, rk_combine_t comb,
+    float* vecVx2Vz, int top_free, int free_blocks,
+    int src_total_number, int src_max_nt, int src_max_stage,
+    int src_max_ext, int src_it, int src_istage,
+    int src_force_actived, int src_moment_actived,
+    const int* src_it_begin, const int* src_it_end,
+    const int* src_ext_num, const int* src_ext_indx,
+    const float* src_ext_coef,
+    const float* src_Fx, const float* src_Fz,
+    const float* src_Mxx, const float* src_Mzz, const float* src_Mxz) {
   if (blockIdx.x < static_cast<unsigned int>(free_blocks)) {
     if (!top_free) return;
     if constexpr (!Policy<MEDIUM>::acoustic) {
-      run_timg_elastic<MEDIUM>(wav_d, metric_d, md_d, fd_ops, gd_d,
-                               w_cur_d, w_rhs_d);
+      run_timg_elastic<MEDIUM>(
+          siz_icmp, siz_iz, ni1, ni, nk2,
+          xi_x, xi_z, zt_x, zt_z, jac3d, rho, fd_ops, comb,
+          w_cur_d, w_rhs_d);
     }
-    run_vlow<MEDIUM>(wav_d, metric_d, md_d, fd_ops, gd_d,
-                     w_cur_d, w_rhs_d, vecVx2Vz);
+    run_vlow<MEDIUM>(
+        siz_icmp, siz_iz, ni1, ni, nk2,
+        xi_x, xi_z, zt_x, zt_z,
+        rho, md_a, md_b, md_c, md_d, md_e, md_f,
+        fd_ops, comb, w_cur_d, w_rhs_d, vecVx2Vz);
   } else {
     size_t source_thread =
         (static_cast<size_t>(blockIdx.x) - free_blocks) * blockDim.x +
         threadIdx.x;
-    run_source<MEDIUM>(wav_d, metric_d, md_d, w_rhs_d, src_d, source_thread);
+    run_source<MEDIUM>(
+        siz_icmp, jac3d, rho, w_rhs_d,
+        src_total_number, src_max_nt, src_max_stage, src_max_ext,
+        src_it, src_istage, src_force_actived, src_moment_actived,
+        src_it_begin, src_it_end, src_ext_num, src_ext_indx,
+        src_ext_coef, src_Fx, src_Fz, src_Mxx, src_Mzz, src_Mxz,
+        source_thread);
   }
 }
 
 __global__ void boundary_acoustic_timg_kernel(
-    float* w_cur_d, wav_t wav_d, gd_t gd_d) {
-  float* P = w_cur_d + wav_d.Txx_pos;
+    float* w_cur_d, size_t siz_icmp,
+    int ni1, int ni, int nk2, int nz, size_t siz_iz) {
+  float* P = w_cur_d + 2 * siz_icmp;
   size_t ix = blockIdx.x * blockDim.x + threadIdx.x;
-  int ni1 = gd_d.ni1;
-  int ni = gd_d.ni;
-  int nk2 = gd_d.nk2;
-  int nz = gd_d.nz;
-  size_t siz_iz = gd_d.siz_iz;
   for (int k = nk2; k < nz; k++) {
     if (ix < static_cast<size_t>(ni)) {
       size_t iptr = (ix + ni1) + k * siz_iz;
@@ -474,59 +498,35 @@ __global__ void boundary_acoustic_timg_kernel(
   }
 }
 
-struct PmlFaceDesc {
-  int idim, iside;
-  int abs_ni1, abs_ni2, abs_nk1, abs_nk2;
-  int abs_ni, abs_nk;
-  int grid_x, grid_y;
-  int block_start;
-  float* A;
-  float* B;
-  float* D;
-  float* aux_cur;
-  float* aux_rhs;
-  size_t Vx_pos;
-  size_t Vz_pos;
-  size_t Txx_pos;
-  size_t Tzz_pos;
-  size_t Txz_pos;
-  size_t layer_offset;
-};
-
-struct PmlLaunchDesc {
-  PmlFaceDesc faces[4];
-  int nfaces;
-  int total_blocks;
-};
-
 template <int MEDIUM>
 __device__ __forceinline__ void apply_pml_face_point(
     const PmlFaceDesc& fd, size_t ix, size_t iz,
-    float* w_cur_d, float* w_rhs_d, const wav_t& wav_d,
-    const gdcurv_metric_t& metric_d, const md_t& md_d,
-    const fd_stage_ops_t& fd_ops, size_t siz_iz,
+    float* w_cur_d, float* w_rhs_d,
+    size_t siz_icmp, size_t siz_iz,
+    const float* xi_x, const float* xi_z,
+    const float* zt_x, const float* zt_z,
+    const float* rho, const float* md_a, const float* md_b,
+    const float* md_c, const float* md_d, const float* md_e,
+    const float* md_f,
+    const fd_stage_ops_t& fd_ops, const rk_combine_t& comb,
     float* vecVx2Vz, int top_free, int nk2) {
   constexpr bool acoustic = Policy<MEDIUM>::acoustic;
-  float* Vx = w_cur_d + wav_d.Vx_pos;
-  float* Vz = w_cur_d + wav_d.Vz_pos;
-  float* Txx = w_cur_d + wav_d.Txx_pos;
+  float* Vx = w_cur_d + 0 * siz_icmp;
+  float* Vz = w_cur_d + 1 * siz_icmp;
+  float* Txx = w_cur_d + 2 * siz_icmp;
   float* Tzz = nullptr;
   float* Txz = nullptr;
-  float* hVx = w_rhs_d + wav_d.Vx_pos;
-  float* hVz = w_rhs_d + wav_d.Vz_pos;
-  float* hTxx = w_rhs_d + wav_d.Txx_pos;
+  float* hVx = w_rhs_d + 0 * siz_icmp;
+  float* hVz = w_rhs_d + 1 * siz_icmp;
+  float* hTxx = w_rhs_d + 2 * siz_icmp;
   float* hTzz = nullptr;
   float* hTxz = nullptr;
   if constexpr (!acoustic) {
-    Tzz = w_cur_d + wav_d.Tzz_pos;
-    Txz = w_cur_d + wav_d.Txz_pos;
-    hTzz = w_rhs_d + wav_d.Tzz_pos;
-    hTxz = w_rhs_d + wav_d.Txz_pos;
+    Tzz = w_cur_d + 3 * siz_icmp;
+    Txz = w_cur_d + 4 * siz_icmp;
+    hTzz = w_rhs_d + 3 * siz_icmp;
+    hTxz = w_rhs_d + 4 * siz_icmp;
   }
-  float* xi_x = metric_d.xi_x;
-  float* xi_z = metric_d.xi_z;
-  float* zt_x = metric_d.zeta_x;
-  float* zt_z = metric_d.zeta_z;
   const float* lfdx_coef = c_fdx_coef + fd_ops.fdx_coef_off;
   const float* lfdz_coef = c_fdz_coef + fd_ops.fdz_coef_off;
   int fdx_len = fd_ops.fdx_len;
@@ -567,7 +567,7 @@ __device__ __forceinline__ void apply_pml_face_point(
     xix = xi_x[iptr];
     xiz = xi_z[iptr];
     MedVals mv;
-    Policy<MEDIUM>::load_medium(md_d, iptr, mv);
+    Policy<MEDIUM>::load_medium(rho, md_a, md_b, md_c, md_d, md_e, md_f, iptr, mv);
     float DxVx, DxVz;
     M_FD_SHIFT(DxVx, Vx, iptr, fdx_len, lfdx_shift, lfdx_coef, n_fd);
     M_FD_SHIFT(DxVz, Vz, iptr, fdx_len, lfdx_shift, lfdx_coef, n_fd);
@@ -630,7 +630,7 @@ __device__ __forceinline__ void apply_pml_face_point(
     ztx = zt_x[iptr];
     ztz = zt_z[iptr];
     MedVals mv;
-    Policy<MEDIUM>::load_medium(md_d, iptr, mv);
+    Policy<MEDIUM>::load_medium(rho, md_a, md_b, md_c, md_d, md_e, md_f, iptr, mv);
     float DzVx, DzVz;
     M_FD_SHIFT(DzVx, Vx, iptr, fdz_len, lfdz_shift, lfdz_coef, n_fd);
     M_FD_SHIFT(DzVz, Vz, iptr, fdz_len, lfdz_shift, lfdz_coef, n_fd);
@@ -667,8 +667,7 @@ __device__ __forceinline__ void apply_pml_face_point(
     }
   }
 
-  if (fd_ops.comb.stage_kind >= 0) {
-    const rk_combine_t& comb = fd_ops.comb;
+  if (comb.stage_kind >= 0) {
     const float* pre_aux = comb.pre + fd.layer_offset;
     float* tmp_aux = comb.tmp + fd.layer_offset;
     float* end_aux = comb.end + fd.layer_offset;
@@ -689,9 +688,15 @@ __device__ __forceinline__ void apply_pml_face_point(
 
 template <int MEDIUM>
 __global__ void boundary_pml_kernel(
-    float* w_cur_d, float* w_rhs_d, wav_t wav_d,
-    gdcurv_metric_t metric_d, md_t md_d, fd_stage_ops_t fd_ops,
-    gd_t gd_d, PmlLaunchDesc pml, float* vecVx2Vz, int top_free, int nk2) {
+    float* w_cur_d, float* w_rhs_d,
+    size_t siz_icmp, size_t siz_iz,
+    const float* xi_x, const float* xi_z,
+    const float* zt_x, const float* zt_z,
+    const float* rho, const float* md_a, const float* md_b,
+    const float* md_c, const float* md_d, const float* md_e,
+    const float* md_f,
+    fd_stage_ops_t fd_ops, rk_combine_t comb,
+    PmlLaunchDesc pml, float* vecVx2Vz, int top_free, int nk2) {
   int bid = blockIdx.x;
   int f = 0;
   while (f < pml.nfaces &&
@@ -722,7 +727,6 @@ __global__ void boundary_pml_kernel(
       return;
     }
   }
-  size_t siz_iz = gd_d.siz_iz;
   for (int g = 0; g < pml.nfaces; ++g) {
     const PmlFaceDesc& e = pml.faces[g];
     if (ai >= e.abs_ni1 && ai <= e.abs_ni2 &&
@@ -730,35 +734,36 @@ __global__ void boundary_pml_kernel(
       size_t lx = static_cast<size_t>(ai - e.abs_ni1);
       size_t lz = static_cast<size_t>(ak - e.abs_nk1);
       apply_pml_face_point<MEDIUM>(
-          e, lx, lz, w_cur_d, w_rhs_d, wav_d, metric_d, md_d, fd_ops,
-          siz_iz, vecVx2Vz, top_free, nk2);
+          e, lx, lz, w_cur_d, w_rhs_d, siz_icmp, siz_iz,
+          xi_x, xi_z, zt_x, zt_z,
+          rho, md_a, md_b, md_c, md_d, md_e, md_f,
+          fd_ops, comb, vecVx2Vz, top_free, nk2);
     }
   }
-  const rk_combine_t& comb = fd_ops.comb;
   if (comb.stage_kind >= 0) {
     size_t iptr = static_cast<size_t>(ai) +
                   static_cast<size_t>(ak) * siz_iz;
     if ((comb.source_mask[iptr] & 1) == 0) {
-      const float* hVx = w_rhs_d + wav_d.Vx_pos;
-      const float* hVz = w_rhs_d + wav_d.Vz_pos;
-      const float* hTxx = w_rhs_d + wav_d.Txx_pos;
-      rk_combine_elem(comb, comb.pre + wav_d.Vx_pos,
-                      comb.tmp + wav_d.Vx_pos, comb.end + wav_d.Vx_pos,
+      const float* hVx = w_rhs_d + 0 * siz_icmp;
+      const float* hVz = w_rhs_d + 1 * siz_icmp;
+      const float* hTxx = w_rhs_d + 2 * siz_icmp;
+      rk_combine_elem(comb, comb.pre + 0 * siz_icmp,
+                      comb.tmp + 0 * siz_icmp, comb.end + 0 * siz_icmp,
                       iptr, hVx[iptr]);
-      rk_combine_elem(comb, comb.pre + wav_d.Vz_pos,
-                      comb.tmp + wav_d.Vz_pos, comb.end + wav_d.Vz_pos,
+      rk_combine_elem(comb, comb.pre + 1 * siz_icmp,
+                      comb.tmp + 1 * siz_icmp, comb.end + 1 * siz_icmp,
                       iptr, hVz[iptr]);
-      rk_combine_elem(comb, comb.pre + wav_d.Txx_pos,
-                      comb.tmp + wav_d.Txx_pos, comb.end + wav_d.Txx_pos,
+      rk_combine_elem(comb, comb.pre + 2 * siz_icmp,
+                      comb.tmp + 2 * siz_icmp, comb.end + 2 * siz_icmp,
                       iptr, hTxx[iptr]);
       if constexpr (!Policy<MEDIUM>::acoustic) {
-        const float* hTzz = w_rhs_d + wav_d.Tzz_pos;
-        const float* hTxz = w_rhs_d + wav_d.Txz_pos;
-        rk_combine_elem(comb, comb.pre + wav_d.Tzz_pos,
-                        comb.tmp + wav_d.Tzz_pos, comb.end + wav_d.Tzz_pos,
+        const float* hTzz = w_rhs_d + 3 * siz_icmp;
+        const float* hTxz = w_rhs_d + 4 * siz_icmp;
+        rk_combine_elem(comb, comb.pre + 3 * siz_icmp,
+                        comb.tmp + 3 * siz_icmp, comb.end + 3 * siz_icmp,
                         iptr, hTzz[iptr]);
-        rk_combine_elem(comb, comb.pre + wav_d.Txz_pos,
-                        comb.tmp + wav_d.Txz_pos, comb.end + wav_d.Txz_pos,
+        rk_combine_elem(comb, comb.pre + 4 * siz_icmp,
+                        comb.tmp + 4 * siz_icmp, comb.end + 4 * siz_icmp,
                         iptr, hTxz[iptr]);
       }
     }
@@ -767,141 +772,126 @@ __global__ void boundary_pml_kernel(
 
 template <int MEDIUM>
 __global__ void boundary_source_combine_kernel(
-    float* w_rhs_d, wav_t wav_d, rk_combine_t comb) {
+    float* w_rhs_d, size_t siz_icmp, rk_combine_t comb) {
   int idx = blockIdx.x * blockDim.x + threadIdx.x;
   if (idx >= comb.source_combine_count) return;
   size_t iptr = static_cast<size_t>(comb.source_combine_index[idx]);
-  const float* hVx = w_rhs_d + wav_d.Vx_pos;
-  const float* hVz = w_rhs_d + wav_d.Vz_pos;
-  const float* hTxx = w_rhs_d + wav_d.Txx_pos;
-  rk_combine_elem(comb, comb.pre + wav_d.Vx_pos,
-                  comb.tmp + wav_d.Vx_pos, comb.end + wav_d.Vx_pos,
+  const float* hVx = w_rhs_d + 0 * siz_icmp;
+  const float* hVz = w_rhs_d + 1 * siz_icmp;
+  const float* hTxx = w_rhs_d + 2 * siz_icmp;
+  rk_combine_elem(comb, comb.pre + 0 * siz_icmp,
+                  comb.tmp + 0 * siz_icmp, comb.end + 0 * siz_icmp,
                   iptr, hVx[iptr]);
-  rk_combine_elem(comb, comb.pre + wav_d.Vz_pos,
-                  comb.tmp + wav_d.Vz_pos, comb.end + wav_d.Vz_pos,
+  rk_combine_elem(comb, comb.pre + 1 * siz_icmp,
+                  comb.tmp + 1 * siz_icmp, comb.end + 1 * siz_icmp,
                   iptr, hVz[iptr]);
-  rk_combine_elem(comb, comb.pre + wav_d.Txx_pos,
-                  comb.tmp + wav_d.Txx_pos, comb.end + wav_d.Txx_pos,
+  rk_combine_elem(comb, comb.pre + 2 * siz_icmp,
+                  comb.tmp + 2 * siz_icmp, comb.end + 2 * siz_icmp,
                   iptr, hTxx[iptr]);
   if constexpr (!Policy<MEDIUM>::acoustic) {
-    const float* hTzz = w_rhs_d + wav_d.Tzz_pos;
-    const float* hTxz = w_rhs_d + wav_d.Txz_pos;
-    rk_combine_elem(comb, comb.pre + wav_d.Tzz_pos,
-                    comb.tmp + wav_d.Tzz_pos, comb.end + wav_d.Tzz_pos,
+    const float* hTzz = w_rhs_d + 3 * siz_icmp;
+    const float* hTxz = w_rhs_d + 4 * siz_icmp;
+    rk_combine_elem(comb, comb.pre + 3 * siz_icmp,
+                    comb.tmp + 3 * siz_icmp, comb.end + 3 * siz_icmp,
                     iptr, hTzz[iptr]);
-    rk_combine_elem(comb, comb.pre + wav_d.Txz_pos,
-                    comb.tmp + wav_d.Txz_pos, comb.end + wav_d.Txz_pos,
+    rk_combine_elem(comb, comb.pre + 4 * siz_icmp,
+                    comb.tmp + 4 * siz_icmp, comb.end + 4 * siz_icmp,
                     iptr, hTxz[iptr]);
   }
 }
 
 template <int MEDIUM>
-void launch_pre_inner(float* w_cur_d, wav_t wav_d, gd_t gd_d,
-                      bdry_t bdry_d) {
+void launch_pre_inner(float* w_cur_d, size_t siz_icmp,
+                      int ni1, int ni, int nk2, int nz, size_t siz_iz,
+                      int top_free) {
   if constexpr (Policy<MEDIUM>::acoustic) {
-    if (bdry_d.is_sides_free[CONST_NDIM - 1][1] != 1) return;
+    if (!top_free) return;
     dim3 block(64);
     dim3 grid;
-    grid.x = (gd_d.ni + block.x - 1) / block.x;
-    boundary_acoustic_timg_kernel<<<grid, block>>>(w_cur_d, wav_d, gd_d);
+    grid.x = (ni + block.x - 1) / block.x;
+    boundary_acoustic_timg_kernel<<<grid, block>>>(
+        w_cur_d, siz_icmp, ni1, ni, nk2, nz, siz_iz);
   }
 }
 
 template <int MEDIUM>
-void launch_post_inner(float* w_cur_d, float* w_rhs_d, wav_t wav_d,
-                       fd_stage_ops_t fd_ops, gd_t gd_d,
-                       gdcurv_metric_t metric_d, md_t md_d,
-                       bdry_t bdry_d, src_t src_d) {
-  const int top_free = (bdry_d.is_sides_free[CONST_NDIM - 1][1] == 1) ? 1 : 0;
+void launch_post_inner(
+    float* w_cur_d, float* w_rhs_d,
+    size_t siz_icmp, size_t siz_iz, int ncmp,
+    int ni1, int ni, int nk1, int nk2, int nx, int nz,
+    const float* xi_x, const float* xi_z,
+    const float* zt_x, const float* zt_z,
+    const float* jac3d,
+    const float* md_rho, const float* md_a, const float* md_b,
+    const float* md_c, const float* md_d, const float* md_e,
+    const float* md_f,
+    fd_stage_ops_t fd_ops, rk_combine_t comb,
+    int top_free,
+    float* vecVx2Vz, PmlLaunchDesc pml,
+    int src_total_number, int src_max_nt, int src_max_stage,
+    int src_max_ext, int src_it, int src_istage,
+    int src_force_actived, int src_moment_actived,
+    const int* src_it_begin, const int* src_it_end,
+    const int* src_ext_num, const int* src_ext_indx,
+    const float* src_ext_coef,
+    const float* src_Fx, const float* src_Fz, const float* src_Mxx,
+    const float* src_Mzz, const float* src_Mxz) {
+  (void)ncmp;
+  (void)nk1;
+  (void)nx;
+  (void)nz;
   dim3 block(64);
   int free_blocks = 0;
   if (top_free) {
-    free_blocks = (gd_d.ni + block.x - 1) / block.x;
+    free_blocks = (ni + block.x - 1) / block.x;
   }
   int src_blocks = 0;
-  if (src_d.total_number > 0) {
-    src_blocks = (src_d.total_number + block.x - 1) / block.x;
+  if (src_total_number > 0) {
+    src_blocks = (src_total_number + block.x - 1) / block.x;
   }
   if (free_blocks + src_blocks > 0) {
     dim3 grid(free_blocks + src_blocks);
     boundary_post_kernel<MEDIUM><<<grid, block>>>(
-        w_cur_d, w_rhs_d, wav_d, metric_d, md_d, fd_ops, gd_d, src_d,
-        bdry_d.vecVx2Vz2, top_free, free_blocks);
+        w_cur_d, w_rhs_d, siz_icmp, siz_iz, ni1, ni, nk2,
+        xi_x, xi_z, zt_x, zt_z, jac3d,
+        md_rho, md_a, md_b, md_c, md_d, md_e, md_f,
+        fd_ops, comb, vecVx2Vz, top_free, free_blocks,
+        src_total_number, src_max_nt, src_max_stage, src_max_ext,
+        src_it, src_istage, src_force_actived, src_moment_actived,
+        src_it_begin, src_it_end, src_ext_num, src_ext_indx,
+        src_ext_coef, src_Fx, src_Fz, src_Mxx, src_Mzz, src_Mxz);
   }
 
-  if (bdry_d.is_enable_pml == 1) {
-    PmlLaunchDesc pml{};
-    pml.nfaces = 0;
-    pml.total_blocks = 0;
-    const int pml_bx = 16;
-    const int pml_by = 16;
-    for (int idim = 0; idim < CONST_NDIM; idim++) {
-      for (int iside = 0; iside < 2; iside++) {
-        if (bdry_d.is_sides_pml[idim][iside] != 1) continue;
-        PmlFaceDesc& f = pml.faces[pml.nfaces++];
-        const bdrypml_auxvar_t& av = bdry_d.auxvar[idim][iside];
-        f.idim = idim;
-        f.iside = iside;
-        f.abs_ni1 = bdry_d.ni1[idim][iside];
-        f.abs_ni2 = bdry_d.ni2[idim][iside];
-        f.abs_nk1 = bdry_d.nk1[idim][iside];
-        f.abs_nk2 = bdry_d.nk2[idim][iside];
-        f.abs_ni = f.abs_ni2 - f.abs_ni1 + 1;
-        f.abs_nk = f.abs_nk2 - f.abs_nk1 + 1;
-        f.grid_x = (f.abs_ni + pml_bx - 1) / pml_bx;
-        f.grid_y = (f.abs_nk + pml_by - 1) / pml_by;
-        f.block_start = pml.total_blocks;
-        pml.total_blocks += f.grid_x * f.grid_y;
-        f.A = bdry_d.A[idim][iside];
-        f.B = bdry_d.B[idim][iside];
-        f.D = bdry_d.D[idim][iside];
-        f.aux_cur = av.cur;
-        f.aux_rhs = av.rhs;
-        f.Vx_pos = av.Vx_pos;
-        f.Vz_pos = av.Vz_pos;
-        f.Txx_pos = av.Txx_pos;
-        f.Tzz_pos = av.Tzz_pos;
-        f.Txz_pos = av.Txz_pos;
-        f.layer_offset = av.layer_offset;
-      }
-    }
-    if (pml.total_blocks > 0) {
-      dim3 pblock(pml_bx, pml_by);
-      dim3 pgrid(pml.total_blocks);
-      boundary_pml_kernel<MEDIUM><<<pgrid, pblock>>>(
-          w_cur_d, w_rhs_d, wav_d, metric_d, md_d, fd_ops, gd_d, pml,
-          bdry_d.vecVx2Vz2, top_free, gd_d.nk2);
-    }
+  if (pml.total_blocks > 0) {
+    dim3 pblock(16, 16);
+    dim3 pgrid(pml.total_blocks);
+    boundary_pml_kernel<MEDIUM><<<pgrid, pblock>>>(
+        w_cur_d, w_rhs_d, siz_icmp, siz_iz,
+        xi_x, xi_z, zt_x, zt_z,
+        md_rho, md_a, md_b, md_c, md_d, md_e, md_f,
+        fd_ops, comb, pml, vecVx2Vz, top_free, nk2);
   }
 
-  if (fd_ops.comb.stage_kind >= 0 &&
-      fd_ops.comb.source_combine_count > 0 &&
-      fd_ops.comb.source_combine_index != nullptr) {
+  if (comb.stage_kind >= 0 &&
+      comb.source_combine_count > 0 &&
+      comb.source_combine_index != nullptr) {
     dim3 sblock(256);
-    int n = fd_ops.comb.source_combine_count;
+    int n = comb.source_combine_count;
     dim3 sgrid((n + sblock.x - 1) / sblock.x);
     boundary_source_combine_kernel<MEDIUM><<<sgrid, sblock>>>(
-        w_rhs_d, wav_d, fd_ops.comb);
+        w_rhs_d, siz_icmp, comb);
   }
-}
-
-template <int MEDIUM>
-void dispatch_post_inner(float* w_cur_d, float* w_rhs_d, wav_t wav_d,
-                         fd_stage_ops_t fd_ops, gd_t gd_d,
-                         gdcurv_metric_t metric_d, md_t md_d,
-                         bdry_t bdry_d, src_t src_d) {
-  launch_post_inner<MEDIUM>(w_cur_d, w_rhs_d, wav_d, fd_ops, gd_d,
-                            metric_d, md_d, bdry_d, src_d);
 }
 
 } // namespace
 
-void sv_curv_col_boundary_pre_inner(int medium_type, float* w_cur_d,
-                                    wav_t wav_d, gd_t gd_d, bdry_t bdry_d) {
+void sv_curv_col_boundary_pre_inner(
+    int medium_type, float* w_cur_d, size_t siz_icmp,
+    int ni1, int ni, int nk2, int nz, size_t siz_iz, int top_free) {
   switch (medium_type) {
     case CONST_MEDIUM_ACOUSTIC_ISO:
-      launch_pre_inner<CONST_MEDIUM_ACOUSTIC_ISO>(w_cur_d, wav_d, gd_d,
-                                                  bdry_d);
+      launch_pre_inner<CONST_MEDIUM_ACOUSTIC_ISO>(
+          w_cur_d, siz_icmp, ni1, ni, nk2, nz, siz_iz, top_free);
       break;
     default:
       break;
@@ -909,29 +899,74 @@ void sv_curv_col_boundary_pre_inner(int medium_type, float* w_cur_d,
 }
 
 void sv_curv_col_boundary_post_inner(
-    int medium_type, float* w_cur_d, float* w_rhs_d, wav_t wav_d,
-    fd_stage_ops_t fd_ops, gd_t gd_d, gdcurv_metric_t metric_d,
-    md_t md_d, bdry_t bdry_d, src_t src_d) {
+    int medium_type, float* w_cur_d, float* w_rhs_d,
+    size_t siz_icmp, size_t siz_iz, int ncmp,
+    int ni1, int ni, int nk1, int nk2, int nx, int nz,
+    const float* xi_x, const float* xi_z,
+    const float* zeta_x, const float* zeta_z,
+    const float* jac3d,
+    const float* md_rho, const float* md_a, const float* md_b,
+    const float* md_c, const float* md_d, const float* md_e,
+    const float* md_f,
+    fd_stage_ops_t fd_ops, rk_combine_t comb,
+    int top_free,
+    float* vecVx2Vz, PmlLaunchDesc pml,
+    int src_total_number, int src_max_nt, int src_max_stage,
+    int src_max_ext, int src_it, int src_istage,
+    int src_force_actived, int src_moment_actived,
+    const int* src_it_begin, const int* src_it_end,
+    const int* src_ext_num, const int* src_ext_indx,
+    const float* src_ext_coef,
+    const float* src_Fx, const float* src_Fz, const float* src_Mxx,
+    const float* src_Mzz, const float* src_Mxz) {
   switch (medium_type) {
     case CONST_MEDIUM_ACOUSTIC_ISO:
-      dispatch_post_inner<CONST_MEDIUM_ACOUSTIC_ISO>(
-          w_cur_d, w_rhs_d, wav_d, fd_ops, gd_d, metric_d, md_d,
-          bdry_d, src_d);
+      launch_post_inner<CONST_MEDIUM_ACOUSTIC_ISO>(
+          w_cur_d, w_rhs_d, siz_icmp, siz_iz, ncmp,
+          ni1, ni, nk1, nk2, nx, nz,
+          xi_x, xi_z, zeta_x, zeta_z, jac3d,
+          md_rho, md_a, md_b, md_c, md_d, md_e, md_f,
+          fd_ops, comb, top_free, vecVx2Vz, pml,
+          src_total_number, src_max_nt, src_max_stage, src_max_ext,
+          src_it, src_istage, src_force_actived, src_moment_actived,
+          src_it_begin, src_it_end, src_ext_num, src_ext_indx,
+          src_ext_coef, src_Fx, src_Fz, src_Mxx, src_Mzz, src_Mxz);
       break;
     case CONST_MEDIUM_ELASTIC_ISO:
-      dispatch_post_inner<CONST_MEDIUM_ELASTIC_ISO>(
-          w_cur_d, w_rhs_d, wav_d, fd_ops, gd_d, metric_d, md_d,
-          bdry_d, src_d);
+      launch_post_inner<CONST_MEDIUM_ELASTIC_ISO>(
+          w_cur_d, w_rhs_d, siz_icmp, siz_iz, ncmp,
+          ni1, ni, nk1, nk2, nx, nz,
+          xi_x, xi_z, zeta_x, zeta_z, jac3d,
+          md_rho, md_a, md_b, md_c, md_d, md_e, md_f,
+          fd_ops, comb, top_free, vecVx2Vz, pml,
+          src_total_number, src_max_nt, src_max_stage, src_max_ext,
+          src_it, src_istage, src_force_actived, src_moment_actived,
+          src_it_begin, src_it_end, src_ext_num, src_ext_indx,
+          src_ext_coef, src_Fx, src_Fz, src_Mxx, src_Mzz, src_Mxz);
       break;
     case CONST_MEDIUM_ELASTIC_VTI:
-      dispatch_post_inner<CONST_MEDIUM_ELASTIC_VTI>(
-          w_cur_d, w_rhs_d, wav_d, fd_ops, gd_d, metric_d, md_d,
-          bdry_d, src_d);
+      launch_post_inner<CONST_MEDIUM_ELASTIC_VTI>(
+          w_cur_d, w_rhs_d, siz_icmp, siz_iz, ncmp,
+          ni1, ni, nk1, nk2, nx, nz,
+          xi_x, xi_z, zeta_x, zeta_z, jac3d,
+          md_rho, md_a, md_b, md_c, md_d, md_e, md_f,
+          fd_ops, comb, top_free, vecVx2Vz, pml,
+          src_total_number, src_max_nt, src_max_stage, src_max_ext,
+          src_it, src_istage, src_force_actived, src_moment_actived,
+          src_it_begin, src_it_end, src_ext_num, src_ext_indx,
+          src_ext_coef, src_Fx, src_Fz, src_Mxx, src_Mzz, src_Mxz);
       break;
     case CONST_MEDIUM_ELASTIC_ANISO:
-      dispatch_post_inner<CONST_MEDIUM_ELASTIC_ANISO>(
-          w_cur_d, w_rhs_d, wav_d, fd_ops, gd_d, metric_d, md_d,
-          bdry_d, src_d);
+      launch_post_inner<CONST_MEDIUM_ELASTIC_ANISO>(
+          w_cur_d, w_rhs_d, siz_icmp, siz_iz, ncmp,
+          ni1, ni, nk1, nk2, nx, nz,
+          xi_x, xi_z, zeta_x, zeta_z, jac3d,
+          md_rho, md_a, md_b, md_c, md_d, md_e, md_f,
+          fd_ops, comb, top_free, vecVx2Vz, pml,
+          src_total_number, src_max_nt, src_max_stage, src_max_ext,
+          src_it, src_istage, src_force_actived, src_moment_actived,
+          src_it_begin, src_it_end, src_ext_num, src_ext_indx,
+          src_ext_coef, src_Fx, src_Fz, src_Mxx, src_Mzz, src_Mxz);
       break;
     default:
       break;

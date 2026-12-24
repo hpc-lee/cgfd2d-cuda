@@ -1,22 +1,192 @@
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
 
+#include <cstdint>
 #include <memory>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
-#include "converters.hpp"
+#include "simulation.hpp"
+#include "torch_tensor.hpp"
 
 using namespace cgfd2d;
 using namespace cgfd2d::bindings;
 
 namespace {
-std::unordered_map<const Simulation*, py::object>& debug_wave_views() {
-  static auto* views = new std::unordered_map<const Simulation*, py::object>();
-  return *views;
+
+py::list local_line_slots(const std::vector<std::vector<LocalLineSample>>&
+                              samples,
+                          size_t index) {
+  py::list slots;
+  if (index < samples.size()) {
+    for (const auto& sample : samples[index]) {
+      slots.append(sample.slot);
+    }
+  }
+  return slots;
 }
+
+py::dict simulation_metadata_to_dict(const Simulation& sim) {
+  py::dict out;
+  out["steps"] = sim.steps();
+  out["ncmp"] = sim.ncmp();
+  out["medium_type"] = sim.medium_type();
+  out["visco_type"] = sim.visco_type();
+  out["is_acoustic"] = sim.is_acoustic();
+  out["cmp_names"] = sim.cmp_names();
+
+  py::list recv_list;
+  for (const auto& r : sim.receivers()) {
+    py::dict d;
+    d["name"] = r.name;
+    d["x"] = r.x;
+    d["z"] = r.z;
+    d["di"] = r.di;
+    d["dk"] = r.dk;
+    d["i"] = r.i;
+    d["k"] = r.k;
+    d["owned"] = r.owned;
+    d["lam0"] = r.lam0;
+    d["mu0"] = r.mu0;
+    recv_list.append(d);
+  }
+  out["receivers"] = recv_list;
+
+  py::list line_list;
+  const auto& local_line_samples = sim.local_line_samples();
+  for (size_t i = 0; i < sim.lines().size(); i++) {
+    const auto& l = sim.lines()[i];
+    py::dict d;
+    d["name"] = l.name;
+    d["seq"] = l.seq;
+    d["nr"] = l.nr;
+    d["recv_seq"] = l.recv_seq;
+    d["recv_x"] = l.recv_x;
+    d["recv_z"] = l.recv_z;
+    d["local_slots"] = local_line_slots(local_line_samples, i);
+    line_list.append(d);
+  }
+  out["lines"] = line_list;
+
+  py::list snap_list;
+  for (const auto& s : sim.snapshots()) {
+    py::dict d;
+    d["name"] = s.name;
+    d["i1"] = s.i1;
+    d["k1"] = s.k1;
+    d["ni"] = s.ni;
+    d["nk"] = s.nk;
+    d["di"] = s.di;
+    d["dk"] = s.dk;
+    d["it1"] = s.it1;
+    d["dit"] = s.dit;
+    d["i1_to_glob"] = s.i1_to_glob;
+    d["k1_to_glob"] = s.k1_to_glob;
+    d["out_vel"] = s.out_vel;
+    d["out_stress"] = s.out_stress;
+    d["out_strain"] = s.out_strain;
+    d["is_acoustic"] = s.is_acoustic;
+    snap_list.append(d);
+  }
+  out["snapshots"] = snap_list;
+  return out;
 }
+
+py::dict simulation_chunk_to_dict(const Simulation& sim,
+                                  const SimulationChunk& chunk) {
+  py::dict out;
+  const py::ssize_t nsteps = static_cast<py::ssize_t>(chunk.nsteps);
+  const py::ssize_t ncmp = static_cast<py::ssize_t>(sim.ncmp());
+  out["start_step"] = chunk.start_step;
+  out["nsteps"] = chunk.nsteps;
+  out["times"] = vec_to_tensor(chunk.times, {nsteps});
+  out["receivers"] = vec_to_tensor(
+      chunk.receivers,
+      {static_cast<py::ssize_t>(chunk.receiver_count), ncmp, nsteps});
+  out["receiver_slots"] = sim.owned_receiver_indices();
+
+  py::list line_list;
+  py::list line_slot_list;
+  const auto& local_line_samples = sim.local_line_samples();
+  for (size_t ln = 0; ln < chunk.lines.size(); ln++) {
+    py::ssize_t lnr = static_cast<py::ssize_t>(chunk.line_nr[ln]);
+    line_list.append(vec_to_tensor(
+        chunk.lines[ln], {lnr, ncmp, nsteps}));
+    line_slot_list.append(local_line_slots(local_line_samples, ln));
+  }
+  out["lines"] = line_list;
+  out["line_slots"] = line_slot_list;
+
+  py::list snap_list;
+  for (const auto& sc : chunk.snapshots) {
+    const SnapshotInfo& info = sim.snapshots()[sc.index];
+    const LocalSnapBlock& lb = sim.local_snap_blocks()[sc.index];
+    py::dict d;
+    d["index"] = sc.index;
+    d["name"] = info.name;
+    d["local_active"] = lb.active;
+    d["local_i0"] = lb.out_i0;
+    d["local_k0"] = lb.out_k0;
+    d["local_ni"] = lb.lni;
+    d["local_nk"] = lb.lnk;
+    const py::ssize_t nframes =
+        static_cast<py::ssize_t>(sc.times.size());
+    d["times"] = vec_to_tensor(sc.times, {nframes});
+    std::vector<py::ssize_t> shape = {
+        nframes, static_cast<py::ssize_t>(sc.nk),
+        static_cast<py::ssize_t>(sc.ni)};
+    auto put_tensor = [&](const char* key, const std::vector<float>& data) {
+      d[py::str(key)] = vec_to_tensor(data, shape);
+    };
+    if (info.out_vel == 1) {
+      put_tensor("Vx", sc.Vx);
+      put_tensor("Vz", sc.Vz);
+    }
+    if (info.out_stress == 1) {
+      if (info.is_acoustic) {
+        put_tensor("Tii", sc.Tii);
+      } else {
+        put_tensor("Txx", sc.Txx);
+        put_tensor("Tzz", sc.Tzz);
+        put_tensor("Txz", sc.Txz);
+      }
+    }
+    if (info.out_strain == 1 && !info.is_acoustic) {
+      put_tensor("Exx", sc.Exx);
+      put_tensor("Ezz", sc.Ezz);
+      put_tensor("Exz", sc.Exz);
+    }
+    snap_list.append(d);
+  }
+  out["snapshots"] = snap_list;
+  return out;
+}
+
+float* device_float_ptr(const py::object& tensor, const std::string& name) {
+  if (!py::hasattr(tensor, "data_ptr") || !py::hasattr(tensor, "is_cuda")) {
+    throw std::runtime_error(name + " is not a torch tensor");
+  }
+  if (!tensor.attr("is_cuda").cast<bool>()) {
+    throw std::runtime_error(name + " is not on CUDA");
+  }
+  if (!tensor.attr("is_contiguous")().cast<bool>()) {
+    throw std::runtime_error(name + " is not contiguous");
+  }
+  const std::string dtype =
+      py::str(tensor.attr("dtype")).cast<std::string>();
+  if (dtype.find("float32") == std::string::npos) {
+    throw std::runtime_error(name + " has dtype " + dtype +
+                             ", expected torch.float32");
+  }
+  if (tensor.attr("numel")().cast<int64_t>() <= 0) {
+    throw std::runtime_error(name + " is empty");
+  }
+  return reinterpret_cast<float*>(
+      tensor.attr("data_ptr")().cast<uintptr_t>());
+}
+
+} // namespace
 
 PYBIND11_MODULE(_cuda, m) {
   m.doc() = "CUDA kernels for the cgfd2d curvilinear-grid elastic wave solver";
@@ -31,23 +201,21 @@ PYBIND11_MODULE(_cuda, m) {
   py::class_<Simulation>(m, "Simulation")
       .def(py::init([](const py::object& inputs, const py::object& medium,
                        const py::dict& params, const py::object& buffers_in) {
-             Grid g = read_grid(inputs);
-             Source src = parse_source_data(
-                 py::getattr(inputs, "source").cast<py::dict>());
-             SimulationParams p = parse_params(params);
-             p.fd = parse_fd_scheme(py::getattr(inputs, "fd"));
-             const int medium_kind = py::getattr(medium, "kind").cast<int>();
              if (buffers_in.is_none()) {
                throw std::runtime_error(
                    "device_buffers is required; allocate them in Python");
              }
-             py::dict buffers = buffers_in.cast<py::dict>();
-             DeviceBuffers dev =
-                 parse_device_buffers(buffers, g, medium_kind, src, p);
-             auto sim = std::make_unique<Simulation>(
-                 g, medium_kind, src, p, dev);
-             debug_wave_views()[sim.get()] = buffers["wave"];
-             return sim;
+             py::object setup_fn = py::module_::import(
+                 "cgfd2d.solver.device").attr("simulation_setup");
+             py::tuple setup =
+                 setup_fn(inputs, medium, params, buffers_in).cast<py::tuple>();
+             auto vi = setup[0].cast<std::vector<int64_t>>();
+             auto vf = setup[1].cast<std::vector<double>>();
+             auto ptrs = setup[2].cast<std::vector<uint64_t>>();
+             auto names = setup[3].cast<std::vector<std::string>>();
+             return std::make_unique<Simulation>(
+                 std::move(vi), std::move(vf), std::move(ptrs),
+                 std::move(names));
            }),
            py::arg("inputs"), py::arg("medium"), py::arg("params"),
            py::arg("device_buffers"),
@@ -57,6 +225,7 @@ PYBIND11_MODULE(_cuda, m) {
            [](const Simulation& s) {
              return simulation_metadata_to_dict(s);
            })
+      .def("fused_rk", &Simulation::fused_rk)
       .def("halo_plan",
            [](const Simulation& s) {
              const Grid& g = s.grid();
@@ -83,10 +252,10 @@ PYBIND11_MODULE(_cuda, m) {
            [](Simulation& s, const py::object& pre, const py::object& tmp,
               const py::object& rhs, const py::object& end) {
              s.set_levels(
-                 parse_device_float_ptr(pre, "level.pre"),
-                 parse_device_float_ptr(tmp, "level.tmp"),
-                 parse_device_float_ptr(rhs, "level.rhs"),
-                 parse_device_float_ptr(end, "level.end"));
+                 device_float_ptr(pre, "level.pre"),
+                 device_float_ptr(tmp, "level.tmp"),
+                 device_float_ptr(rhs, "level.rhs"),
+                 device_float_ptr(end, "level.end"));
            },
            py::arg("pre"), py::arg("tmp"), py::arg("rhs"), py::arg("end"))
       .def("sample_step", &Simulation::sample_step, py::arg("it"))
@@ -94,21 +263,5 @@ PYBIND11_MODULE(_cuda, m) {
            [](Simulation& s) {
              const SimulationChunk& chunk = s.finish_chunk();
              return simulation_chunk_to_dict(s, chunk);
-           })
-      .def("_debug_wavefield",
-           [](const Simulation& s, int level) -> py::object {
-             auto it = debug_wave_views().find(&s);
-             if (it == debug_wave_views().end()) {
-               throw std::runtime_error("missing debug wave view");
-             }
-             if (level < 0 || level >= 4) {
-               throw std::runtime_error("debug_wavefield invalid level");
-             }
-             const int64_t comp_elems = static_cast<int64_t>(
-                 s.grid().siz_icmp) * s.ncmp();
-             py::object row = it->second[py::int_(level)];
-             return row.attr("narrow")(
-                 py::int_(0), py::int_(0), py::int_(comp_elems));
-           },
-           py::arg("level") = 0);
+           });
 }

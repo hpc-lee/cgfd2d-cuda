@@ -105,33 +105,33 @@ point are compiled. The split is:
 | Layer-medium equivalent processing (`loc`/`har`/`ari`, interface interpolation and gradients, 81-point submesh averaging) | Python (CPU torch) | `cgfd2d/medium_layer.py` | One-time CPU setup; direct `.md2lay` input; final components uploaded once |
 | Medium container, `code`/`import` construction, export, `rho_to_slow`, dtmax estimate | Python (CPU torch) | `cgfd2d/medium.py` | CPU torch tensors; final components uploaded once to GPU |
 | Inner stencil, free surface, CFSPML, source injection, fused RK combine, sampling/snapshot kernels | CUDA | `src_cuda/cuda/*.cu`, `src_cuda/solver_cuda.cu` | Called every RK stage/time step |
-| RK combine/ABLEXP/level rotation | Python (PyTorch) | `solver/state.py` (`WaveLevels`) | Operations over unified `(4, layer_len)` state; fused RK path is default, torch path selectable with `CGFD2D_FUSED_RK=0` |
+| RK combine/ABLEXP/level rotation | Python (PyTorch) | `solver/state.py` (`WaveLevels`) | Operations over unified `(4, layer_len)` state; fused RK path is the default and the torch path remains available as a control |
+| Setup parameter packing | Python | `solver/device.py` (`simulation_setup`) | Converts grid/boundary/source/output metadata and tensor addresses into flat integer, double, address, and name vectors |
 | MPI halo pack/unpack | CUDA | `src_cuda/cuda/halo_exchange.cu` | Read/write persistent device wavefield ghost slabs |
 | Persistent GPU input buffer ownership | Python (PyTorch CUDA tensors) | `solver/device.py` | One torch allocation per array; the extension receives raw device pointers once |
 | Sampling/snapshot chunk staging buffers | CUDA | `src_cuda/solver_cuda.cu` | Accumulate per chunk on device and copy back once per chunk |
 
 Prepared grid/metric/source inputs are assembled in Python
 (`cgfd2d/solver/inputs.py`) and passed to the extension once. Python builds
-boundary coefficient arrays in `boundary.py`. All persistent GPU arrays
-(wavefield levels, metric, medium components, source arrays, boundary/PML
-coefficients and auxiliary levels, preloaded finite-difference operator
-tables, halo buffers, and sampling buffers) are allocated as contiguous
+boundary coefficient arrays in `boundary.py`. All persistent GPU arrays,
+including sampling accumulation/weight tensors of shape
+`[chunk_steps, points, ncmp]` / `[points, ncmp, 4]`, halo buffers, and
+snapshot staging tensors laid out by frame, are allocated as contiguous
 `torch.Tensor` objects on the CUDA device in `cgfd2d/solver/device.py`.
-The extension validates each input tensor (CUDA, contiguous, dtype, size) and
-stores its raw pointer in `Simulation`/`Boundary`/`Medium` device descriptors;
-chunk sampling and snapshot staging buffers are allocated by the extension and
-freed with the `Simulation`. Python keeps the input tensors alive for the
-lifetime of the `Simulation` object. Grid
-generation and metric calculation, medium generation/import, and the grid and
-layer medium `loc`/`har`/`ari`/stiffness conversion (`cgfd2d/medium_grid.py`,
-`cgfd2d/medium_layer.py`) all run on the CPU; only the metric coefficients
-and final medium component arrays are uploaded once as read-only inputs to the
-CUDA stencil kernels. Finite-difference coefficients are fixed compile-time
-values stored in CUDA `__constant__` memory (`src_cuda/cuda/fd_const.cuh`),
-selected by per-`(pair, stage)` offsets in the stencil kernels; index, shift,
-and length tables are uploaded once at setup, with no per-stage host-to-device
-copies. The `Simulation` object references these
-device buffers and exposes:
+`simulation_setup` flattens all metadata and device tensor addresses into
+primitive integer, double, address, and name vectors; the extension receives
+only those vectors, and every kernel is launched with raw tensor pointers and
+scalar integers. Python keeps the tensors alive for the lifetime of the
+`Simulation` object. Grid generation and metric calculation, medium
+generation/import, and the grid and layer medium `loc`/`har`/`ari`/stiffness
+conversion (`cgfd2d/medium_grid.py`, `cgfd2d/medium_layer.py`) all run on the
+CPU; only the metric coefficients and final medium component arrays are
+uploaded once as read-only inputs to the CUDA stencil kernels.
+Finite-difference coefficients are fixed compile-time values stored in CUDA
+`__constant__` memory (`src_cuda/cuda/fd_const.cuh`), selected by
+per-`(pair, stage)` offsets in the stencil kernels; index, shift, and length
+tables are uploaded once at setup, with no per-stage host-to-device copies.
+The `Simulation` object exposes:
 
 - `metadata()`, `halo_plan()`
 - `.onestage(it, istage, coef_a, coef_b, stage_kind)` (the fused RK path
@@ -139,7 +139,9 @@ device buffers and exposes:
   `.set_levels(pre, tmp, rhs, end)`, `.sample_step(it)`, `.finish_chunk()`
 - halo helpers `.halo_begin()`, `.halo_send(stage_kind)`, and
   `.halo_finish(stage_kind)`
-- `_debug_wavefield(level)` returns a tensor view of the stored level
+The fused RK combine path and the torch RK path are selected once when the
+`Simulation` is created (`CGFD2D_FUSED_RK=0` selects the torch control);
+whether the fused path is kept as the default is pending a user decision.
 
 `build_medium(inputs, params)` evaluates the medium and converts stiffness
 components in Python on CPU torch and returns a CPU-backed `Medium` object.
@@ -147,7 +149,9 @@ The normal Python entry point uploads those components and allocates the
 persistent CUDA tensors with
 `allocate_device_buffers(inputs, medium, params)` and calls
 `Simulation(inputs, medium, params, device_buffers)`; the device buffer
-dictionary is required and must be allocated and kept alive by Python. Python's
+dictionary is required and must be allocated and kept alive by Python. The
+extension calls `simulation_setup` once to obtain flat primitive vectors and
+raw addresses. Python's
 `solver/runner.py` performs every stage and time step by calling the
 operators above, exactly as it does for `_core` in `cgfd2d-cpu`.
 
@@ -268,13 +272,13 @@ Per-step measurements and kernel profiles are recorded in
 [`docs/performance.md`](docs/performance.md). Summary of single-GPU A40
 measurements (`CUDA_VISIBLE_DEVICES=3`):
 
-| Stage | Key measurement |
+| Measurement | Current result |
 |---|---|
-| Baseline | large 5001-step solve 109.298 s (21.86 ms/step); b01 solve 0.887 s; inner kernel 1.99 ms / 1.32 GB DRAM after step 1 |
-| Fused RK combine | large 201-step fused 3.623 s vs torch control 4.100 s (-2.37 ms/step) |
-| Cartesian metric kernel | large 201-step 3.29 s vs generic 3.62 s (-0.42 ms/stage); RHS-only inner kernel 0.979 GB DRAM |
-| GPU sampling/snapshots | b01 solve 0.701 s (step 4) vs 0.738 s before; b02 0.632 s vs 0.706 s |
-| Output agreement | all representative benchmarks bitwise identical to the baseline; unit tests 97 passed, 1 MPI-corner skipped |
+| Large 5001-step solve | 85.167 s (17.03 ms/step, 5.68 ms/RK stage); peak host RSS 1452 MiB |
+| RHS-only inner kernel (NCU) | 1.51 ms, 0.979 GB DRAM (44 registers) |
+| `b01` (801 steps) solve | 0.698 s |
+| `b02` (801 steps) solve | 0.635 s |
+| Output agreement | representative benchmarks bitwise identical to the reference; unit tests 97 passed, 1 MPI-corner skipped |
 
 The large-case output was also compared numerically against the standalone
 C++ program's output with the same FP32 criteria as the 102-case benchmark:
@@ -294,11 +298,10 @@ For `p2_aniso_code_loc_cfspml_analytic`, preprocessing takes 0.60 s in this
 version and the solver time loop takes about 0.05 s. The slowdown on small
 cases therefore comes mainly from Python startup (including the torch import)
 and preprocessing rather than from the Python time loop. On the large case,
-allocating all persistent GPU buffers as PyTorch tensors, removing per-stage
-finite-difference uploads and synchronization, and avoiding full-grid host
-copies reduce peak RSS from 2591.3 MiB to 1822.3 MiB and solve time from
-114.134 s to 111.109 s while keeping the outputs bitwise identical to the
-previous version.
+all persistent GPU buffers are PyTorch tensors, finite-difference tables are
+uploaded once at setup, and output sampling copies back once per chunk; the
+large-case solve time and peak RSS are reported in
+[`docs/performance.md`](docs/performance.md).
 
 For the small 61 x 41 acoustic step-1 timing case (101 steps), driving
 `onestage` and `rk_combine` from Python added about 7-15 us per time step

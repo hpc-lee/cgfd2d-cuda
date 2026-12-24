@@ -16,7 +16,10 @@ access and before moving state/RK operations to PyTorch.
 | `large_cart_5000x3000` | 5000 x 3000 | 5001 | 3.633 s | 109.298 s | 112.93 s | 21.86 ms | 1976 MiB process GPU memory (nvidia-smi sampling) |
 
 For the large case, 21.86 ms/step corresponds to 7.29 ms per RK stage
-(3 stages per step).
+(3 stages per step).  The 114.1 s figure quoted in the analysis document is a
+planning-stage measurement from a different batch/scope (including output or
+write-out overhead); the measured baseline used consistently in this file is
+the 109.298 s solve phase, with 112.93 s total wall time.
 
 ### NCU profile of the inner solve kernel
 
@@ -306,10 +309,59 @@ scatter, and host lambda/mu copies for strain were removed.
 
 Medium conversion to slowness now happens once in the preparation stage of the
 run before device allocation; `allocate_device_buffers` and the extension
-constructor no longer modify the host medium.  `debug_wavefield` returns a
-PyTorch view of the stored wavefield level instead of copying the layer into a
-host vector.  Unused sampling staging buffers and unused Cartesian metric
-scalar kernel arguments were removed.
+constructor no longer modify the host medium.  The device debug map and
+`_debug_wavefield` binding were removed; Python takes level views directly
+from the `device_buffers["wave"]` tensor.
+
+All input conversion now lives in Python: `cgfd2d/solver/device.py`
+(`simulation_setup`) flattens metadata, boundary/PML geometry, source/output
+metadata, and device tensor addresses into primitive integer, double, address,
+and name vectors.  The extension receives only those vectors and calls the
+CUDA kernels with raw tensor addresses and scalar integers.  The old device
+descriptor structures (`gd_t`, `md_t`, `src_t`, `wav_t`, `bdry_t`,
+`gdcurv_metric_t`), `DeviceBuffers`, `converters.cpp`, and the host
+`Boundary`/`Source`/`SimulationParams` conversions were deleted.
+
+Line counts before and after this cleanup:
+
+| File | Before | After |
+|---|---:|---:|
+| `src_cuda/bindings/converters.cpp` | 663 | 0 |
+| `src_cuda/bindings/converters.hpp` | 38 | 0 |
+| `src_cuda/host/boundary.cpp` | 46 | 0 |
+| `src_cuda/host/grid.cpp` | 16 | 0 |
+| `src_cuda/include/boundary.hpp` | 61 | 0 |
+| `src_cuda/include/solver.hpp` | 57 | 0 |
+| `src_cuda/include/source.hpp` | 15 | 0 |
+| `src_cuda/cuda/gd_t.h`, `md_t.h`, `src_t.h`, `wav_t.h`, `bdry_t.h` | 186 | 0 |
+| `src_cuda/cuda/fd_t.h` | 75 | 65 |
+| `src_cuda/include/simulation.hpp` | 179 | 119 |
+| `src_cuda/pybind_module.cpp` | 114 | 267 |
+| `src_cuda/solver_cuda.cu` | 1413 | 1565 |
+| `cgfd2d/solver/device.py` | 287 | 573 |
+
+The small host metadata structures kept are `Grid` and `FdScheme` (only
+integer grid/stencil metadata used for indexing, snapshot bounds, and halo
+plans), and the output metadata/chunk structs (`ReceiverInfo`, `LineInfo`,
+`SnapshotInfo`, `LocalLineSample`, `LocalSnapBlock`, `SnapshotChunk`,
+`SimulationChunk`) used to return results to Python.  No tensor addresses are
+stored in named C++ structs; they are passed as a flat address vector.
+`PmlFaceDesc`/`PmlLaunchDesc` and `fd_stage_ops_t`/`rk_combine_t` remain only
+as small kernel-argument bundles of raw pointers and integers; they are not
+persistent device-state descriptors.
+
+Sampling accumulation/weight tensors and snapshot frame staging tensors are
+now allocated by `allocate_device_buffers` as PyTorch tensors with shapes
+`[chunk_steps, points, ncmp]`, `[points, ncmp, 4]`, and
+`[max_frames, ncomp, frame_elems]`; the extension only reads their addresses
+and copies back once per chunk.  The Cartesian separable metric tables are
+built in `prepare_metric` (structural full-grid check plus pointwise
+reconstruction comparison over the entire interior) and exported as an
+integer flag; the device `metric_cart` tensor and host copy were removed.
+The source footprint mask and unique combine-index list are both computed once
+in Python.  Halo `halo_begin` waits on the previous `halo_unpack_done` event
+before recycling the Z receive buffer.  The fused-RK switch is read once when
+the Simulation is created and remains pending a user decision.
 
 Validation: 97 unit tests passed (1 MPI-corner skipped); `b01` output remains
 bitwise identical to the reference.
@@ -339,3 +391,32 @@ ping-pong benchmark measured 554.7 us per round trip for CUDA tensors versus
 42.3 us for CPU tensors in this same-GPU test; the CUDA-aware path works
 directly but has higher latency than host memory for small messages.  The C++
 MPI communication code was not changed based on this test.
+
+
+## Interface cleanup validation and final large-case timing
+
+Current single-GPU A40 measurements (`CUDA_VISIBLE_DEVICES=3`, short timing
+suite, serial execution):
+
+| Case | Steps | Solve (s) | Solve / step | Solve / RK stage | Peak host RSS |
+|---|---:|---:|---:|---:|---:|
+| `large_cart_5000x3000` | 5001 | 85.167 | 17.03 ms | 5.68 ms | 1452 MiB |
+| Baseline (same case/configuration) | 5001 | 109.298 | 21.86 ms | 7.29 ms | 2591 MiB |
+| `b01_cart_cfspml_analytic_code` | 801 | 0.698 | 0.87 ms | - | - |
+| `b02_cart_ablexp_analytic_code` | 801 | 0.635 | 0.79 ms | - | - |
+
+The large case solve time decreases by 22.1% (4.83 ms/step) versus the
+recorded baseline, with peak host RSS reduced to 1452 MiB.
+
+Validation for the interface cleanup:
+
+- `CUDA_VISIBLE_DEVICES=3 MPLBACKEND=Agg python3 -m unittest discover -s tests -p 'test_*.py'`
+  passes 97 tests (1 MPI-corner test skipped).
+- Bitwise output comparison (zero differing values) against the saved
+  references: `b01`, `b02`, `p2_acoustic`, `p2_vti`, `p2_aniso`, the
+  multi-frame snapshot case (velocity + stress + strain), and the 1001-step
+  5000 x 3000 case.
+- `CGFD2D_FUSED_RK=0` (torch RK control) on `b01` is bitwise identical to the
+  default fused path.
+- Multi-GPU physical test remains pending while GPUs 0-2 are occupied by
+  other jobs; only GPU 3 is idle on this machine.

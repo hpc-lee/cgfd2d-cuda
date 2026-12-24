@@ -22,11 +22,9 @@ struct Grid {
   bool mpi_launched = false;
   int neigh_x_low = -1, neigh_x_high = -1;
   int neigh_z_low = -1, neigh_z_high = -1;
+  int metric_cart = 0;
 
   Grid() = default;
-  Grid(int ni_, int nk_);
-
-
 };
 
 } // namespace cgfd2d

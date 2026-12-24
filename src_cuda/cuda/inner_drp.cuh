@@ -28,15 +28,16 @@ __device__ __forceinline__ void rk_combine_masked(
 
 __device__ __forceinline__ void rk_combine_five(
     const rk_combine_t& c, size_t siz_icmp, size_t iptr, int ak,
+    int top_free, int vel_fs_min, int stress_fs_min,
     float vx, float vz, float txx, float tzz, float txz) {
   if (c.stage_kind < 0) return;
   if (c.source_mask[iptr] & 3) return;
-  if (!(c.top_free && ak >= c.vel_fs_min)) {
+  if (!(top_free && ak >= vel_fs_min)) {
     rk_combine_elem(c, c.pre, c.tmp, c.end, iptr, vx);
     rk_combine_elem(c, c.pre + siz_icmp, c.tmp + siz_icmp, c.end + siz_icmp,
                     iptr, vz);
   }
-  if (!(c.top_free && ak >= c.stress_fs_min)) {
+  if (!(top_free && ak >= stress_fs_min)) {
     rk_combine_elem(c, c.pre + 2 * siz_icmp, c.tmp + 2 * siz_icmp,
                     c.end + 2 * siz_icmp, iptr, txx);
     rk_combine_elem(c, c.pre + 3 * siz_icmp, c.tmp + 3 * siz_icmp,
@@ -48,13 +49,14 @@ __device__ __forceinline__ void rk_combine_five(
 
 __device__ __forceinline__ void rk_combine_three(
     const rk_combine_t& c, size_t siz_icmp, size_t iptr, int ak,
+    int top_free, int vel_fs_min, int stress_fs_min,
     float vx, float vz, float p) {
   if (c.stage_kind < 0) return;
   if (c.source_mask[iptr] & 3) return;
   rk_combine_elem(c, c.pre, c.tmp, c.end, iptr, vx);
   rk_combine_elem(c, c.pre + siz_icmp, c.tmp + siz_icmp, c.end + siz_icmp,
                   iptr, vz);
-  if (!(c.top_free && ak >= c.stress_fs_min)) {
+  if (!(top_free && ak >= stress_fs_min)) {
     rk_combine_elem(c, c.pre + 2 * siz_icmp, c.tmp + 2 * siz_icmp,
                     c.end + 2 * siz_icmp, iptr, p);
   }

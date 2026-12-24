@@ -70,7 +70,7 @@ def run_rk_stage(sim, fd_tables, dt: float, it: int, istage: int,
         coef_a = f32(float(dt32) * float(fd_tables.rk_a[istage]))
     else:
         coef_a = 0.0
-    fused = os.environ.get("CGFD2D_FUSED_RK", "1") != "0"
+    fused = bool(sim.fused_rk())
     if halo is not None:
         halo.begin()
     if fused:
@@ -354,6 +354,7 @@ def _run_simulation(cfg: SimulationConfig, verbose: int,
         "dt": float(dt),
         "steps": int(steps),
         "t0": float(t0),
+        "fused_rk": os.environ.get("CGFD2D_FUSED_RK", "1") != "0",
         "boundary": boundary_params,
         "boundary_data": boundary_data,
         "stations": station_res["stations"],
