@@ -215,9 +215,10 @@ In low-memory mode:
 PML auxiliary state, source arrays/coefficients, PML and boundary
 coefficients, sampling/snapshot staging buffers, and all NetCDF
 inputs/outputs remain FP32.  Every kernel converts FP16 values to FP32 on
-load using \texttt{\_\_half2float(value) * scale}, performs all arithmetic
-in FP32, and writes back with \texttt{\_\_float2half\_rn(value * inv\_scale)}.
-Scales are powers of two, so the reciprocal is exact.
+load using \texttt{\_\_half2float\allowbreak(value) * scale}, performs all
+arithmetic in FP32, and writes back with
+\texttt{\_\_float2half\_rn\allowbreak(value * inv\_scale)}.  Scales are
+powers of two, so the reciprocal is exact.
 
 \subsection{Static scale selection}
 

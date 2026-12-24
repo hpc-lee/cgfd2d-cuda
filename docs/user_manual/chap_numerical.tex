@@ -77,7 +77,8 @@ MacCormack forward/backward operator pairs selected cyclically by the
 time-step index (\texttt{it \% 4}); within each pair, the forward/backward
 orientation of the one-sided difference operators alternates at successive
 RK stages.  The time loop is orchestrated in Python
-(\texttt{cgfd2d/solver/runner.py}); the CUDA \texttt{Simulation} object
+(\texttt{cgfd2d/\allowbreak solver/\allowbreak runner.py}); the CUDA
+\texttt{Simulation} object
 holds the persistent device state and exposes non-looping per-stage
 operators.  The operator call order is part of the interface contract:
 
@@ -192,7 +193,8 @@ Preparation and localization are local:
 \end{itemize}
 
 All halo transport is implemented inside the extension with CUDA-aware MPI
-and device buffers; \texttt{solver/distributed.py:HaloExchange} only calls
+and device buffers.  The Python wrapper in
+\texttt{solver/\allowbreak distributed.py} (\texttt{HaloExchange}) only calls
 \texttt{halo\_begin}, \texttt{halo\_send}, and \texttt{halo\_finish}.  For
 each RK stage, x and z receive requests are registered before the stage
 kernel; x slabs are packed and sent after the wavefield update, so stage
@@ -241,38 +243,43 @@ sampling buffers (\texttt{sample\_weights} of shape
 indices, and snapshot staging tensors of shape
 \texttt{[max\_frames, ncomp, frame\_elems]}.
 
-\texttt{solver/interface.py:simulation\_setup(inputs, medium, params,
-device\_buffers)} validates tensor dtypes/shapes and flattens all
-grid/boundary/source/output metadata and device tensor addresses into
-primitive integer, double, address, and name vectors.  The extension receives
+The function \texttt{simulation\_setup} in
+\texttt{solver/\allowbreak interface.py} (arguments \texttt{inputs},
+\texttt{medium}, \texttt{params}, and \texttt{device\_buffers}) validates
+tensor dtypes/shapes and flattens all grid/boundary/source/output metadata
+and device tensor addresses into primitive integer, double, address, and
+name vectors.  The extension receives
 only those vectors, calls kernels with raw tensor addresses and scalar
 integers, and performs no CUDA allocations or per-stage host-to-device
 copies.  Python keeps the buffer dictionary alive for the lifetime of the
 \texttt{Simulation}.  The extension module \texttt{cgfd2d.\_cuda} exposes
 \texttt{ABI\_VERSION}, \texttt{build\_medium} (a thin wrapper that calls
-\texttt{cgfd2d.medium.build\_medium}), \texttt{all\_finite}, and
-\texttt{Simulation(inputs, medium, params, device\_buffers,
-abi\_version)}; the constructor checks \texttt{abi\_version} against the
-compiled extension ABI (\texttt{ABI\_VERSION = 3}).  The \texttt{Simulation}
+\texttt{cgfd2d.\allowbreak medium.\allowbreak build\_medium}),
+\texttt{all\_finite}, and the \texttt{Simulation} constructor with arguments
+\texttt{inputs}, \texttt{medium}, \texttt{params},
+\texttt{device\_buffers}, and optional \texttt{abi\_version}; the constructor
+checks \texttt{abi\_version} against the compiled extension ABI
+(\texttt{ABI\_VERSION = 3}).  The \texttt{Simulation}
 object provides stepping operators (\texttt{onestage}, \texttt{set\_levels},
 \texttt{sample\_step}, \texttt{finish\_chunk}), \texttt{metadata},
 \texttt{lowmem}, \texttt{lowmem\_rk\_combine\_tmp}, and C++ MPI halo methods
 (\texttt{halo\_plan}, \texttt{halo\_begin}, \texttt{halo\_send},
 \texttt{halo\_finish}).  The Python \texttt{Medium} class
-(\texttt{cgfd2d/medium.py}) provides \texttt{export},
+(\texttt{cgfd2d/\allowbreak medium.py}) provides \texttt{export},
 \texttt{row\_component}, \texttt{estimate\_dtmax}, and related component
 accessors.
 
 Grid-media \texttt{.md2grd} reading, validation, and FP32 x-range selection
-are implemented in Python (\texttt{cgfd2d/io/media.py}), as is imported
-medium NetCDF reading (\texttt{cgfd2d/io/netcdf.py}, including MPI local
+are implemented in Python (\texttt{cgfd2d/\allowbreak io/\allowbreak media.py}),
+as is imported medium NetCDF reading
+(\texttt{cgfd2d/\allowbreak io/\allowbreak netcdf.py}, including MPI local
 slicing and physical ghost symmetry).  Boundary coefficients (CFSPML
 profiles, ABLEXP masks, free-surface matrices) are computed once in
-\texttt{cgfd2d/boundary.py}; the elastic free-surface matrix uses the same
-FP32/FMA operation order as the CUDA kernels.  The medium container,
+\texttt{cgfd2d/\allowbreak boundary.py}; the elastic free-surface matrix uses
+the same FP32/FMA operation order as the CUDA kernels.  The medium container,
 \texttt{code}/\texttt{import} construction, export/row access,
 \texttt{rho\_to\_slow}, and \texttt{estimate\_dtmax} are in
-\texttt{cgfd2d/medium.py}; grid-medium equivalent processing
+\texttt{cgfd2d/\allowbreak medium.py}; grid-medium equivalent processing
 (\texttt{loc}/\texttt{har}/\texttt{ari} and Thomsen/Bond/CIJ stiffness
 conversion) is in \texttt{medium\_grid.py}, and direct layer input is in
 \texttt{medium\_layer.py}.  These one-time operations run on the CPU before
@@ -284,9 +291,10 @@ because no viscoelastic CUDA kernels are implemented.
 \section{Adding a new medium}
 
 Medium support combines configuration and setup in Python
-(\texttt{cgfd2d/config/}, \texttt{io/media.py}, \texttt{medium.py},
-\texttt{medium\_grid.py}, \texttt{medium\_layer.py},
-\texttt{boundary.py}) with CUDA kernels in \texttt{src\_cuda/cuda/}.  A new
-medium requires its configuration entry, medium components and pointwise
-conversion in the Python medium modules, and a CUDA time-stepping kernel
-selected by medium kind.
+(\texttt{cgfd2d/\allowbreak config/}, \texttt{io/\allowbreak media.py},
+\texttt{medium.py}, \texttt{medium\_grid.py}, \texttt{medium\_layer.py},
+\texttt{boundary.py}) with CUDA kernels in
+\texttt{src\_cuda/\allowbreak cuda/}.  A new medium requires its
+configuration entry, medium components and pointwise conversion in the
+Python medium modules, and a CUDA time-stepping kernel selected by medium
+kind.

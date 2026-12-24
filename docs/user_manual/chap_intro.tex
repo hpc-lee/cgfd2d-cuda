@@ -87,10 +87,10 @@ From the repository root:
 python3 setup.py build_ext --inplace
 \end{lstlisting}
 
-This produces \texttt{cgfd2d/\_cuda*.so}.  The host C++ code is compiled
-with \texttt{-std=c++17 -O3}; CUDA kernels are compiled with \texttt{-O3}
-using parallel \texttt{nvcc} jobs.  The package metadata and dependencies
-are also listed in \texttt{pyproject.toml}.
+This produces \texttt{cgfd2d/\_cuda*.so}.  Host C++ code is compiled with
+\texttt{-std=c++17 -O3}; CUDA kernels are compiled with \texttt{-O3} using
+parallel \texttt{nvcc} jobs.  Package dependencies are also listed in
+\texttt{pyproject.toml}.
 
 \subsection{Environment variables}
 

@@ -52,7 +52,7 @@ The \texttt{post/} package provides helper functions that gather local
 output files and return plot-ready arrays or figures.  Common entry points:
 
 \begin{itemize}
-  \item \texttt{post.netcdf\_io}: \texttt{gather\_coord},
+  \item NetCDF readers in \texttt{post.netcdf\_io}: \texttt{gather\_coord},
         \texttt{gather\_media}, \texttt{gather\_metric},
         \texttt{gather\_snap}, and NetCDF open helpers;
   \item \texttt{post.draw\_grid\_coord}: plot grid coordinates;
@@ -92,8 +92,8 @@ draw_seismo_line(cfg, out, lineid=1, varnm="Vz", flag_print=1, out_dir=out)
 \end{lstlisting}
 
 The plotting functions return matplotlib figure objects and write files only
-when \texttt{flag\_print=1} (or, for \texttt{draw\_snap}, when
-\texttt{savegif=1} or \texttt{flag\_print=1}); they accept optional
+when the \texttt{flag\_print} argument is set to 1 (or, for
+\texttt{draw\_snap}, when \texttt{savegif} is nonzero); they accept optional
 subsampling and time-slice parameters whose full signatures and defaults are
 defined in the corresponding modules under \texttt{post/}.  The NetCDF
 readers work for both serial and MPI-gathered outputs because MPI output

@@ -113,8 +113,10 @@ format.  The supported combinations are:
   \item \texttt{elastic\_iso} with \texttt{elastic\_isotropic};
   \item \texttt{elastic\_vti} with \texttt{elastic\_vti\_prem},
         \texttt{elastic\_vti\_thomsen}, or \texttt{elastic\_vti\_cij};
-  \item \texttt{elastic\_aniso} with \texttt{elastic\_vti\_*} formats,
-        \texttt{elastic\_tti\_thomsen}, \texttt{elastic\_tti\_bond},
+  \item \texttt{elastic\_aniso} with VTI formats
+        (\texttt{elastic\_vti\_prem}, \texttt{elastic\_vti\_thomsen},
+        \texttt{elastic\_vti\_cij}), TTI formats
+        (\texttt{elastic\_tti\_thomsen}, \texttt{elastic\_tti\_bond}),
         \texttt{elastic\_aniso\_cij}, or \texttt{elastic\_isotropic}.
 \end{itemize}
 
@@ -148,11 +150,14 @@ points above the top interface use the top interface's base values.
 
 Tokens:
 \begin{enumerate}
-  \item media type: \texttt{one\_component}, \texttt{acoustic\_isotropic},
-        \texttt{elastic\_isotropic}, \texttt{elastic\_vti\_prem},
-        \texttt{elastic\_vti\_thomsen}, \texttt{elastic\_vti\_cij},
-        \texttt{elastic\_tti\_thomsen}, \texttt{elastic\_tti\_bond}, or
-        \texttt{elastic\_aniso\_cij};
+  \item media type, one of:
+        \begin{itemize}
+          \item \texttt{one\_component}, \texttt{acoustic\_isotropic},
+                \texttt{elastic\_isotropic};
+          \item \texttt{elastic\_vti\_prem}, \texttt{elastic\_vti\_thomsen},
+                \texttt{elastic\_vti\_cij}, \texttt{elastic\_tti\_thomsen},
+                \texttt{elastic\_tti\_bond}, \texttt{elastic\_aniso\_cij}.
+        \end{itemize}
   \item number of layers $NL$;
   \item $NL$ integers $NG_z[0..NL-1]$ (rows per layer), with
         $NI=\sum NG_z$;
