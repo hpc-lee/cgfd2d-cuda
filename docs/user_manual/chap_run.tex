@@ -1,0 +1,305 @@
+\chapter{Running Simulations}\label{chapter-run}
+
+\section{Simulation configuration}
+
+A simulation is described by one JSON file with the top-level sections
+shown in Table~\ref{tab_top_sections}.  Unknown keys produce a warning that
+lists the recognized keys; JSON comments are not supported.
+
+\begin{table}[h!]
+\centering
+\begin{tabular}{lll}
+\toprule
+Section & Required & Meaning \\
+\midrule
+\texttt{grid} & yes & Grid shape and coordinate source \\
+\texttt{metric} & yes & Metric calculation or import \\
+\texttt{time} & yes & Time step, steps or duration, start time, stability check \\
+\texttt{boundaries} & yes & Boundary treatment for four sides \\
+\texttt{medium} & yes & Material type and input method \\
+\texttt{source} & yes & Source JSON file path \\
+\texttt{stations} & no & Station JSON file path \\
+\texttt{receiver\_lines} & no & Receiver-line definitions \\
+\texttt{snapshots} & no & Snapshot output definitions \\
+\texttt{output} & yes & Output directory and export switches \\
+\texttt{parallel} & no & MPI process grid (required under \texttt{mpirun}) \\
+\bottomrule
+\end{tabular}
+\caption{Top-level JSON sections.}
+\label{tab_top_sections}
+\end{table}
+
+\subsection{Time control}
+
+\begin{lstlisting}[caption={Time configuration},
+label={lst_time_cfg}]
+"time": {
+  "dt": 0.002,
+  "steps": 1000,
+  "start": 0.0,
+  "check_stability": true
+}
+\end{lstlisting}
+
+If \texttt{dt} is omitted or null, the solver estimates it from the CFL
+stability condition and sets \texttt{steps = round(duration / dt)}.  If
+\texttt{dt} is given, either \texttt{steps} or \texttt{duration} must be
+specified.  When \texttt{check\_stability} is true, a user-supplied
+\texttt{dt} must not exceed the estimated stability limit.
+
+\subsection{Boundaries}
+
+The four sides are \texttt{x\_left}, \texttt{x\_right},
+\texttt{z\_bottom}, and \texttt{z\_top}.  A missing side defaults to
+\texttt{\{"type": "none"\}}.
+
+\begin{itemize}
+  \item \texttt{none}: no absorbing/free boundary condition;
+  \item \texttt{cfspml}: complex-frequency-shift PML; requires
+        \texttt{number\_of\_layers}, \texttt{alpha\_max},
+        \texttt{beta\_max}, and \texttt{ref\_vel};
+  \item \texttt{ablexp}: exponential absorbing layer; requires
+        \texttt{number\_of\_layers} and \texttt{ref\_vel};
+  \item \texttt{free}: free surface, valid only on \texttt{z\_top}.
+\end{itemize}
+
+\begin{lstlisting}[caption={Boundary configuration example},
+label={lst_bdry_cfg}]
+"boundaries": {
+  "x_left":   {"type": "cfspml", "number_of_layers": 20,
+               "alpha_max": 3.14, "beta_max": 2.0, "ref_vel": 5000.0},
+  "x_right":  {"type": "cfspml", "number_of_layers": 20,
+               "alpha_max": 3.14, "beta_max": 2.0, "ref_vel": 5000.0},
+  "z_bottom": {"type": "cfspml", "number_of_layers": 20,
+               "alpha_max": 3.14, "beta_max": 2.0, "ref_vel": 5000.0},
+  "z_top":    {"type": "free"}
+}
+\end{lstlisting}
+
+\section{Command-line execution}
+
+After building the extension, run from the repository root:
+
+\begin{lstlisting}[language=bash,
+caption={Run a simulation},
+label={lst_run_cli}]
+python3 -m cgfd2d preprocess/config.json
+python3 -m cgfd2d config.json --verbose 101
+\end{lstlisting}
+
+\texttt{--verbose}/\texttt{-v} controls progress output: default is 1,
+detailed logs are enabled for values $>100$, diagnostics for values
+$>1000$.  Errors print to stderr and return a non-zero exit status.
+
+The bundled example \texttt{preprocess/config.json} is a 61$\times$41
+Cartesian elastic-isotropic model with CFSPML sides, a free top surface, a
+layered medium, an analytic moment source, stations, receiver lines, and a
+snapshot.  Generate its example inputs and run:
+
+\begin{lstlisting}[language=bash,
+caption={Example workflow},
+label={lst_run_example}]
+python3 setup.py build_ext --inplace
+python3 preprocess/prep_medium/gen_eliso_lay.py
+python3 preprocess/prep_source/gen_source.py
+python3 preprocess/prep_station/gen_station.py
+python3 -m cgfd2d preprocess/config.json
+python3 post/plot_example.py
+\end{lstlisting}
+
+Outputs are written to the directory selected by \texttt{output.directory}
+(\texttt{output/} in the example).  Each run writes NetCDF outputs as
+described in Chapter~\ref{chapter-source}; the output chunk interval is
+controlled by \texttt{output.chunk\_steps} (default 10).
+
+\section{MPI parallel runs}
+
+Configure the 2D process grid in JSON with
+\texttt{parallel.process\_grid = [npx, npz]}; its product must equal the MPI
+process count:
+
+\begin{lstlisting}[
+caption={MPI process grid in configuration},
+label={lst_mpi_grid}]
+"parallel": {"process_grid": [2, 2]}
+\end{lstlisting}
+
+Launch with a CUDA-aware MPI implementation:
+
+\begin{lstlisting}[language=bash,
+caption={Run with MPI},
+label={lst_mpi_run}]
+CUDA_VISIBLE_DEVICES=0,1,2,3 mpirun -np 4 python3 -m cgfd2d config.json
+\end{lstlisting}
+
+Each MPI rank uses the GPU whose visible index equals its rank.  The
+partition rules, local block sizing, 3-cell ghost layers, source/station
+ownership, and x-then-z RK-stage halo exchange order match the reference
+CPU implementation.  The C++ extension calls \texttt{MPI\_Init\_thread} if
+MPI is not already initialized; serial runs never initialize MPI.
+
+Halo slabs are packed/unpacked by CUDA kernels and transported directly
+between device buffers with CUDA-aware MPI on a non-blocking CUDA stream.
+For each RK stage, x and z receive requests are started before the stage
+update; x packing/sending follows the stage compute event, and x unpacking
+feeds the z pack so updated x ghost columns populate the corner ghost cells
+required for bilinear station interpolation.
+
+Output chunks are gathered in Python through \texttt{solver/distributed.py}
+so serial and MPI runs produce the same NetCDF layout.
+
+\section{FP16 low-memory storage mode}
+
+\subsection{Enabling the mode}
+
+Set the environment variable:
+
+\begin{lstlisting}[language=bash,
+caption={Enable FP16 low-memory storage},
+label={lst_fp16_run}]
+CGFD2D_LOWMEM=fp16 python3 -m cgfd2d config.json
+\end{lstlisting}
+
+It can also be combined with MPI:
+
+\begin{lstlisting}[language=bash,
+caption={FP16 low-memory storage with MPI},
+label={lst_fp16_mpi}]
+CGFD2D_LOWMEM=fp16 mpirun -np 2 python3 -m cgfd2d config.json
+\end{lstlisting}
+
+\subsection{What is stored in FP16}
+
+In low-memory mode:
+\begin{itemize}
+  \item the four wavefield state layers (all active components) are stored
+        as scaled FP16;
+  \item the five metric arrays (\texttt{xi\_x}, \texttt{xi\_z},
+        \texttt{zeta\_x}, \texttt{zeta\_z}, \texttt{jac}) are stored as
+        scaled FP16;
+  \item the active medium components are stored as scaled FP16.
+\end{itemize}
+
+PML auxiliary state, source arrays/coefficients, PML and boundary
+coefficients, sampling/snapshot staging buffers, and all NetCDF
+inputs/outputs remain FP32.  Every kernel converts FP16 values to FP32 on
+load using \texttt{\_\_half2float(value) * scale}, performs all arithmetic
+in FP32, and writes back with \texttt{\_\_float2half\_rn(value * inv\_scale)}.
+Scales are powers of two, so the reciprocal is exact.
+
+\subsection{Static scale selection}
+
+No pre-scan or in-run dynamic rescaling is used.  Scale selection is static
+at startup:
+\begin{enumerate}
+  \item \texttt{scales[20]} stores FP32 scales in fixed slots:
+        slots 0--4 for wave components, 5--9 for the five metric arrays,
+        and 10--19 for medium components
+        (\texttt{rho}, \texttt{kappa}, \texttt{lambda}, \texttt{mu},
+        \texttt{c11}, \texttt{c13}, \texttt{c15}, \texttt{c33},
+        \texttt{c35}, \texttt{c55}); unused slots remain 1.0;
+  \item metric and medium scales use one-time full-array maximum absolute
+        values and map each array's maximum to the FP16 target range;
+  \item rank 0 evaluates the global source configuration and estimates
+        velocity and stress scales:
+        \begin{itemize}
+          \item force sources (\texttt{Fx}, \texttt{Fz}) estimate velocity
+                amplitude from the source waveform impulse, reference
+                slowness, and mean cell Jacobian;
+          \item moment-tensor sources (\texttt{Mxx}, \texttt{Mzz},
+                \texttt{Mxz}, including isotropic explosion sources)
+                estimate stress amplitude from the source waveform impulse
+                and mean cell Jacobian;
+          \item velocity and stress estimates are coupled by the medium
+                characteristic impedance $Z_{\mathrm{ref}}$ through
+                $\sigma \sim Z_{\mathrm{ref}} v$;
+          \item multi-source runs take the maximum per source, not a sum
+                of coherent amplitudes;
+          \item final scales are powers of two from
+                \texttt{scale\_from\_estimate} with a target stored peak
+                of about $2^8=256$, leaving a wide FP16 overflow and
+                underflow margin.
+        \end{itemize}
+  \item in MPI runs rank 0 computes the global source estimate and
+        broadcasts the final scales to all ranks.
+\end{enumerate}
+
+Figure~\ref{fig_fp16_scale} illustrates the target storage window.  FP16
+has 10 explicit mantissa bits, giving a relative precision of about
+$2^{-11}\approx 0.05\%$ across normal values; the target peak of about 256
+leaves roughly two orders of magnitude of headroom to the FP16 maximum
+$6.6\times 10^4$ while keeping the signal well above the minimum normal
+value $6.1\times 10^{-5}$.
+
+\begin{figure}[h!]
+  \centering
+  \includegraphics[width=0.88\textwidth]{figure/fp16_scale.png}
+  \caption{FP16 normal range and the static scaling target.  The target
+  stored peak is about $2^8=256$, leaving about 256$\times$ headroom below
+  the FP16 maximum and a much larger ratio above the minimum normal value.}
+  \label{fig_fp16_scale}
+\end{figure}
+
+Formal runs keep these fixed scales and check the active wavefield layer
+and PML auxiliary layer for \texttt{NaN}/\texttt{Inf} every 1000 steps (and
+at the final step) with the CUDA \texttt{all\_finite} kernel; any non-finite
+value stops the run with an error.  In low-memory mode, halo pack/unpack
+transfers physical FP32 values through FP32 MPI buffers while persistent
+wavefield storage remains FP16; sampling and snapshot kernels currently read
+the FP16 active layer and convert to FP32, adding one FP16 rounding (about
+$4.9\times10^{-4}$ relative) compared with sampling before half writeback.
+
+\subsection{Validation summary}
+
+Six 2000-step validation cases with force and moment sources, elastic
+isotropic, VTI, anisotropic and acoustic media, and a 5000$\times$3000 grid
+kept all FP16 stored wavefield maxima around 8--83 (normal FP16 range is
+$6.1\times10^{-5}$ to $6.6\times10^4$), with strong-trace velocity relative
+L2 error at most about 0.6\% and strong-trace stress/strain error at most
+about 2.6\%.  For 5000$\times$3000 with velocity snapshot staging, formal
+FP16 allocation peak is 950.6 MiB versus 1759.0 MiB for FP32 (46.0\%
+reduction); the 201-step case is 836.2 MiB versus 1644.6 MiB (49.2\%
+reduction).  There is no separate pre-scan peak.
+
+\section{Memory-bound design and why no Tensor Cores are used}
+
+The finite-difference time loop is memory-bandwidth bound, not
+compute-bound.  Each DRP/MacCormack stencil point performs a small number of
+arithmetic operations while reading many neighboring grid values, writing
+derivatives, and updating state.  Arithmetic intensity is low, so
+performance is dominated by global-memory traffic, cache behavior, and
+kernel-launch overhead rather than FP16/FP32 arithmetic throughput.
+
+Consequently this implementation optimizes storage and memory traffic, not
+arithmetic:
+\begin{itemize}
+  \item FP16 is used only as a storage format: values are converted to FP32
+        on load, all stencil/RK/PML/source arithmetic executes in FP32 CUDA
+        cores, and results are converted back to FP16 on store;
+  \item the FP16 path cuts wavefield/coefficient bytes moved and persistent
+        memory footprint without changing the numerical formulation;
+  \item the fused CUDA RK path removes separate intermediate combine passes
+        and reduces launches/traffic compared with the Python/PyTorch
+        control path;
+  \item no Tensor Core, GEMM, or matrix-multiply kernels are used:
+        finite-difference stencils are sparse neighbor operations and do not
+        map to dense matrix multiplication.  The solver therefore runs on
+        ordinary CUDA FP32 compute units; FP16 is not used as a compute or
+        Tensor Core operand type.
+\end{itemize}
+
+The default FP32 path is preserved bitwise unchanged.  On a 5000$\times$3000
+2000-step case, FP16 low-memory solve time is 20.64 s versus 35.67 s for
+FP32 (about 1.73$\times$ faster), while preprocessing is comparable
+(3.53 s vs 3.61 s) because no pre-scan is required.
+
+\section{Error conditions and diagnostics}
+
+The solver reports errors with a non-zero exit status and a message on
+stderr.  Typical errors include invalid JSON fields, missing input files,
+unsupported media or equivalent methods, grid/medium shape mismatches,
+invalid MPI process-grid products, and non-finite values detected in the
+FP16 low-memory path.  Use \texttt{--verbose 101} or higher to print
+detailed static-scale information, including \texttt{rho\_ref},
+\texttt{Z\_ref}, \texttt{jac\_ref}, \texttt{force\_imp},
+\texttt{moment\_imp}, velocity/stress estimates, and the chosen scales.

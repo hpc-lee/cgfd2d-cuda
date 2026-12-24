@@ -1,0 +1,176 @@
+\chapter{Introduction and Installation}\label{chapter-intro}
+
+\section{Overview}
+
+\texttt{cgfd2d-cuda} is a GPU simulator for two-dimensional (2D) elastic and
+acoustic wave propagation on Cartesian or general curvilinear
+finite-difference grids.  It follows the same three-stage organization as
+\texttt{cgfd2d-cpu}:
+
+\begin{itemize}
+  \item \texttt{preprocess/}: example inputs and preparation tools for grids,
+        media, sources, and stations;
+  \item \texttt{cgfd2d/}: the Python runtime package (configuration parsing,
+        CLI, preprocessing, time-step orchestration, MPI helpers, and NetCDF
+        output);
+  \item \texttt{post/}: post-processing and plotting helpers for NetCDF
+        outputs;
+  \item \texttt{src\_cuda/}: the pybind11 CUDA/C++17 extension
+        (\texttt{cgfd2d.\_cuda}) that implements the per-step GPU operators.
+\end{itemize}
+
+The solver uses a first-order velocity-stress formulation advanced by a
+four-stage DRP/MacCormack Runge-Kutta scheme.  Grid, metric, boundary, and
+medium preparation runs in Python with CPU PyTorch; persistent GPU buffers
+are PyTorch CUDA tensors.  The extension receives raw device pointers and
+metadata once per simulation.  Serial runs never initialize MPI; multi-GPU
+runs use CUDA-aware MPI for device-to-device halo exchange.
+
+\section{Supported features}
+
+\begin{itemize}
+  \item Cartesian and imported curvilinear grids; metric calculation or
+        metric import.
+  \item Boundaries: CFSPML, ABLEXP, and a free top surface using the
+        traction-image method.
+  \item Media types: \texttt{acoustic\_iso}, \texttt{elastic\_iso},
+        \texttt{elastic\_vti}, and \texttt{elastic\_aniso} (including TTI
+        Bond rotation).
+  \item Media input methods: \texttt{code}, \texttt{import}, \texttt{grid}
+        (\texttt{.md2grd}), and \texttt{layer} (\texttt{.md2lay}).
+  \item Equivalent-medium methods \texttt{loc}, \texttt{har}, and
+        \texttt{ari} for grid and layer media.
+  \item Sources: analytic wavelets (Ricker, Ricker derivative, Gaussian,
+        Gaussian derivative) and discrete source-time functions, with
+        \texttt{force}, \texttt{moment}, or \texttt{both} mechanisms.
+        Isotropic explosion sources are moment tensors with
+        $M_{xx}=M_{zz}$ and $M_{xz}=0$.
+  \item Outputs: NetCDF coordinates, metric, media, snapshots, station
+        traces, and receiver-line traces.
+  \item Optional 2D MPI execution over an $x/z$ process grid using
+        CUDA-aware MPI.
+  \item Optional FP16 low-memory storage
+        (\texttt{CGFD2D\_LOWMEM=fp16}) with static source/medium-derived
+        scales; arithmetic remains FP32.
+  \item Post-processing and plotting tools in \texttt{post/}.
+\end{itemize}
+
+The following features are not supported and fail with explicit errors:
+viscoelastic media (\texttt{elastic\_viscoelastic\_iso}), the \texttt{tti}
+equivalent-medium method, snapshot strain for VTI/anisotropic media, and
+acoustic \texttt{Eii} snapshot strain.
+
+\section{Requirements and build}
+
+\subsection{Python and system dependencies}
+
+\begin{itemize}
+  \item Python $\geq$ 3.8;
+  \item Python packages: \texttt{torch}, \texttt{netCDF4}, \texttt{numpy},
+        and \texttt{pybind11};
+  \item \texttt{matplotlib} and \texttt{Pillow} for post-processing and
+        plotting;
+  \item CUDA toolkit (tested with CUDA 11.8) and a supported GPU
+        architecture; the default is \texttt{sm\_86};
+  \item For MPI runs: a CUDA-aware OpenMPI installation and \texttt{mpi4py}.
+\end{itemize}
+
+\subsection{Building the extension}
+
+From the repository root:
+
+\begin{lstlisting}[language=bash,
+ caption={Build the CUDA/C++ extension in place},
+ label={lst_build}]
+python3 setup.py build_ext --inplace
+\end{lstlisting}
+
+This produces \texttt{cgfd2d/\_cuda*.so}.  The host C++ code is compiled
+with \texttt{-std=c++17 -O3}; CUDA kernels are compiled with \texttt{-O3}
+using parallel \texttt{nvcc} jobs.  The package metadata and dependencies
+are also listed in \texttt{pyproject.toml}.
+
+\subsection{Environment variables}
+
+\begin{table}[h!]
+\centering
+\begin{tabular}{p{0.23\textwidth}p{0.68\textwidth}}
+\toprule
+Variable & Meaning \\
+\midrule
+\texttt{CUDAHOME} & CUDA toolkit root; auto-detected from \texttt{CUDAHOME},
+\texttt{/usr/local/cuda}, versioned CUDA directories, or \texttt{which nvcc}. \\
+\texttt{MPI\_HOME} & MPI root containing \texttt{include/mpi.h}; auto-detected
+from common OpenMPI locations or \texttt{mpirun}/\texttt{mpicc}. \\
+\texttt{SMCODE} & CUDA architecture passed to \texttt{nvcc}; default
+\texttt{sm\_86}. \\
+\texttt{CGFD2D\_NVCC\_EXTRA} & Extra options appended to every \texttt{nvcc}
+command. \\
+\texttt{CGFD2D\_LOWMEM} & Set to \texttt{fp16} to enable FP16 low-memory
+storage (default off). \\
+\texttt{CGFD2D\_FUSED\_RK} & Default \texttt{1}; set to \texttt{0} to use the
+Python/PyTorch RK combine control path. \\
+\bottomrule
+\end{tabular}
+\caption{Environment variables recognized by the build and runtime.}
+\label{tab_env}
+\end{table}
+
+\section{Repository layout}
+
+\begin{lstlisting}[basicstyle=\ttfamily\footnotesize,
+ caption={Repository directory layout},
+ label={lst_layout}]
+cgfd2d/                  Python runtime package
+  __main__.py            CLI entry point
+  config/                configuration schema, parser, validation
+  grid.py, locate.py     grid/metric setup and coordinate localization
+  boundary.py            CFSPML, ABLEXP, free-surface coefficients
+  source.py, fd.py       source wavelets/localization and FD tables
+  medium.py              medium container, code/import media, rho_to_slow
+  medium_grid.py         grid-medium loc/har/ari and stiffness conversion
+  medium_layer.py        layer-medium loc/har/ari
+  io/                    JSON, .md2grd/.md2lay, and NetCDF I/O
+  solver/                allocation, interface, states, time loop, outputs
+  parallel.py, numeric.py MPI partition and scalar FP32 helpers
+src_cuda/
+  include/               C++ headers
+  bindings/              pybind11 tensor/parameter helpers
+  cuda/                  CUDA kernels and device headers
+  solver_cuda.cu         persistent Simulation, operators, MPI halo transport
+  pybind_module.cpp      cgfd2d._cuda module
+preprocess/              example inputs and preparation tools
+post/                    post-processing and plotting helpers
+docs/                    configuration, numerical methods, user manual
+setup.py, pyproject.toml build configuration
+\end{lstlisting}
+
+\section{Quick workflow}
+
+A complete simulation follows these steps:
+
+\begin{enumerate}
+  \item build the extension (Listing~\ref{lst_build});
+  \item prepare the grid (Chapter~\ref{chapter-grid});
+  \item prepare the medium (Chapter~\ref{chapter-media});
+  \item prepare source and station JSON files
+        (Chapter~\ref{chapter-source});
+  \item write the simulation JSON configuration and run
+        \texttt{python3 -m cgfd2d config.json}
+        (Chapter~\ref{chapter-run});
+  \item inspect and plot NetCDF outputs with \texttt{post/}
+        (Chapter~\ref{chapter-post}).
+\end{enumerate}
+
+The runnable example in \texttt{preprocess/config.json} can be started
+directly after generating its example inputs:
+
+\begin{lstlisting}[language=bash,
+ caption={Run the bundled example},
+ label={lst_example_quick}]
+python3 preprocess/prep_medium/gen_eliso_lay.py
+python3 preprocess/prep_source/gen_source.py
+python3 preprocess/prep_station/gen_station.py
+python3 -m cgfd2d preprocess/config.json
+python3 post/plot_example.py
+\end{lstlisting}

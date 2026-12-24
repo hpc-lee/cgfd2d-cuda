@@ -257,6 +257,10 @@ device buffers:
 
 ## Usage workflow
 
+A printable PDF version of this manual is available at
+[`docs/user_manual/manual_CGFD2D.pdf`](docs/user_manual/manual_CGFD2D.pdf);
+its LaTeX sources and build script are in `docs/user_manual/`.
+
 All commands below are run from the repository root.
 
 ### 1. Build the CUDA extension
@@ -532,5 +536,6 @@ preprocess/                example inputs and preparation tools
 post/                      gather/plot helpers and example plotting script
 docs/                      configuration, numerical_methods, performance,
                            optimization_decisions documentation
+docs/user_manual/          LaTeX/PDF user manual and build script
 setup.py, pyproject.toml   build configuration
 ```

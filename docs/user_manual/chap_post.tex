@@ -1,0 +1,112 @@
+\chapter{Post-processing and Plotting}\label{chapter-post}
+
+\section{Output organization}
+
+NetCDF outputs are written incrementally by the solver in the directory
+selected by \texttt{output.directory}.  For an event named
+\texttt{event\_bench} the main files are:
+
+\begin{lstlisting}[basicstyle=\ttfamily\footnotesize,
+caption={Typical NetCDF output files},
+label={lst_output_files}]
+output/
+  coord_px0_pz0.nc                 grid coordinates (if export_grid)
+  metric_px0_pz0.nc                metric arrays (if export_metric)
+  media_px0_pz0.nc                 medium arrays (if export_medium)
+  volume.nc                        snapshot (if configured)
+  event_bench.stations.nc          station traces
+  event_bench.line_x_1.nc          receiver-line traces
+  event_bench.line_z_1.nc          receiver-line traces
+\end{lstlisting}
+
+Snapshots have dimensions \texttt{(time, k, i)} and include the requested
+velocity/stress/strain variables.  Station traces have dimensions
+\texttt{time} and \texttt{station}, with station coordinates and names in
+the file.  Receiver-line traces have dimensions \texttt{time} and
+\texttt{record}, with the line coordinate and sequence index.  Output times
+start at $t_0+dt$; no $t=0$ frame is written.
+
+\section{Plotting the bundled example}
+
+\texttt{post/plot\_example.py} reads the configuration and example output
+and plots the final \texttt{Vx} snapshot:
+
+\begin{lstlisting}[language=bash,
+caption={Run the example post-processing script},
+label={lst_post_example}]
+python3 post/plot_example.py
+\end{lstlisting}
+
+It writes \texttt{post/example\_figure.png}.  The script uses the
+configuration path \texttt{preprocess/config.json} and reads the snapshot
+name and output directory from that configuration.
+
+\section{Plotting API}
+
+The \texttt{post/} package provides helper functions that gather local
+output files and return plot-ready arrays or figures.  Common entry points:
+
+\begin{itemize}
+  \item \texttt{post.netcdf\_io}: \texttt{gather\_coord},
+        \texttt{gather\_media}, \texttt{gather\_metric},
+        \texttt{gather\_snap}, and NetCDF open helpers;
+  \item \texttt{post.draw\_grid\_coord}: plot grid coordinates;
+  \item \texttt{post.draw\_media}: plot medium properties
+        (\texttt{rho}, \texttt{Vp}, \texttt{Vs}, etc.);
+  \item \texttt{post.draw\_metric}: plot metric fields
+        (\texttt{jac}, \texttt{xi\_x}, etc.);
+  \item \texttt{post.draw\_snap}: plot snapshot frames, with optional GIF
+        output;
+  \item \texttt{post.draw\_seismo\_recv}: plot station seismograms;
+  \item \texttt{post.draw\_seismo\_line}: plot receiver-line seismograms.
+\end{itemize}
+
+Example usage from a Python script or interactive shell:
+
+\begin{lstlisting}[language=Python,
+caption={Using the post-processing functions},
+label={lst_post_api}]
+from post.draw_snap import draw_snap
+from post.draw_seismo_recv import draw_seismo_recv
+from post.draw_seismo_line import draw_seismo_line
+from post.draw_grid_coord import draw_grid_coord
+from post.draw_media import draw_media
+from post.draw_metric import draw_metric
+
+cfg = "preprocess/config.json"
+out = "output"
+
+draw_grid_coord(out, output_path="grid.png")
+draw_media(out, media_type="el_iso", varnm="Vp",
+           output_path="vp.png")
+draw_metric(out, varnm="jac", output_path="jac.png")
+
+draw_snap(cfg, out, id=1, varnm="Vx", savegif=0,
+          save_dir=out)
+draw_seismo_recv(cfg, out, varnm="Vx", out_dir=out)
+draw_seismo_line(cfg, out, lineid=1, varnm="Vz", out_dir=out)
+\end{lstlisting}
+
+The plotting functions accept optional subsampling and time-slice
+parameters; their full signatures and defaults are defined in the
+corresponding modules under \texttt{post/}.  The NetCDF readers work for
+both serial and MPI-gathered outputs because MPI output gathering writes the
+same file layout as serial runs.
+
+\section{Notes on output conventions}
+
+\begin{itemize}
+  \item Snapshot and trace times are post-step times
+        $t_{\mathrm{end}}=(it+1)dt+t_0$.  For convenience,
+        \texttt{draw\_seismo\_recv} and \texttt{draw\_seismo\_line} accept
+        \texttt{include\_t0=True}, which prepends a zero sample at $t_0$;
+  \item Station and line files use float32 NetCDF3 classic arrays;
+  \item Receiver coordinates in line files use the physical coordinates of
+        the sampled grid points; station coordinates are stored in the
+        station file header;
+  \item Near-zero components (for example a horizontal component at a
+        symmetry axis) can have very small absolute values; when comparing
+        FP32 and FP16 outputs, evaluate errors on strong-signal components
+        or use amplitude-weighted metrics as discussed in the performance
+        notes.
+\end{itemize}
