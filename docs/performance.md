@@ -601,14 +601,14 @@ multi-frame velocity/stress/strain snapshots, and two-rank MPI halo runs
 The true process peak with `CGFD2D_LOWMEM=fp16` enabled is
 `max(FP32 pre-scan peak, FP16 formal peak)`: the pre-scan phase allocates the
 full FP32 solver buffers to obtain wavefield peaks before the low-memory
-formal buffers are allocated.  For 5000 x 3000 (201 steps, no snapshot
-staging) the measured FP32 full-buffer peak, which is also the pre-scan
-allocation, is 1644.6 MiB; the measured formal FP16 peak is 836.2 MiB, so the
-overall low-memory process peak is 1644.6 MiB.  For the 5000 x 3000, 5001-step
-case the formal FP16 peak is 950.6 MiB, and the overall low-memory peak
-remains the 1644.6 MiB FP32 pre-scan allocation.  Thus the low-memory mode
-reduces the formal persistent-state allocation, not the peak allocation during
-the FP32 pre-scan.
+formal buffers are allocated.  The measured FP32 pre-scan peak for
+5000 x 3000 is 1644.5 MiB.  For 201 steps (no snapshot staging) the measured
+formal FP16 peak is 843.2 MiB (including the chunked finite-check temporary),
+so the overall low-memory process peak is 1644.5 MiB.  For the 5000 x 3000,
+5001-step case the formal FP16 peak is 957.6 MiB, and the overall low-memory
+peak remains the 1644.5 MiB FP32 pre-scan allocation.  Thus the low-memory
+mode reduces the formal persistent-state allocation, not the peak allocation
+during the FP32 pre-scan.
 
 A limitation of this scheme is that a full-grid FP32 pre-scan is infeasible in
 3D at the grids where the FP16 saving is needed (for example a 5000 x 3000 x
@@ -616,16 +616,23 @@ A limitation of this scheme is that a full-grid FP32 pre-scan is infeasible in
 must either use a smaller calibration grid or a tiled/streamed pre-scan rather
 than the full-grid FP32 buffers used in 2D.
 
-Paired 5000 x 3000, 201-step memory measurement (no snapshot staging):
+Paired 5000 x 3000, 201-step measurement (no snapshot staging):
 
-| Mode | Peak torch allocated |
-|---|---:|
-| FP32 | 1644.6 MiB |
-| FP16 low-memory | 836.2 MiB |
+| Mode | Peak torch allocated | Preprocess | Solve | Total |
+|---|---:|---:|---:|---:|
+| FP32 | 1644.6 MiB | 3.35 s | 3.58 s | 6.92 s |
+| FP16 low-memory | 843.2 MiB | 6.56 s | 2.18 s | 8.70 s |
 
-The persistent-state peak is reduced by 49.2% (about half).  On the full
-5000 x 3000, 5001-step case with its velocity snapshot staging:
-FP16 low-memory peak torch allocated is 950.6 MiB, versus the recorded
-1976 MiB baseline process GPU memory (the extra ~114 MiB is the FP32
-snapshot staging buffer).  The uncontended FP32 reference solve time for the
-full case is 90.067 s (18.01 ms/step).
+The formal peak is reduced by 48.7%.  On the full 5000 x 3000, 5001-step
+case with its velocity snapshot staging:
+
+| Mode | Pre-scan peak | Formal peak | Preprocess | Solve | Total |
+|---|---:|---:|---:|---:|---:|
+| FP32 | n/a | 1759.0 MiB | 3.17 s | 88.97 s (17.79 ms/step) | 92.14 s |
+| FP16 low-memory | 1644.5 MiB | 957.6 MiB | 7.76 s | 53.28 s (10.65 ms/step) | 61.04 s |
+
+The formal peak is reduced by 45.6%, while the overall process peak
+`max(1644.5, 957.6) = 1644.5 MiB` is reduced by 6.5% relative to the 1759.0
+MiB FP32 peak.  Low-memory solve time is 1.67x faster on the full case
+(1.65x on the 201-step case); the extra preprocess time is the FP32 pre-scan
+and coefficient quantization.
