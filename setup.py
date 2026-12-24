@@ -1,6 +1,8 @@
 import os
+import shlex
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 
 from setuptools import Extension, find_packages, setup
 from setuptools.command.build_ext import build_ext
@@ -43,7 +45,9 @@ class CudaBuildExt(build_ext):
                 os.path.join(CUDAHOME, "include"),
                 os.path.join(MPI_HOME, "include"),
             ]
-            for src in CUDA_SOURCES:
+            nvcc_extra = shlex.split(os.environ.get("CGFD2D_NVCC_EXTRA", ""))
+
+            def compile_one(src):
                 obj = os.path.join(
                     obj_dir,
                     os.path.basename(src).replace(".cu", ".o"),
@@ -59,9 +63,14 @@ class CudaBuildExt(build_ext):
                 ]
                 for inc in include_dirs:
                     cmd += ["-I", inc]
+                cmd += nvcc_extra
                 cmd += ["-c", src, "-o", obj]
                 subprocess.check_call(cmd)
-                cu_objs.append(obj)
+                return obj
+
+            max_workers = min(len(CUDA_SOURCES), os.cpu_count() or 1)
+            with ThreadPoolExecutor(max_workers=max_workers) as pool:
+                cu_objs = list(pool.map(compile_one, CUDA_SOURCES))
             ext.extra_objects.extend(cu_objs)
         super().build_extensions()
 
