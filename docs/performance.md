@@ -592,6 +592,24 @@ multi-frame velocity/stress/strain snapshots, and two-rank MPI halo runs
 
 ### Memory and timing
 
+The true process peak with `CGFD2D_LOWMEM=fp16` enabled is
+`max(FP32 pre-scan peak, FP16 formal peak)`: the pre-scan phase allocates the
+full FP32 solver buffers to obtain wavefield peaks before the low-memory
+formal buffers are allocated.  For 5000 x 3000 (201 steps, no snapshot
+staging) the measured FP32 full-buffer peak, which is also the pre-scan
+allocation, is 1644.6 MiB; the measured formal FP16 peak is 836.2 MiB, so the
+overall low-memory process peak is 1644.6 MiB.  For the 5000 x 3000, 5001-step
+case the formal FP16 peak is 950.6 MiB, and the overall low-memory peak
+remains the 1644.6 MiB FP32 pre-scan allocation.  Thus the low-memory mode
+reduces the formal persistent-state allocation, not the peak allocation during
+the FP32 pre-scan.
+
+A limitation of this scheme is that a full-grid FP32 pre-scan is infeasible in
+3D at the grids where the FP16 saving is needed (for example a 5000 x 3000 x
+3000 FP32 pre-scan would require terabytes of memory).  In 3D the pre-scan
+must either use a smaller calibration grid or a tiled/streamed pre-scan rather
+than the full-grid FP32 buffers used in 2D.
+
 Paired 5000 x 3000, 201-step measurement (no snapshot staging, same GPU
 conditions):
 
