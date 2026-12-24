@@ -306,6 +306,25 @@ def _prepare_boundary_data(cfg: SimulationConfig, inputs, md, dt: float,
     return boundary_params, boundary_data
 
 
+def _check_lowmem_finite(levels: WaveLevels, completed_steps: int) -> None:
+    active = levels.pre
+    if int(active.numel()) > 0 and not bool(
+        torch.isfinite(active).all().item()
+    ):
+        raise RuntimeError(
+            "CGFD2D_LOWMEM=fp16: non-finite value in active wavefield layer "
+            f"at chunk end (completed steps={completed_steps})"
+        )
+    aux = getattr(levels, "aux_pre", None)
+    if aux is not None and int(aux.numel()) > 0 and not bool(
+        torch.isfinite(aux).all().item()
+    ):
+        raise RuntimeError(
+            "CGFD2D_LOWMEM=fp16: non-finite value in active PML auxiliary "
+            f"layer at chunk end (completed steps={completed_steps})"
+        )
+
+
 def _run_solver_chunks(sim, cfg: SimulationConfig, fd_tables, dt: float,
                        steps: int, writers, parallel, meta,
                        levels: WaveLevels) -> None:
@@ -319,6 +338,8 @@ def _run_solver_chunks(sim, cfg: SimulationConfig, fd_tables, dt: float,
             for it in range(start, start + n):
                 run_time_step(sim, fd_tables, float(dt), it, levels,
                               halo=halo)
+            if sim.lowmem():
+                _check_lowmem_finite(levels, start + n)
             local_chunk = sim.finish_chunk()
             chunk = gather_chunk_outputs(local_chunk, parallel, meta)
             if writers is not None and chunk is not None:
