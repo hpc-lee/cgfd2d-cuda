@@ -90,7 +90,8 @@ measurement sets and are kept as cross-references rather than duplicated data.
 The opt-in `CGFD2D_LOWMEM=fp16` path stores wavefield (four layers), metric
 (5 arrays), and medium components as scaled FP16 while keeping arithmetic,
 PML auxiliary state, source/PML coefficients, sampling buffers, and NetCDF
-I/O in FP32.  Measured b03 (801 steps) accuracy is in the documented 5e-2
-budget (stress-family relative L2 about 1.2e-2 to 1.8e-2, velocity about
-3e-3); details and large-case memory/time measurements are in
-`docs/performance.md`.
+I/O in FP32.  Measured b03 (801 steps) relative-L2 and main-signal errors are in the
+documented 5e-2 budget (stress-family relative L2 about 1.2e-2 to 1.8e-2,
+velocity about 3e-3); the strict per-trace allclose item is not met under
+K=1 (see `docs/performance.md`); details and large-case memory/time
+measurements are in `docs/performance.md`.

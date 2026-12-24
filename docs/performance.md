@@ -563,13 +563,19 @@ velocity error is a few 1e-3.  On the main signal segment (samples above 10%
 of each strong trace's peak), the local relative L2 error over physical
 traces is at most about 1.2e-2 (e.g. line_x Txx 4.0e-3, Tzz 1.05e-2,
 Txz 1.20e-2, Vx 3.75e-3, Vz 3.10e-3; stations Txx 3.88e-3, Tzz 8.98e-3,
-Txz 1.06e-2).  As noted in the plan, physically near-zero channels
-(`line_z` Vx and Txz) are dominated by the FP16 noise floor and are not
-meaningful as relative-error traces; strict pointwise allclose with an
-absolute floor of `peak * 1e-3` on every sample is also tighter than the
-accumulated K=1 FP16 noise at zero crossings and in the tail, while the
-trace-peak-normalized maximum errors are about 0.9% for velocity and
-0.6-1.3% for Txx/Tzz.
+Txz 1.06e-2).
+
+**Acceptance item 2 (per-trace `allclose(rtol=1e-2, atol=trace_peak*1e-3)`)
+is not met.**  No velocity or stress trace passes this pointwise check
+(velocity `0/30` on line_x, for example); even on strong traces the K=1 FP16
+noise floor is about 3e-3 to 1e-2 of the trace peak, above the 1e-3 absolute
+floor used by the check, so zero crossings and tail samples fail.  This is
+inherent to K=1 FP16 state storage (and is the tail/near-zero limitation
+noted in the plan).  The only paths to satisfying it are K=8 with time
+tiling (keeping K steps in FP32) or relaxing the absolute tolerance; whether
+to relax the acceptance threshold is a user decision and the criterion was
+not changed here.  Physically near-zero channels (`line_z` Vx and Txz) are
+additionally dominated by the same FP16 noise floor.
 
 All media paths exercised under the switch remain finite: elastic
 isotropic, acoustic isotropic, VTI, anisotropic, PML/free-surface, ABLEXP,
