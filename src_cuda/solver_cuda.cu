@@ -98,11 +98,11 @@ LocalSnapBlock compute_local_snap_block(const SnapshotInfo& snap,
   return lb;
 }
 
-template <bool LM>
+template <bool UseFP16>
 __device__ __forceinline__ float sample_load_index(
     const float* w_end, size_t idx, size_t siz_icmp,
     const float* scales) {
-  if constexpr (LM) {
+  if constexpr (UseFP16) {
     const int comp = static_cast<int>(idx / siz_icmp);
     const __half* wh = reinterpret_cast<const __half*>(w_end);
     return __half2float(wh[idx]) * scales[comp];
@@ -113,7 +113,7 @@ __device__ __forceinline__ float sample_load_index(
   }
 }
 
-template <bool LM>
+template <bool UseFP16>
 __device__ __forceinline__ void sample_accum_body(
     const float* __restrict__ w_end,
     const int* __restrict__ raw_idx,
@@ -128,10 +128,10 @@ __device__ __forceinline__ void sample_accum_body(
     const int ib = slot * 4;
     const int* p = raw_idx + ib;
     const float* w = recv_w + ib;
-    const float s0 = sample_load_index<LM>(w_end, p[0], siz_icmp, scales);
-    const float s1 = sample_load_index<LM>(w_end, p[1], siz_icmp, scales);
-    const float s2 = sample_load_index<LM>(w_end, p[2], siz_icmp, scales);
-    const float s3 = sample_load_index<LM>(w_end, p[3], siz_icmp, scales);
+    const float s0 = sample_load_index<UseFP16>(w_end, p[0], siz_icmp, scales);
+    const float s1 = sample_load_index<UseFP16>(w_end, p[1], siz_icmp, scales);
+    const float s2 = sample_load_index<UseFP16>(w_end, p[2], siz_icmp, scales);
+    const float s3 = sample_load_index<UseFP16>(w_end, p[3], siz_icmp, scales);
     const float lx1 = w[0], lx2 = w[1];
     const float lz1 = w[2], lz2 = w[3];
     const float t0 = __fmul_rn(__fmul_rn(s0, lx1), lz1);
@@ -142,7 +142,7 @@ __device__ __forceinline__ void sample_accum_body(
   } else {
     const int ls = slot - recv_slots;
     const int idx = raw_idx[recv_slots * 4 + ls];
-    val = sample_load_index<LM>(
+    val = sample_load_index<UseFP16>(
         w_end, static_cast<size_t>(idx), siz_icmp, scales);
   }
   accum[static_cast<size_t>(local) * static_cast<size_t>(stride) +
@@ -167,7 +167,7 @@ __global__ void __launch_bounds__(256) sample_accum_kernel(
   }
 }
 
-template <bool LM>
+template <bool UseFP16>
 __device__ __forceinline__ void snapshot_frame_body(
     const float* __restrict__ w_end,
     const float* __restrict__ lam3d_raw,
@@ -190,13 +190,13 @@ __device__ __forceinline__ void snapshot_frame_body(
   const size_t base =
       static_cast<size_t>(frame_idx) * static_cast<size_t>(ncomp) * fe +
       static_cast<size_t>(idx);
-  auto Vx = wave_cview<LM>(w_end, 0, siz_icmp, scales);
-  auto Vz = wave_cview<LM>(w_end, 1, siz_icmp, scales);
-  auto Txx = wave_cview<LM>(w_end, 2, siz_icmp, scales);
-  auto Tzz = wave_cview<LM>(w_end, 3, siz_icmp, scales);
-  auto Txz = wave_cview<LM>(w_end, 4, siz_icmp, scales);
-  auto lam3d = make_cview<LM>(lam3d_raw, scales_medium(scales, 2));
-  auto mu3d = make_cview<LM>(mu3d_raw, scales_medium(scales, 3));
+  auto Vx = wave_cview<UseFP16>(w_end, 0, siz_icmp, scales);
+  auto Vz = wave_cview<UseFP16>(w_end, 1, siz_icmp, scales);
+  auto Txx = wave_cview<UseFP16>(w_end, 2, siz_icmp, scales);
+  auto Tzz = wave_cview<UseFP16>(w_end, 3, siz_icmp, scales);
+  auto Txz = wave_cview<UseFP16>(w_end, 4, siz_icmp, scales);
+  auto lam3d = make_cview<UseFP16>(lam3d_raw, scales_medium(scales, 2));
+  auto mu3d = make_cview<UseFP16>(mu3d_raw, scales_medium(scales, 3));
   int c = 0;
   if (out_vel) {
     out_buf[base + static_cast<size_t>(c++) * fe] = Vx[iptr];

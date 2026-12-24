@@ -63,14 +63,14 @@ __device__ __forceinline__ void rk_combine_three(
   }
 }
 
-template <bool LM>
+template <bool UseFP16>
 __device__ __forceinline__ void rk_combine_elem_wave(
     const rk_combine_t& c, const float* scales, int comp,
     size_t siz_icmp, size_t iptr, float rhs) {
   if (c.stage_kind < 0) return;
-  auto pre = wave_cview<LM>(c.pre, comp, siz_icmp, scales);
-  auto tmp = wave_view<LM>(c.tmp, comp, siz_icmp, scales);
-  auto end = wave_view<LM>(c.end, comp, siz_icmp, scales);
+  auto pre = wave_cview<UseFP16>(c.pre, comp, siz_icmp, scales);
+  auto tmp = wave_view<UseFP16>(c.tmp, comp, siz_icmp, scales);
+  auto end = wave_view<UseFP16>(c.end, comp, siz_icmp, scales);
   if (c.stage_kind == 0) {
     const float pv = pre[iptr];
     tmp[iptr] = pv + c.coef_a * rhs;
@@ -80,7 +80,7 @@ __device__ __forceinline__ void rk_combine_elem_wave(
   }
 }
 
-template <bool LM>
+template <bool UseFP16>
 __device__ __forceinline__ void rk_combine_five_wave(
     const rk_combine_t& c, const float* scales, size_t siz_icmp,
     size_t iptr, int ak, int top_free, int vel_fs_min,
@@ -89,27 +89,27 @@ __device__ __forceinline__ void rk_combine_five_wave(
   if (c.stage_kind < 0) return;
   if (c.source_mask[iptr] & 3) return;
   if (!(top_free && ak >= vel_fs_min)) {
-    rk_combine_elem_wave<LM>(c, scales, 0, siz_icmp, iptr, vx);
-    rk_combine_elem_wave<LM>(c, scales, 1, siz_icmp, iptr, vz);
+    rk_combine_elem_wave<UseFP16>(c, scales, 0, siz_icmp, iptr, vx);
+    rk_combine_elem_wave<UseFP16>(c, scales, 1, siz_icmp, iptr, vz);
   }
   if (!(top_free && ak >= stress_fs_min)) {
-    rk_combine_elem_wave<LM>(c, scales, 2, siz_icmp, iptr, txx);
-    rk_combine_elem_wave<LM>(c, scales, 3, siz_icmp, iptr, tzz);
-    rk_combine_elem_wave<LM>(c, scales, 4, siz_icmp, iptr, txz);
+    rk_combine_elem_wave<UseFP16>(c, scales, 2, siz_icmp, iptr, txx);
+    rk_combine_elem_wave<UseFP16>(c, scales, 3, siz_icmp, iptr, tzz);
+    rk_combine_elem_wave<UseFP16>(c, scales, 4, siz_icmp, iptr, txz);
   }
 }
 
-template <bool LM>
+template <bool UseFP16>
 __device__ __forceinline__ void rk_combine_three_wave(
     const rk_combine_t& c, const float* scales, size_t siz_icmp,
     size_t iptr, int ak, int top_free, int vel_fs_min,
     int stress_fs_min, float vx, float vz, float p) {
   if (c.stage_kind < 0) return;
   if (c.source_mask[iptr] & 3) return;
-  rk_combine_elem_wave<LM>(c, scales, 0, siz_icmp, iptr, vx);
-  rk_combine_elem_wave<LM>(c, scales, 1, siz_icmp, iptr, vz);
+  rk_combine_elem_wave<UseFP16>(c, scales, 0, siz_icmp, iptr, vx);
+  rk_combine_elem_wave<UseFP16>(c, scales, 1, siz_icmp, iptr, vz);
   if (!(top_free && ak >= stress_fs_min)) {
-    rk_combine_elem_wave<LM>(c, scales, 2, siz_icmp, iptr, p);
+    rk_combine_elem_wave<UseFP16>(c, scales, 2, siz_icmp, iptr, p);
   }
 }
 

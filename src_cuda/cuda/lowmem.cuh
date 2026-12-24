@@ -58,23 +58,23 @@ struct ScaledArray<true, CONST> {
   }
 };
 
-template <bool LM>
-__device__ __forceinline__ ScaledArray<LM, true> make_cview(
+template <bool UseFP16>
+__device__ __forceinline__ ScaledArray<UseFP16, true> make_cview(
     const float* raw, float scale) {
-  if constexpr (LM) {
-    return ScaledArray<LM, true>(reinterpret_cast<const __half*>(raw), scale);
+  if constexpr (UseFP16) {
+    return ScaledArray<UseFP16, true>(reinterpret_cast<const __half*>(raw), scale);
   } else {
-    return ScaledArray<LM, true>(raw);
+    return ScaledArray<UseFP16, true>(raw);
   }
 }
 
-template <bool LM>
-__device__ __forceinline__ ScaledArray<LM, false> make_view(
+template <bool UseFP16>
+__device__ __forceinline__ ScaledArray<UseFP16, false> make_view(
     float* raw, float scale) {
-  if constexpr (LM) {
-    return ScaledArray<LM, false>(reinterpret_cast<__half*>(raw), scale);
+  if constexpr (UseFP16) {
+    return ScaledArray<UseFP16, false>(reinterpret_cast<__half*>(raw), scale);
   } else {
-    return ScaledArray<LM, false>(raw);
+    return ScaledArray<UseFP16, false>(raw);
   }
 }
 
@@ -88,9 +88,9 @@ __device__ __forceinline__ float scales_medium(
   return scales ? scales[10 + idx] : 1.0f;
 }
 
-template <bool LM>
+template <bool UseFP16>
 __device__ __forceinline__ float wave_scale(const float* scales, int comp) {
-  if constexpr (LM) {
+  if constexpr (UseFP16) {
     return scales[comp];
   } else {
     (void)scales;
@@ -99,40 +99,40 @@ __device__ __forceinline__ float wave_scale(const float* scales, int comp) {
   }
 }
 
-template <bool LM>
-__device__ __forceinline__ ScaledArray<LM, true> wave_cview(
+template <bool UseFP16>
+__device__ __forceinline__ ScaledArray<UseFP16, true> wave_cview(
     const float* layer_base, int comp, size_t siz_icmp,
     const float* scales) {
-  if constexpr (LM) {
+  if constexpr (UseFP16) {
     const __half* p = reinterpret_cast<const __half*>(layer_base) +
                       static_cast<size_t>(comp) * siz_icmp;
-    return ScaledArray<LM, true>(p, scales[comp]);
+    return ScaledArray<UseFP16, true>(p, scales[comp]);
   } else {
     (void)scales;
-    return ScaledArray<LM, true>(layer_base +
+    return ScaledArray<UseFP16, true>(layer_base +
         static_cast<size_t>(comp) * siz_icmp);
   }
 }
 
-template <bool LM>
-__device__ __forceinline__ ScaledArray<LM, false> wave_view(
+template <bool UseFP16>
+__device__ __forceinline__ ScaledArray<UseFP16, false> wave_view(
     float* layer_base, int comp, size_t siz_icmp,
     const float* scales) {
-  if constexpr (LM) {
+  if constexpr (UseFP16) {
     __half* p = reinterpret_cast<__half*>(layer_base) +
                 static_cast<size_t>(comp) * siz_icmp;
-    return ScaledArray<LM, false>(p, scales[comp]);
+    return ScaledArray<UseFP16, false>(p, scales[comp]);
   } else {
     (void)scales;
-    return ScaledArray<LM, false>(layer_base +
+    return ScaledArray<UseFP16, false>(layer_base +
         static_cast<size_t>(comp) * siz_icmp);
   }
 }
 
-template <bool LM>
+template <bool UseFP16>
 __device__ __forceinline__ void scaled_atomic_add(
-    ScaledArray<LM, false> arr, size_t i, float v) {
-  if constexpr (LM) {
+    ScaledArray<UseFP16, false> arr, size_t i, float v) {
+  if constexpr (UseFP16) {
     atomicAdd(arr.base + i, __float2half_rn(v * arr.inv_scale));
   } else {
     atomicAdd(arr.base + i, v);

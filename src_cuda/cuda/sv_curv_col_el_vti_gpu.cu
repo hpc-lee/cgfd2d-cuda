@@ -6,7 +6,7 @@
 #include "cuda_common.h"
 #include "inner_drp.cuh"
 
-template <int XDIR, int ZDIR, int PTS, bool LM>
+template <int XDIR, int ZDIR, int PTS, bool UseFP16>
 __device__ __forceinline__ void
 el_vti_inner_body(
     const float* w_cur, float* w_rhs, size_t siz_icmp, size_t siz_iz,
@@ -18,25 +18,25 @@ el_vti_inner_body(
     rk_combine_t comb, int top_free, int vel_fs_min,
     int stress_fs_min, const float* scales)
 {
-  auto Vx = wave_cview<LM>(w_cur, 0, siz_icmp, scales);
-  auto Vz = wave_cview<LM>(w_cur, 1, siz_icmp, scales);
-  auto Txx = wave_cview<LM>(w_cur, 2, siz_icmp, scales);
-  auto Tzz = wave_cview<LM>(w_cur, 3, siz_icmp, scales);
-  auto Txz = wave_cview<LM>(w_cur, 4, siz_icmp, scales);
-  auto hVx = wave_view<LM>(w_rhs, 0, siz_icmp, scales);
-  auto hVz = wave_view<LM>(w_rhs, 1, siz_icmp, scales);
-  auto hTxx = wave_view<LM>(w_rhs, 2, siz_icmp, scales);
-  auto hTzz = wave_view<LM>(w_rhs, 3, siz_icmp, scales);
-  auto hTxz = wave_view<LM>(w_rhs, 4, siz_icmp, scales);
-  auto xi_x_a = make_cview<LM>(xi_x, scales_metric(scales, 0));
-  auto xi_z_a = make_cview<LM>(xi_z, scales_metric(scales, 1));
-  auto zt_x_a = make_cview<LM>(zeta_x, scales_metric(scales, 2));
-  auto zt_z_a = make_cview<LM>(zeta_z, scales_metric(scales, 3));
-  auto c11d = make_cview<LM>(c11, scales_medium(scales, 4));
-  auto c13d = make_cview<LM>(c13, scales_medium(scales, 5));
-  auto c33d = make_cview<LM>(c33, scales_medium(scales, 7));
-  auto c55d = make_cview<LM>(c55, scales_medium(scales, 9));
-  auto slw3d = make_cview<LM>(rho, scales_medium(scales, 0));
+  auto Vx = wave_cview<UseFP16>(w_cur, 0, siz_icmp, scales);
+  auto Vz = wave_cview<UseFP16>(w_cur, 1, siz_icmp, scales);
+  auto Txx = wave_cview<UseFP16>(w_cur, 2, siz_icmp, scales);
+  auto Tzz = wave_cview<UseFP16>(w_cur, 3, siz_icmp, scales);
+  auto Txz = wave_cview<UseFP16>(w_cur, 4, siz_icmp, scales);
+  auto hVx = wave_view<UseFP16>(w_rhs, 0, siz_icmp, scales);
+  auto hVz = wave_view<UseFP16>(w_rhs, 1, siz_icmp, scales);
+  auto hTxx = wave_view<UseFP16>(w_rhs, 2, siz_icmp, scales);
+  auto hTzz = wave_view<UseFP16>(w_rhs, 3, siz_icmp, scales);
+  auto hTxz = wave_view<UseFP16>(w_rhs, 4, siz_icmp, scales);
+  auto xi_x_a = make_cview<UseFP16>(xi_x, scales_metric(scales, 0));
+  auto xi_z_a = make_cview<UseFP16>(xi_z, scales_metric(scales, 1));
+  auto zt_x_a = make_cview<UseFP16>(zeta_x, scales_metric(scales, 2));
+  auto zt_z_a = make_cview<UseFP16>(zeta_z, scales_metric(scales, 3));
+  auto c11d = make_cview<UseFP16>(c11, scales_medium(scales, 4));
+  auto c13d = make_cview<UseFP16>(c13, scales_medium(scales, 5));
+  auto c33d = make_cview<UseFP16>(c33, scales_medium(scales, 7));
+  auto c55d = make_cview<UseFP16>(c55, scales_medium(scales, 9));
+  auto slw3d = make_cview<UseFP16>(rho, scales_medium(scales, 0));
 
   constexpr int TILE_X = INNER_BLOCK_X * INNER_PTS;
   const int x0 = blockIdx.x * TILE_X;
@@ -89,7 +89,7 @@ el_vti_inner_body(
       hTxx[iptr] = outTxx;
       hTzz[iptr] = outTzz;
       hTxz[iptr] = outTxz;
-      rk_combine_five_wave<LM>(comb, scales, siz_icmp, iptr,
+      rk_combine_five_wave<UseFP16>(comb, scales, siz_icmp, iptr,
                                iz + nk1, top_free, vel_fs_min,
                                stress_fs_min, outVx, outVz,
                                outTxx, outTzz, outTxz);

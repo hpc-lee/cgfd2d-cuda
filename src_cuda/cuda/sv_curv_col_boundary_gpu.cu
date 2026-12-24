@@ -24,15 +24,15 @@ template <int MEDIUM>
 struct Policy {
   static constexpr bool acoustic = (MEDIUM == CONST_MEDIUM_ACOUSTIC_ISO);
 
-  template <bool LM>
+  template <bool UseFP16>
   __device__ __forceinline__ static void load_medium(
-      const ScaledArray<LM, true>& rho,
-      const ScaledArray<LM, true>& a,
-      const ScaledArray<LM, true>& b,
-      const ScaledArray<LM, true>& c,
-      const ScaledArray<LM, true>& d,
-      const ScaledArray<LM, true>& e,
-      const ScaledArray<LM, true>& f,
+      const ScaledArray<UseFP16, true>& rho,
+      const ScaledArray<UseFP16, true>& a,
+      const ScaledArray<UseFP16, true>& b,
+      const ScaledArray<UseFP16, true>& c,
+      const ScaledArray<UseFP16, true>& d,
+      const ScaledArray<UseFP16, true>& e,
+      const ScaledArray<UseFP16, true>& f,
       size_t iptr, MedVals& v) {
     if constexpr (MEDIUM == CONST_MEDIUM_ACOUSTIC_ISO) {
       v.kappa = a[iptr];
@@ -174,30 +174,30 @@ __device__ __forceinline__ int med_scale_slot(int role) {
   }
 }
 
-template <int MEDIUM, bool LM>
+template <int MEDIUM, bool UseFP16>
 struct MedView {
-  ScaledArray<LM, true> rho, a, b, c, d, e, f;
+  ScaledArray<UseFP16, true> rho, a, b, c, d, e, f;
   __device__ __forceinline__ MedView(
       const float* rho_raw, const float* a_raw, const float* b_raw,
       const float* c_raw, const float* d_raw, const float* e_raw,
       const float* f_raw, const float* scales) :
-      rho(make_cview<LM>(rho_raw, scales_medium(
+      rho(make_cview<UseFP16>(rho_raw, scales_medium(
           scales, med_scale_slot<MEDIUM>(0)))),
-      a(make_cview<LM>(a_raw, scales_medium(
+      a(make_cview<UseFP16>(a_raw, scales_medium(
           scales, med_scale_slot<MEDIUM>(1)))),
-      b(make_cview<LM>(b_raw, scales_medium(
+      b(make_cview<UseFP16>(b_raw, scales_medium(
           scales, med_scale_slot<MEDIUM>(2)))),
-      c(make_cview<LM>(c_raw, scales_medium(
+      c(make_cview<UseFP16>(c_raw, scales_medium(
           scales, med_scale_slot<MEDIUM>(3)))),
-      d(make_cview<LM>(d_raw, scales_medium(
+      d(make_cview<UseFP16>(d_raw, scales_medium(
           scales, med_scale_slot<MEDIUM>(4)))),
-      e(make_cview<LM>(e_raw, scales_medium(
+      e(make_cview<UseFP16>(e_raw, scales_medium(
           scales, med_scale_slot<MEDIUM>(5)))),
-      f(make_cview<LM>(f_raw, scales_medium(
+      f(make_cview<UseFP16>(f_raw, scales_medium(
           scales, med_scale_slot<MEDIUM>(6)))) {}
 };
 
-template <int MEDIUM, bool LM>
+template <int MEDIUM, bool UseFP16>
 __device__ __forceinline__ void run_timg_elastic(
     size_t siz_icmp, size_t siz_iz,
     int ni1, int ni, int nk2,
@@ -206,17 +206,17 @@ __device__ __forceinline__ void run_timg_elastic(
     const float* jac3d_raw, const float* rho_raw,
     const fd_stage_ops_t& fd_ops, const rk_combine_t& comb,
     float* w_cur_d, float* w_rhs_d, const float* scales) {
-  auto Txx = wave_cview<LM>(w_cur_d, 2, siz_icmp, scales);
-  auto Tzz = wave_cview<LM>(w_cur_d, 3, siz_icmp, scales);
-  auto Txz = wave_cview<LM>(w_cur_d, 4, siz_icmp, scales);
-  auto hVx = wave_view<LM>(w_rhs_d, 0, siz_icmp, scales);
-  auto hVz = wave_view<LM>(w_rhs_d, 1, siz_icmp, scales);
-  auto xi_x = make_cview<LM>(xi_x_raw, scales_metric(scales, 0));
-  auto xi_z = make_cview<LM>(xi_z_raw, scales_metric(scales, 1));
-  auto zt_x = make_cview<LM>(zt_x_raw, scales_metric(scales, 2));
-  auto zt_z = make_cview<LM>(zt_z_raw, scales_metric(scales, 3));
-  auto jac3d = make_cview<LM>(jac3d_raw, scales_metric(scales, 4));
-  auto slw3d = make_cview<LM>(rho_raw, scales_medium(
+  auto Txx = wave_cview<UseFP16>(w_cur_d, 2, siz_icmp, scales);
+  auto Tzz = wave_cview<UseFP16>(w_cur_d, 3, siz_icmp, scales);
+  auto Txz = wave_cview<UseFP16>(w_cur_d, 4, siz_icmp, scales);
+  auto hVx = wave_view<UseFP16>(w_rhs_d, 0, siz_icmp, scales);
+  auto hVz = wave_view<UseFP16>(w_rhs_d, 1, siz_icmp, scales);
+  auto xi_x = make_cview<UseFP16>(xi_x_raw, scales_metric(scales, 0));
+  auto xi_z = make_cview<UseFP16>(xi_z_raw, scales_metric(scales, 1));
+  auto zt_x = make_cview<UseFP16>(zt_x_raw, scales_metric(scales, 2));
+  auto zt_z = make_cview<UseFP16>(zt_z_raw, scales_metric(scales, 3));
+  auto jac3d = make_cview<UseFP16>(jac3d_raw, scales_metric(scales, 4));
+  auto slw3d = make_cview<UseFP16>(rho_raw, scales_medium(
       scales, med_scale_slot<MEDIUM>(0)));
 
   const float* lfdx_coef = c_fdx_coef + fd_ops.fdx_coef_off;
@@ -270,7 +270,7 @@ __device__ __forceinline__ void run_timg_elastic(
       hVx[iptr] = outVx;
       if (comb.stage_kind >= 0 &&
           (comb.source_mask[iptr] & 3) == 0) {
-        rk_combine_elem_wave<LM>(comb, scales, 0, siz_icmp, iptr, outVx);
+        rk_combine_elem_wave<UseFP16>(comb, scales, 0, siz_icmp, iptr, outVx);
       }
 
       for (n = 0; n < fdx_len; n++) {
@@ -296,13 +296,13 @@ __device__ __forceinline__ void run_timg_elastic(
       hVz[iptr] = outVz;
       if (comb.stage_kind >= 0 &&
           (comb.source_mask[iptr] & 3) == 0) {
-        rk_combine_elem_wave<LM>(comb, scales, 1, siz_icmp, iptr, outVz);
+        rk_combine_elem_wave<UseFP16>(comb, scales, 1, siz_icmp, iptr, outVz);
       }
     }
   }
 }
 
-template <int MEDIUM, bool LM>
+template <int MEDIUM, bool UseFP16>
 __device__ __forceinline__ void run_vlow(
     size_t siz_icmp, size_t siz_iz,
     int ni1, int ni, int nk2,
@@ -315,17 +315,17 @@ __device__ __forceinline__ void run_vlow(
     float* w_cur_d, float* w_rhs_d, float* vecVx2Vz,
     const float* scales) {
   constexpr bool acoustic = Policy<MEDIUM>::acoustic;
-  auto Vx = wave_cview<LM>(w_cur_d, 0, siz_icmp, scales);
-  auto Vz = wave_cview<LM>(w_cur_d, 1, siz_icmp, scales);
-  auto hTxx = wave_view<LM>(w_rhs_d, 2, siz_icmp, scales);
-  auto xi_x = make_cview<LM>(xi_x_raw, scales_metric(scales, 0));
-  auto xi_z = make_cview<LM>(xi_z_raw, scales_metric(scales, 1));
-  auto zt_x = make_cview<LM>(zt_x_raw, scales_metric(scales, 2));
-  auto zt_z = make_cview<LM>(zt_z_raw, scales_metric(scales, 3));
-  MedView<MEDIUM, LM> med(rho_raw, md_a_raw, md_b_raw, md_c_raw,
+  auto Vx = wave_cview<UseFP16>(w_cur_d, 0, siz_icmp, scales);
+  auto Vz = wave_cview<UseFP16>(w_cur_d, 1, siz_icmp, scales);
+  auto hTxx = wave_view<UseFP16>(w_rhs_d, 2, siz_icmp, scales);
+  auto xi_x = make_cview<UseFP16>(xi_x_raw, scales_metric(scales, 0));
+  auto xi_z = make_cview<UseFP16>(xi_z_raw, scales_metric(scales, 1));
+  auto zt_x = make_cview<UseFP16>(zt_x_raw, scales_metric(scales, 2));
+  auto zt_z = make_cview<UseFP16>(zt_z_raw, scales_metric(scales, 3));
+  MedView<MEDIUM, UseFP16> med(rho_raw, md_a_raw, md_b_raw, md_c_raw,
                           md_d_raw, md_e_raw, md_f_raw, scales);
-  auto hTzz = wave_view<LM>(w_rhs_d, 3, siz_icmp, scales);
-  auto hTxz = wave_view<LM>(w_rhs_d, 4, siz_icmp, scales);
+  auto hTzz = wave_view<UseFP16>(w_rhs_d, 3, siz_icmp, scales);
+  auto hTxz = wave_view<UseFP16>(w_rhs_d, 4, siz_icmp, scales);
   const float* lfdx_coef = c_fdx_coef + fd_ops.fdx_coef_off;
   int k;
   int n_fd;
@@ -379,7 +379,7 @@ __device__ __forceinline__ void run_vlow(
         hTxx[iptr] = outTxx;
         if (comb.stage_kind >= 0 &&
           (comb.source_mask[iptr] & 3) == 0) {
-          rk_combine_elem_wave<LM>(comb, scales, 2, siz_icmp, iptr, outTxx);
+          rk_combine_elem_wave<UseFP16>(comb, scales, 2, siz_icmp, iptr, outTxx);
         }
       } else {
         if (k == nk2) {
@@ -400,16 +400,16 @@ __device__ __forceinline__ void run_vlow(
         hTxz[iptr] = hxz;
         if (comb.stage_kind >= 0 &&
           (comb.source_mask[iptr] & 3) == 0) {
-          rk_combine_elem_wave<LM>(comb, scales, 2, siz_icmp, iptr, hxx);
-          rk_combine_elem_wave<LM>(comb, scales, 3, siz_icmp, iptr, hzz);
-          rk_combine_elem_wave<LM>(comb, scales, 4, siz_icmp, iptr, hxz);
+          rk_combine_elem_wave<UseFP16>(comb, scales, 2, siz_icmp, iptr, hxx);
+          rk_combine_elem_wave<UseFP16>(comb, scales, 3, siz_icmp, iptr, hzz);
+          rk_combine_elem_wave<UseFP16>(comb, scales, 4, siz_icmp, iptr, hxz);
         }
       }
     }
   }
 }
 
-template <int MEDIUM, bool LM>
+template <int MEDIUM, bool UseFP16>
 __device__ __forceinline__ void run_source(
     size_t siz_icmp, const float* jac3d_raw, const float* rho_raw,
     float* w_rhs_d,
@@ -423,13 +423,13 @@ __device__ __forceinline__ void run_source(
     const float* src_Mxx, const float* src_Mzz, const float* src_Mxz,
     size_t source_thread, const float* scales) {
   constexpr bool acoustic = Policy<MEDIUM>::acoustic;
-  auto hVx = wave_view<LM>(w_rhs_d, 0, siz_icmp, scales);
-  auto hVz = wave_view<LM>(w_rhs_d, 1, siz_icmp, scales);
-  auto hTxx = wave_view<LM>(w_rhs_d, 2, siz_icmp, scales);
-  auto hTzz = wave_view<LM>(w_rhs_d, 3, siz_icmp, scales);
-  auto hTxz = wave_view<LM>(w_rhs_d, 4, siz_icmp, scales);
-  auto jac3d = make_cview<LM>(jac3d_raw, scales_metric(scales, 4));
-  auto slw3d = make_cview<LM>(rho_raw, scales_medium(
+  auto hVx = wave_view<UseFP16>(w_rhs_d, 0, siz_icmp, scales);
+  auto hVz = wave_view<UseFP16>(w_rhs_d, 1, siz_icmp, scales);
+  auto hTxx = wave_view<UseFP16>(w_rhs_d, 2, siz_icmp, scales);
+  auto hTzz = wave_view<UseFP16>(w_rhs_d, 3, siz_icmp, scales);
+  auto hTxz = wave_view<UseFP16>(w_rhs_d, 4, siz_icmp, scales);
+  auto jac3d = make_cview<UseFP16>(jac3d_raw, scales_metric(scales, 4));
+  auto slw3d = make_cview<UseFP16>(rho_raw, scales_medium(
       scales, med_scale_slot<MEDIUM>(0)));
   int max_ext = src_max_ext;
   float fx, fz;
@@ -466,15 +466,15 @@ __device__ __forceinline__ void run_source(
         float coef = ptr_ext_coef[i_ext];
         if (src_force_actived == 1) {
           float V = coef * slw3d[iptr] / jac3d[iptr];
-          scaled_atomic_add<LM>(hVx, iptr, fx * V);
-          scaled_atomic_add<LM>(hVz, iptr, fz * V);
+          scaled_atomic_add<UseFP16>(hVx, iptr, fx * V);
+          scaled_atomic_add<UseFP16>(hVz, iptr, fz * V);
         }
         if (src_moment_actived == 1) {
           float rjac = coef / jac3d[iptr];
-          scaled_atomic_add<LM>(hTxx, iptr, -Mxx * rjac);
+          scaled_atomic_add<UseFP16>(hTxx, iptr, -Mxx * rjac);
           if constexpr (!acoustic) {
-            scaled_atomic_add<LM>(hTzz, iptr, -Mzz * rjac);
-            scaled_atomic_add<LM>(hTxz, iptr, -Mxz * rjac);
+            scaled_atomic_add<UseFP16>(hTzz, iptr, -Mzz * rjac);
+            scaled_atomic_add<UseFP16>(hTxz, iptr, -Mxz * rjac);
           }
         }
       }
@@ -482,7 +482,7 @@ __device__ __forceinline__ void run_source(
   }
 }
 
-template <int MEDIUM, bool LM>
+template <int MEDIUM, bool UseFP16>
 __device__ __forceinline__ void boundary_post_body(
     float* w_cur_d, float* w_rhs_d,
     size_t siz_icmp, size_t siz_iz,
@@ -507,12 +507,12 @@ __device__ __forceinline__ void boundary_post_body(
   if (blockIdx.x < static_cast<unsigned int>(free_blocks)) {
     if (!top_free) return;
     if constexpr (!Policy<MEDIUM>::acoustic) {
-      run_timg_elastic<MEDIUM, LM>(
+      run_timg_elastic<MEDIUM, UseFP16>(
           siz_icmp, siz_iz, ni1, ni, nk2,
           xi_x, xi_z, zt_x, zt_z, jac3d, rho, fd_ops, comb,
           w_cur_d, w_rhs_d, scales);
     }
-    run_vlow<MEDIUM, LM>(
+    run_vlow<MEDIUM, UseFP16>(
         siz_icmp, siz_iz, ni1, ni, nk2,
         xi_x, xi_z, zt_x, zt_z,
         rho, md_a, md_b, md_c, md_d, md_e, md_f,
@@ -521,7 +521,7 @@ __device__ __forceinline__ void boundary_post_body(
     size_t source_thread =
         (static_cast<size_t>(blockIdx.x) - free_blocks) * blockDim.x +
         threadIdx.x;
-    run_source<MEDIUM, LM>(
+    run_source<MEDIUM, UseFP16>(
         siz_icmp, jac3d, rho, w_rhs_d,
         src_total_number, src_max_nt, src_max_stage, src_max_ext,
         src_it, src_istage, src_force_actived, src_moment_actived,
@@ -578,12 +578,12 @@ __global__ void __launch_bounds__(64) boundary_post_kernel(
   }
 }
 
-template <bool LM>
+template <bool UseFP16>
 __device__ __forceinline__ void boundary_acoustic_timg_body(
     float* w_cur_d, size_t siz_icmp,
     int ni1, int ni, int nk2, int nz, size_t siz_iz,
     const float* scales) {
-  auto P = wave_view<LM>(w_cur_d, 2, siz_icmp, scales);
+  auto P = wave_view<UseFP16>(w_cur_d, 2, siz_icmp, scales);
   size_t ix = blockIdx.x * blockDim.x + threadIdx.x;
   for (int k = nk2; k < nz; k++) {
     if (ix < static_cast<size_t>(ni)) {
@@ -611,7 +611,7 @@ __global__ void __launch_bounds__(64) boundary_acoustic_timg_kernel(
   }
 }
 
-template <int MEDIUM, bool LM>
+template <int MEDIUM, bool UseFP16>
 __device__ __forceinline__ void apply_pml_face_point(
     const PmlFaceDesc& fd, size_t ix, size_t iz,
     float* w_cur_d, float* w_rhs_d,
@@ -626,22 +626,22 @@ __device__ __forceinline__ void apply_pml_face_point(
     float* vecVx2Vz, int top_free, int nk2,
     const float* scales) {
   constexpr bool acoustic = Policy<MEDIUM>::acoustic;
-  auto xi_x = make_cview<LM>(xi_x_raw, scales_metric(scales, 0));
-  auto xi_z = make_cview<LM>(xi_z_raw, scales_metric(scales, 1));
-  auto zt_x = make_cview<LM>(zt_x_raw, scales_metric(scales, 2));
-  auto zt_z = make_cview<LM>(zt_z_raw, scales_metric(scales, 3));
-  MedView<MEDIUM, LM> med(rho_raw, md_a_raw, md_b_raw, md_c_raw,
+  auto xi_x = make_cview<UseFP16>(xi_x_raw, scales_metric(scales, 0));
+  auto xi_z = make_cview<UseFP16>(xi_z_raw, scales_metric(scales, 1));
+  auto zt_x = make_cview<UseFP16>(zt_x_raw, scales_metric(scales, 2));
+  auto zt_z = make_cview<UseFP16>(zt_z_raw, scales_metric(scales, 3));
+  MedView<MEDIUM, UseFP16> med(rho_raw, md_a_raw, md_b_raw, md_c_raw,
                           md_d_raw, md_e_raw, md_f_raw, scales);
-  auto Vx = wave_cview<LM>(w_cur_d, 0, siz_icmp, scales);
-  auto Vz = wave_cview<LM>(w_cur_d, 1, siz_icmp, scales);
-  auto Txx = wave_cview<LM>(w_cur_d, 2, siz_icmp, scales);
-  auto Tzz = wave_cview<LM>(w_cur_d, 3, siz_icmp, scales);
-  auto Txz = wave_cview<LM>(w_cur_d, 4, siz_icmp, scales);
-  auto hVx = wave_view<LM>(w_rhs_d, 0, siz_icmp, scales);
-  auto hVz = wave_view<LM>(w_rhs_d, 1, siz_icmp, scales);
-  auto hTxx = wave_view<LM>(w_rhs_d, 2, siz_icmp, scales);
-  auto hTzz = wave_view<LM>(w_rhs_d, 3, siz_icmp, scales);
-  auto hTxz = wave_view<LM>(w_rhs_d, 4, siz_icmp, scales);
+  auto Vx = wave_cview<UseFP16>(w_cur_d, 0, siz_icmp, scales);
+  auto Vz = wave_cview<UseFP16>(w_cur_d, 1, siz_icmp, scales);
+  auto Txx = wave_cview<UseFP16>(w_cur_d, 2, siz_icmp, scales);
+  auto Tzz = wave_cview<UseFP16>(w_cur_d, 3, siz_icmp, scales);
+  auto Txz = wave_cview<UseFP16>(w_cur_d, 4, siz_icmp, scales);
+  auto hVx = wave_view<UseFP16>(w_rhs_d, 0, siz_icmp, scales);
+  auto hVz = wave_view<UseFP16>(w_rhs_d, 1, siz_icmp, scales);
+  auto hTxx = wave_view<UseFP16>(w_rhs_d, 2, siz_icmp, scales);
+  auto hTzz = wave_view<UseFP16>(w_rhs_d, 3, siz_icmp, scales);
+  auto hTxz = wave_view<UseFP16>(w_rhs_d, 4, siz_icmp, scales);
   const float* lfdx_coef = c_fdx_coef + fd_ops.fdx_coef_off;
   const float* lfdz_coef = c_fdz_coef + fd_ops.fdz_coef_off;
   int fdx_len = fd_ops.fdx_len;
@@ -802,7 +802,7 @@ __device__ __forceinline__ void apply_pml_face_point(
   }
 }
 
-template <int MEDIUM, bool LM>
+template <int MEDIUM, bool UseFP16>
 __device__ __forceinline__ void boundary_pml_body(
     float* w_cur_d, float* w_rhs_d,
     size_t siz_icmp, size_t siz_iz,
@@ -847,7 +847,7 @@ __device__ __forceinline__ void boundary_pml_body(
         ak >= e.abs_nk1 && ak <= e.abs_nk2) {
       size_t lx = static_cast<size_t>(ai - e.abs_ni1);
       size_t lz = static_cast<size_t>(ak - e.abs_nk1);
-      apply_pml_face_point<MEDIUM, LM>(
+      apply_pml_face_point<MEDIUM, UseFP16>(
           e, lx, lz, w_cur_d, w_rhs_d, siz_icmp, siz_iz,
           xi_x, xi_z, zt_x, zt_z,
           rho, md_a, md_b, md_c, md_d, md_e, md_f,
@@ -858,21 +858,21 @@ __device__ __forceinline__ void boundary_pml_body(
     size_t iptr = static_cast<size_t>(ai) +
                   static_cast<size_t>(ak) * siz_iz;
     if ((comb.source_mask[iptr] & 1) == 0) {
-      auto hVx = wave_cview<LM>(w_rhs_d, 0, siz_icmp, scales);
-      auto hVz = wave_cview<LM>(w_rhs_d, 1, siz_icmp, scales);
-      auto hTxx = wave_cview<LM>(w_rhs_d, 2, siz_icmp, scales);
-      rk_combine_elem_wave<LM>(comb, scales, 0, siz_icmp, iptr,
+      auto hVx = wave_cview<UseFP16>(w_rhs_d, 0, siz_icmp, scales);
+      auto hVz = wave_cview<UseFP16>(w_rhs_d, 1, siz_icmp, scales);
+      auto hTxx = wave_cview<UseFP16>(w_rhs_d, 2, siz_icmp, scales);
+      rk_combine_elem_wave<UseFP16>(comb, scales, 0, siz_icmp, iptr,
                                static_cast<float>(hVx[iptr]));
-      rk_combine_elem_wave<LM>(comb, scales, 1, siz_icmp, iptr,
+      rk_combine_elem_wave<UseFP16>(comb, scales, 1, siz_icmp, iptr,
                                static_cast<float>(hVz[iptr]));
-      rk_combine_elem_wave<LM>(comb, scales, 2, siz_icmp, iptr,
+      rk_combine_elem_wave<UseFP16>(comb, scales, 2, siz_icmp, iptr,
                                static_cast<float>(hTxx[iptr]));
       if constexpr (!Policy<MEDIUM>::acoustic) {
-        auto hTzz = wave_cview<LM>(w_rhs_d, 3, siz_icmp, scales);
-        auto hTxz = wave_cview<LM>(w_rhs_d, 4, siz_icmp, scales);
-        rk_combine_elem_wave<LM>(comb, scales, 3, siz_icmp, iptr,
+        auto hTzz = wave_cview<UseFP16>(w_rhs_d, 3, siz_icmp, scales);
+        auto hTxz = wave_cview<UseFP16>(w_rhs_d, 4, siz_icmp, scales);
+        rk_combine_elem_wave<UseFP16>(comb, scales, 3, siz_icmp, iptr,
                                  static_cast<float>(hTzz[iptr]));
-        rk_combine_elem_wave<LM>(comb, scales, 4, siz_icmp, iptr,
+        rk_combine_elem_wave<UseFP16>(comb, scales, 4, siz_icmp, iptr,
                                  static_cast<float>(hTxz[iptr]));
       }
     }
@@ -906,28 +906,28 @@ __global__ void __launch_bounds__(256) boundary_pml_kernel(
   }
 }
 
-template <int MEDIUM, bool LM>
+template <int MEDIUM, bool UseFP16>
 __device__ __forceinline__ void boundary_source_combine_body(
     float* w_rhs_d, size_t siz_icmp, rk_combine_t comb,
     const float* scales) {
   int idx = blockIdx.x * blockDim.x + threadIdx.x;
   if (idx >= comb.source_combine_count) return;
   size_t iptr = static_cast<size_t>(comb.source_combine_index[idx]);
-  auto hVx = wave_cview<LM>(w_rhs_d, 0, siz_icmp, scales);
-  auto hVz = wave_cview<LM>(w_rhs_d, 1, siz_icmp, scales);
-  auto hTxx = wave_cview<LM>(w_rhs_d, 2, siz_icmp, scales);
-  rk_combine_elem_wave<LM>(comb, scales, 0, siz_icmp, iptr,
+  auto hVx = wave_cview<UseFP16>(w_rhs_d, 0, siz_icmp, scales);
+  auto hVz = wave_cview<UseFP16>(w_rhs_d, 1, siz_icmp, scales);
+  auto hTxx = wave_cview<UseFP16>(w_rhs_d, 2, siz_icmp, scales);
+  rk_combine_elem_wave<UseFP16>(comb, scales, 0, siz_icmp, iptr,
                            static_cast<float>(hVx[iptr]));
-  rk_combine_elem_wave<LM>(comb, scales, 1, siz_icmp, iptr,
+  rk_combine_elem_wave<UseFP16>(comb, scales, 1, siz_icmp, iptr,
                            static_cast<float>(hVz[iptr]));
-  rk_combine_elem_wave<LM>(comb, scales, 2, siz_icmp, iptr,
+  rk_combine_elem_wave<UseFP16>(comb, scales, 2, siz_icmp, iptr,
                            static_cast<float>(hTxx[iptr]));
   if constexpr (!Policy<MEDIUM>::acoustic) {
-    auto hTzz = wave_cview<LM>(w_rhs_d, 3, siz_icmp, scales);
-    auto hTxz = wave_cview<LM>(w_rhs_d, 4, siz_icmp, scales);
-    rk_combine_elem_wave<LM>(comb, scales, 3, siz_icmp, iptr,
+    auto hTzz = wave_cview<UseFP16>(w_rhs_d, 3, siz_icmp, scales);
+    auto hTxz = wave_cview<UseFP16>(w_rhs_d, 4, siz_icmp, scales);
+    rk_combine_elem_wave<UseFP16>(comb, scales, 3, siz_icmp, iptr,
                              static_cast<float>(hTzz[iptr]));
-    rk_combine_elem_wave<LM>(comb, scales, 4, siz_icmp, iptr,
+    rk_combine_elem_wave<UseFP16>(comb, scales, 4, siz_icmp, iptr,
                              static_cast<float>(hTxz[iptr]));
   }
 }
