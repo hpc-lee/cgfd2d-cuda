@@ -280,6 +280,21 @@ __global__ void __launch_bounds__(256) rk_tmp_aux_kernel(
   tmp[idx] = pre[idx] + coef_a * rhs[idx];
 }
 
+__global__ void __launch_bounds__(256) all_finite_kernel(
+    const void* data, int64_t n, int is_half, int* flag) {
+  int64_t idx = static_cast<int64_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+  const int64_t stride = static_cast<int64_t>(blockDim.x) * gridDim.x;
+  const __half* hp = static_cast<const __half*>(data);
+  const float* fp = static_cast<const float*>(data);
+  for (; idx < n; idx += stride) {
+    const float v = is_half ? __half2float(hp[idx]) : fp[idx];
+    if (!(v <= 3.402823e38f && v >= -3.402823e38f)) {
+      atomicExch(flag, 1);
+      return;
+    }
+  }
+}
+
 int compute_snap_max_frames(const SnapshotInfo& snap, int nt_total,
                             int chunk_steps) {
   if (snap.dit <= 0) return 0;
@@ -1755,6 +1770,33 @@ Simulation::local_line_samples() const {
 }
 const std::vector<LocalSnapBlock>& Simulation::local_snap_blocks() const {
   return impl_->local_snap_blocks;
+}
+
+bool device_all_finite(const void* data, int64_t numel, bool is_half) {
+  if (numel <= 0) return true;
+  static int* dflag = nullptr;
+  if (dflag == nullptr) {
+    const cudaError_t err = cudaMalloc(reinterpret_cast<void**>(&dflag),
+                                       sizeof(int));
+    if (err != cudaSuccess) {
+      throw std::runtime_error(
+          std::string("cudaMalloc failed in all_finite: ") +
+          cudaGetErrorString(err));
+    }
+  }
+  cudaMemsetAsync(dflag, 0, sizeof(int), 0);
+  const int threads = 256;
+  const int64_t need_blocks = (numel + threads - 1) / threads;
+  const int blocks = static_cast<int>(std::min<int64_t>(need_blocks, 65535));
+  all_finite_kernel<<<blocks, threads>>>(data, numel, is_half ? 1 : 0, dflag);
+  int hflag = 0;
+  cudaMemcpyAsync(&hflag, dflag, sizeof(int), cudaMemcpyDeviceToHost, 0);
+  const cudaError_t err = cudaStreamSynchronize(0);
+  if (err != cudaSuccess) {
+    throw std::runtime_error(
+        std::string("all_finite kernel failed: ") + cudaGetErrorString(err));
+  }
+  return hflag == 0;
 }
 
 } // namespace cgfd2d

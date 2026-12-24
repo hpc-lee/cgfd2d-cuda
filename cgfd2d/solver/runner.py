@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import time
 from typing import Any, Dict, Optional
@@ -306,28 +307,19 @@ def _prepare_boundary_data(cfg: SimulationConfig, inputs, md, dt: float,
     return boundary_params, boundary_data
 
 
-_LOWMEM_CHECK_CHUNK_ELEMS = 1 << 20
-
-
-def _all_finite_chunked(tensor) -> bool:
-    flat = tensor.reshape(-1)
-    n = int(flat.numel())
-    for start in range(0, n, _LOWMEM_CHECK_CHUNK_ELEMS):
-        end = min(n, start + _LOWMEM_CHECK_CHUNK_ELEMS)
-        if not bool(torch.isfinite(flat[start:end]).all().item()):
-            return False
-    return True
+def _all_finite(tensor) -> bool:
+    return bool(_core.all_finite(tensor))
 
 
 def _check_lowmem_finite(levels: WaveLevels, completed_steps: int) -> None:
     active = levels.pre
-    if int(active.numel()) > 0 and not _all_finite_chunked(active):
+    if int(active.numel()) > 0 and not _all_finite(active):
         raise RuntimeError(
             "CGFD2D_LOWMEM=fp16: non-finite value in active wavefield layer "
             f"at chunk end (completed steps={completed_steps})"
         )
     aux = getattr(levels, "aux_pre", None)
-    if aux is not None and int(aux.numel()) > 0 and not _all_finite_chunked(aux):
+    if aux is not None and int(aux.numel()) > 0 and not _all_finite(aux):
         raise RuntimeError(
             "CGFD2D_LOWMEM=fp16: non-finite value in active PML auxiliary "
             f"layer at chunk end (completed steps={completed_steps})"
@@ -396,17 +388,58 @@ def _source_peak_step(inputs) -> int:
     return max(0, peak)
 
 
+_PRESCAN_STORED_LIMIT = float(1 << 12)
+_PRESCAN_RESCALE_CHUNK = 1 << 22
+
+
+def _source_component_max(src, keys) -> float:
+    best = 0.0
+    for key in keys:
+        arr = src.get(key)
+        if arr is None:
+            continue
+        t = torch.as_tensor(arr).detach()
+        if int(t.numel()) == 0:
+            continue
+        t = t.to(device="cpu", dtype=torch.float32).abs()
+        best = max(best, float(t.max().item()))
+    return best
+
+
+def _source_initial_scales(inputs, md, parallel=None) -> list[float]:
+    """Conservative initial wave scales from source array magnitudes."""
+    src = getattr(inputs, "source", None) or {}
+    force_max = _source_component_max(src, ("Fx", "Fz"))
+    moment_max = _source_component_max(src, ("Mxx", "Mzz", "Mxz"))
+    if parallel is not None and getattr(parallel, "size", 1) > 1:
+        force_max = parallel.allreduce_max(force_max)
+        moment_max = parallel.allreduce_max(moment_max)
+    vel_scale = scale_from_max(force_max)
+    stress_scale = scale_from_max(moment_max)
+    if int(md.kind) == 1:
+        return [vel_scale, vel_scale, stress_scale]
+    return [vel_scale, vel_scale, stress_scale, stress_scale, stress_scale]
+
+
 def _wave_peaks_prescan(inputs, md, params, boundary_params,
                         boundary_data, fd_tables, dt: float, steps: int,
                         parallel, verbose: int):
-    """Run the first 1% of steps in FP32 to get per-component wave peaks."""
+    """Estimate per-component wavefield peaks using low-memory buffers.
+
+    The calibration run stores the wavefield in scaled FP16 (with per-component
+    dynamic rescaling while the amplitude grows) so that the pre-scan itself
+    never allocates the full FP32 solver buffers.
+    """
+    ncmp = 3 if int(md.kind) == 1 else 5
+    initial_scales = _source_initial_scales(inputs, md, parallel)
     scan_params = dict(params)
     scan_params["stations"] = []
     scan_params["lines"] = []
     scan_params["snapshots"] = []
-    scan_params["lowmem_fp16"] = False
+    scan_params["lowmem_fp16"] = True
     scan_buffers = allocate_device_buffers(
-        inputs, md, scan_params, lowmem_fp16=False
+        inputs, md, scan_params, lowmem_fp16=True,
+        wave_scales=initial_scales,
     )
     _check_core_abi()
     scan_sim = _core.Simulation(
@@ -419,7 +452,10 @@ def _wave_peaks_prescan(inputs, md, params, boundary_params,
     levels = WaveLevels.from_buffers(
         scan_buffers, boundary_data, boundary_params, ncmp, nz, nx
     )
-    scan_sim.set_levels(levels.pre, levels.tmp, levels.rhs, levels.end)
+    scan_sim.set_levels(
+        levels.pre, levels.tmp, levels.rhs, levels.end,
+        levels.aux_pre, levels.aux_tmp, levels.aux_rhs, levels.aux_end,
+    )
     halo = HaloExchange(scan_sim, parallel)
     if not halo.active:
         halo = None
@@ -433,6 +469,8 @@ def _wave_peaks_prescan(inputs, md, params, boundary_params,
         nscan = 0
     core_len = ncmp * nz * nx
     peaks = [0.0] * ncmp
+    cur_scales = list(initial_scales)
+    scales_tensor = scan_buffers["scales"]
     nstages = int(fd_tables.num_rk_stages)
     for it in range(nscan):
         for istage in range(nstages):
@@ -450,14 +488,47 @@ def _wave_peaks_prescan(inputs, md, params, boundary_params,
                 reductions.append(comp_slice.max())
                 reductions.append(comp_slice.min())
         vals = torch.stack(reductions).to("cpu").tolist()
+        if any(not math.isfinite(float(v)) for v in vals):
+            raise RuntimeError(
+                "CGFD2D_LOWMEM=fp16: non-finite value during prescan "
+                f"(step={it})"
+            )
+        local_max = [0.0] * ncmp
         for row in range(4):
             for c in range(ncmp):
                 k = (row * ncmp + c) * 2
                 v = max(abs(float(vals[k])), abs(float(vals[k + 1])))
-                if v > peaks[c]:
-                    peaks[c] = v
+                if v > local_max[c]:
+                    local_max[c] = v
+        if parallel is not None and getattr(parallel, "size", 1) > 1:
+            global_max = [
+                parallel.allreduce_max(local_max[c]) for c in range(ncmp)
+            ]
+        else:
+            global_max = local_max
+        for c in range(ncmp):
+            true_peak = global_max[c] * cur_scales[c]
+            if true_peak > peaks[c]:
+                peaks[c] = true_peak
+            if global_max[c] > _PRESCAN_STORED_LIMIT:
+                ratio = global_max[c] / _PRESCAN_STORED_LIMIT
+                shift = int(math.ceil(math.log2(ratio)))
+                if shift < 1:
+                    shift = 1
+                factor = 2.0 ** (-shift)
+                base = c * siz_icmp
+                for row in range(4):
+                    row_view = wave[row]
+                    for off in range(0, siz_icmp, _PRESCAN_RESCALE_CHUNK):
+                        end = min(siz_icmp, off + _PRESCAN_RESCALE_CHUNK)
+                        row_view[base + off:base + end].mul_(factor)
+                cur_scales[c] *= float(1 << shift)
+                scales_tensor[c].fill_(float(cur_scales[c]))
         levels.rotate_levels()
-        scan_sim.set_levels(levels.pre, levels.tmp, levels.rhs, levels.end)
+        scan_sim.set_levels(
+            levels.pre, levels.tmp, levels.rhs, levels.end,
+            levels.aux_pre, levels.aux_tmp, levels.aux_rhs, levels.aux_end,
+        )
     if parallel is not None and getattr(parallel, "size", 1) > 1:
         parts = parallel.allgather(peaks)
         peaks = [max(float(p[c]) for p in parts) for c in range(ncmp)]
@@ -466,6 +537,8 @@ def _wave_peaks_prescan(inputs, md, params, boundary_params,
     vals = None
     row_view = None
     comp_slice = None
+    local_max = None
+    global_max = None
     del halo, levels, scan_sim, scan_buffers
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
@@ -476,7 +549,6 @@ def _wave_peaks_prescan(inputs, md, params, boundary_params,
         verbose,
     )
     return scales
-
 
 def _run_simulation(cfg: SimulationConfig, verbose: int,
                     parallel: Optional[ParallelContext]) -> Dict[str, Any]:

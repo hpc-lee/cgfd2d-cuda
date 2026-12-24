@@ -203,6 +203,34 @@ PYBIND11_MODULE(_cuda, m) {
   m.doc() = "CUDA kernels for the cgfd2d curvilinear-grid elastic wave solver";
   m.attr("ABI_VERSION") = kSimulationAbiVersion;
 
+  m.def("all_finite",
+        [](const py::object& tensor) {
+          if (!py::hasattr(tensor, "data_ptr") ||
+              !py::hasattr(tensor, "is_cuda")) {
+            throw std::runtime_error("all_finite expects a torch tensor");
+          }
+          if (!tensor.attr("is_cuda").cast<bool>()) {
+            throw std::runtime_error("all_finite expects a CUDA tensor");
+          }
+          if (!tensor.attr("is_contiguous")().cast<bool>()) {
+            throw std::runtime_error("all_finite expects a contiguous tensor");
+          }
+          const std::string dtype =
+              py::str(tensor.attr("dtype")).cast<std::string>();
+          bool is_half = false;
+          if (dtype.find("float16") != std::string::npos) {
+            is_half = true;
+          } else if (dtype.find("float32") == std::string::npos) {
+            throw std::runtime_error(
+                "all_finite expects float32 or float16, got " + dtype);
+          }
+          const int64_t numel = tensor.attr("numel")().cast<int64_t>();
+          const void* ptr = reinterpret_cast<const void*>(
+              tensor.attr("data_ptr")().cast<uintptr_t>());
+          return cgfd2d::device_all_finite(ptr, numel, is_half);
+        },
+        py::arg("tensor"));
+
   m.def("build_medium",
         [](const py::object& inputs, const py::dict& params) {
           py::object mod = py::module_::import("cgfd2d.medium");

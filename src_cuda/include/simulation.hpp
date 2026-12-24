@@ -79,6 +79,8 @@ struct SimulationChunk {
   std::vector<SnapshotChunk> snapshots;
 };
 
+bool device_all_finite(const void* data, int64_t numel, bool is_half);
+
 class Simulation {
  public:
   Simulation(std::vector<int64_t> vi, std::vector<double> vf,
