@@ -57,13 +57,25 @@ sv_curv_col_el_aniso_onestage(
            (INNER_BLOCK_X * INNER_PTS);
   grid.y = (nk + INNER_BLOCK_Y - 1) / INNER_BLOCK_Y;
   const int dir = fd_ops.fdx_dir * 2 + fd_ops.fdz_dir;
-  LAUNCH_INNER_DRP(sv_curv_col_el_aniso_rhs_inner_kernel, grid, block, dir,
-                   Vx, Vz, Txx, Tzz, Txz,
-                   hVx, hVz, hTxx, hTzz, hTxz,
-                   xi_x, xi_z, zt_x, zt_z,
-                   c11, c13, c15, c33, c35, c55, slw3d,
-                   ni1, ni, nk1, nk, siz_iz,
-                   fd_ops.comb, gd_d.siz_icmp);
+  if (fd_ops.metric_cart) {
+    LAUNCH_INNER_DRP_CART(sv_curv_col_el_aniso_rhs_inner_kernel, grid, block, dir,
+                     Vx, Vz, Txx, Tzz, Txz,
+                     hVx, hVz, hTxx, hTzz, hTxz,
+                     xi_x, xi_z, zt_x, zt_z,
+                     c11, c13, c15, c33, c35, c55, slw3d,
+                     ni1, ni, nk1, nk, siz_iz,
+                     fd_ops.comb, gd_d.siz_icmp,
+                     fd_ops.cart_xix, fd_ops.cart_ztz);
+  } else {
+    LAUNCH_INNER_DRP(sv_curv_col_el_aniso_rhs_inner_kernel, grid, block, dir,
+                     Vx, Vz, Txx, Tzz, Txz,
+                     hVx, hVz, hTxx, hTzz, hTxz,
+                     xi_x, xi_z, zt_x, zt_z,
+                     c11, c13, c15, c33, c35, c55, slw3d,
+                     ni1, ni, nk1, nk, siz_iz,
+                     fd_ops.comb, gd_d.siz_icmp,
+                     fd_ops.cart_xix, fd_ops.cart_ztz);
+  }
 
   sv_curv_col_boundary_post_inner(
       CONST_MEDIUM_ELASTIC_ANISO, w_cur_d, w_rhs_d, wav_d, fd_ops, gd_d,
@@ -75,7 +87,7 @@ sv_curv_col_el_aniso_onestage(
  * calculate all points without boundaries treatment
  ******************************************************************************/
 
-template <int XDIR, int ZDIR, int PTS>
+template <int XDIR, int ZDIR, int PTS, bool CART>
 __global__ void
 sv_curv_col_el_aniso_rhs_inner_kernel(
                 const float * __restrict__ Vx,
@@ -100,7 +112,8 @@ sv_curv_col_el_aniso_rhs_inner_kernel(
                 const float * __restrict__ c55d,
                 const float * __restrict__ slw3d,
                 int ni1, int ni, int nk1, int nk, size_t siz_iz,
-                rk_combine_t comb, size_t siz_icmp)
+                rk_combine_t comb, size_t siz_icmp,
+                float cart_xix, float cart_ztz)
 {
   constexpr int TILE_X = INNER_BLOCK_X * INNER_PTS;
   const int x0 = blockIdx.x * TILE_X;
@@ -138,10 +151,25 @@ sv_curv_col_el_aniso_rhs_inner_kernel(
       const float DzTxz = fd_drp_dz<ZDIR>(Txz, iptr, siz_iz);
 
       // metric
-      const float xix = xi_x[iptr];
-      const float xiz = xi_z[iptr];
-      const float ztx = zt_x[iptr];
-      const float ztz = zt_z[iptr];
+      float xix, xiz, ztx, ztz;
+      if constexpr (CART) {
+        const float xxi = comb.cart_x_xi[ix];
+        const float xzt = comb.cart_x_zt[ix];
+        const float zxi = comb.cart_z_xi[iz];
+        const float zzt = comb.cart_z_zt[iz];
+        const float cross = __fsub_rn(__fmul_rn(xxi, zzt),
+                                       __fmul_rn(zxi, xzt));
+        const float jac = fabsf(cross);
+        xix = zzt / jac;
+        xiz = -xzt / jac;
+        ztx = -zxi / jac;
+        ztz = xxi / jac;
+      } else {
+        xix = xi_x[iptr];
+        xiz = xi_z[iptr];
+        ztx = zt_x[iptr];
+        ztz = zt_z[iptr];
+      }
 
       // medium
       const float slw = slw3d[iptr];
@@ -153,24 +181,20 @@ sv_curv_col_el_aniso_rhs_inner_kernel(
       const float c55 = c55d[iptr];
 
       // moment equation
-      const float outVx = slw*( xix*DxTxx + xiz*DxTxz
+      float outVx = slw*( xix*DxTxx + xiz*DxTxz
                        +ztx*DzTxx + ztz*DzTxz );
-      hVx[iptr] = outVx;
-      const float outVz = slw*( xix*DxTxz + xiz*DxTzz
+      float outVz = slw*( xix*DxTxz + xiz*DxTzz
                        +ztx*DzTxz + ztz*DzTzz );
-      hVz[iptr] = outVz;
-
-      // Hooke's equatoin
-      const float outTxx = (c11*xix + c15*xiz) * DxVx + (c15*xix + c13*xiz) * DxVz
+      float outTxx = (c11*xix + c15*xiz) * DxVx + (c15*xix + c13*xiz) * DxVz
                  + (c11*ztx + c15*ztz) * DzVx + (c15*ztx + c13*ztz) * DzVz;
-      hTxx[iptr] = outTxx;
-
-      const float outTzz = (c13*xix + c35*xiz) * DxVx + (c35*xix + c33*xiz) * DxVz
+      float outTzz = (c13*xix + c35*xiz) * DxVx + (c35*xix + c33*xiz) * DxVz
                  + (c13*ztx + c35*ztz) * DzVx + (c35*ztx + c33*ztz) * DzVz;
-      hTzz[iptr] = outTzz;
-
-      const float outTxz = (c15*xix + c55*xiz) * DxVx + (c55*xix + c35*xiz) * DxVz
+      float outTxz = (c15*xix + c55*xiz) * DxVx + (c55*xix + c35*xiz) * DxVz
                  + (c15*ztx + c55*ztz) * DzVx + (c55*ztx + c35*ztz) * DzVz;
+      hVx[iptr] = outVx;
+      hVz[iptr] = outVz;
+      hTxx[iptr] = outTxx;
+      hTzz[iptr] = outTzz;
       hTxz[iptr] = outTxz;
       rk_combine_five(comb, siz_icmp, iptr, iz + nk1, outVx, outVz,
                       outTxx, outTzz, outTxz);

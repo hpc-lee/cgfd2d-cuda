@@ -84,6 +84,11 @@ struct DeviceBuffers {
   float* metric_xi_z = nullptr;
   float* metric_zeta_x = nullptr;
   float* metric_zeta_z = nullptr;
+  float* metric_cart = nullptr;
+  float* metric_cart_x_xi = nullptr;
+  float* metric_cart_x_zt = nullptr;
+  float* metric_cart_z_xi = nullptr;
+  float* metric_cart_z_zt = nullptr;
 
   float* md_rho = nullptr;
   float* md_kappa = nullptr;

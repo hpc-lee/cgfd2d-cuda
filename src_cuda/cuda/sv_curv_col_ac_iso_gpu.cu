@@ -51,13 +51,25 @@ sv_curv_col_ac_iso_onestage(
            (INNER_BLOCK_X * INNER_PTS);
   grid.y = (nk + INNER_BLOCK_Y - 1) / INNER_BLOCK_Y;
   const int dir = fd_ops.fdx_dir * 2 + fd_ops.fdz_dir;
-  LAUNCH_INNER_DRP(sv_curv_col_ac_iso_rhs_inner_kernel, grid, block, dir,
-                   Vx, Vz, P,
-                   hVx, hVz, hP,
-                   xi_x, xi_z, zt_x, zt_z,
-                   kappa3d, slw3d,
-                   ni1, ni, nk1, nk, siz_iz,
-                   fd_ops.comb, gd_d.siz_icmp);
+  if (fd_ops.metric_cart) {
+    LAUNCH_INNER_DRP_CART(sv_curv_col_ac_iso_rhs_inner_kernel, grid, block, dir,
+                     Vx, Vz, P,
+                     hVx, hVz, hP,
+                     xi_x, xi_z, zt_x, zt_z,
+                     kappa3d, slw3d,
+                     ni1, ni, nk1, nk, siz_iz,
+                     fd_ops.comb, gd_d.siz_icmp,
+                     fd_ops.cart_xix, fd_ops.cart_ztz);
+  } else {
+    LAUNCH_INNER_DRP(sv_curv_col_ac_iso_rhs_inner_kernel, grid, block, dir,
+                     Vx, Vz, P,
+                     hVx, hVz, hP,
+                     xi_x, xi_z, zt_x, zt_z,
+                     kappa3d, slw3d,
+                     ni1, ni, nk1, nk, siz_iz,
+                     fd_ops.comb, gd_d.siz_icmp,
+                     fd_ops.cart_xix, fd_ops.cart_ztz);
+  }
 
   sv_curv_col_boundary_post_inner(
       CONST_MEDIUM_ACOUSTIC_ISO, w_cur_d, w_rhs_d, wav_d, fd_ops, gd_d,
@@ -69,7 +81,7 @@ sv_curv_col_ac_iso_onestage(
  * calculate all points without boundaries treatment
  ******************************************************************************/
 
-template <int XDIR, int ZDIR, int PTS>
+template <int XDIR, int ZDIR, int PTS, bool CART>
 __global__ void
 sv_curv_col_ac_iso_rhs_inner_kernel(
               const float * __restrict__ Vx,
@@ -85,7 +97,8 @@ sv_curv_col_ac_iso_rhs_inner_kernel(
               const float * __restrict__ kappa3d,
               const float * __restrict__ slw3d,
               int ni1, int ni, int nk1, int nk, size_t siz_iz,
-              rk_combine_t comb, size_t siz_icmp)
+              rk_combine_t comb, size_t siz_icmp,
+                float cart_xix, float cart_ztz)
 {
   constexpr int TILE_X = INNER_BLOCK_X * INNER_PTS;
   const int x0 = blockIdx.x * TILE_X;
@@ -115,26 +128,39 @@ sv_curv_col_ac_iso_rhs_inner_kernel(
       const float DzP = fd_drp_dz<ZDIR>(P, iptr, siz_iz);
 
       // metric
-      const float xix = xi_x[iptr];
-      const float xiz = xi_z[iptr];
-      const float ztx = zt_x[iptr];
-      const float ztz = zt_z[iptr];
+      float xix, xiz, ztx, ztz;
+      if constexpr (CART) {
+        const float xxi = comb.cart_x_xi[ix];
+        const float xzt = comb.cart_x_zt[ix];
+        const float zxi = comb.cart_z_xi[iz];
+        const float zzt = comb.cart_z_zt[iz];
+        const float cross = __fsub_rn(__fmul_rn(xxi, zzt),
+                                       __fmul_rn(zxi, xzt));
+        const float jac = fabsf(cross);
+        xix = zzt / jac;
+        xiz = -xzt / jac;
+        ztx = -zxi / jac;
+        ztz = xxi / jac;
+      } else {
+        xix = xi_x[iptr];
+        xiz = xi_z[iptr];
+        ztx = zt_x[iptr];
+        ztz = zt_z[iptr];
+      }
 
       // medium
       const float kappa = kappa3d[iptr];
       const float slw = slw3d[iptr];
 
       // moment equation
-      const float outVx = - slw*( xix*DxP
+      float outVx = - slw*( xix*DxP
                          +ztx*DzP );
-      hVx[iptr] = outVx;
-      const float outVz = - slw*( xiz*DxP
+      float outVz = - slw*( xiz*DxP
                          +ztz*DzP );
-      hVz[iptr] = outVz;
-
-      // Hooke's equatoin
-      const float outP = -kappa *  ( xix*DxVx + ztx*DzVx
+      float outP = -kappa *  ( xix*DxVx + ztx*DzVx
                             +xiz*DxVz + ztz*DzVz);
+      hVx[iptr] = outVx;
+      hVz[iptr] = outVz;
       hP[iptr] = outP;
       rk_combine_three(comb, siz_icmp, iptr, iz + nk1, outVx, outVz, outP);
     }

@@ -198,3 +198,39 @@ available as a control with `CGFD2D_FUSED_RK=0`.
 The fused path saves 0.477 s over 201 steps (2.37 ms/step, 11.6% of solve
 time; about 0.59 ms per RK stage on average).  On the small `b01` grid the
 difference is below run-to-run noise (fused 0.735 s, control 0.727 s).
+
+## Step 3c: Cartesian separable metric inner kernel
+
+For Cartesian grids the four metric arrays can be reconstructed from four
+one-dimensional derivative tables: `x` depends only on `x_index` and `z`
+only on `z_index`, so `x_xi(i)`, `x_zeta(i)`, `z_xi(k)`, and `z_zeta(k)`
+determine `xi_x`, `xi_z`, `zeta_x`, and `zeta_z` at every interior point.
+The preprocessing step computes these tables from the coordinate tensors with
+the same finite-difference accumulation order and verifies the reconstructed
+metric against the actual metric arrays on a deterministic sample.  The
+tables are only 4*(ni+nk) floats (~64 KiB for 5000 x 3000) and fit in cache,
+so the inner kernel avoids reading the four 2D metric arrays (240 MB per
+stage).  Curvilinear grids fail the verification and use the generic inner
+kernel unchanged.
+
+The reconstructed metrics reproduce the stored metric values bitwise on the
+Cartesian cases.  To preserve the generic kernel's floating-point contraction
+for the Txz expression, the Cartesian elastic-isotropic path uses the same
+left-to-right multiply/FMA chain explicitly.  All tested outputs are bitwise
+identical to the generic kernel.
+
+### Validation and timing
+
+- Bitwise comparison against the reference outputs: `b01`, `b02`,
+  `p2_acoustic`, `p2_vti`, `p2_aniso`, and a 1001-step 5000 x 3000 run
+  (Cartesian vs generic inner kernel) all have zero differing values.
+- Large 5000 x 3000, 201 steps (two runs each):
+
+| Inner kernel | Solve time | Solve / step |
+|---|---:|---:|
+| Generic metric loads | 3.62 s | 18.03 ms |
+| Cartesian separable metric | 3.29 s | 16.36 ms |
+
+The Cartesian kernel saves about 0.34 s over 201 steps (1.69 ms/step, 9.4%
+of solve time, or about 0.42 ms per RK stage), matching the expected traffic
+reduction.

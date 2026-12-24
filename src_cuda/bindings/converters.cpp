@@ -283,6 +283,15 @@ DeviceBuffers parse_device_buffers(const py::dict& d, const Grid& g,
   metric("xi_z", &b.metric_xi_z);
   metric("zeta_x", &b.metric_zeta_x);
   metric("zeta_z", &b.metric_zeta_z);
+  b.metric_cart = device_ptr<float>(d, "metric_cart", "float32", 3);
+  b.metric_cart_x_xi = device_ptr<float>(
+      d, "metric_cart_x_xi", "float32", g.ni);
+  b.metric_cart_x_zt = device_ptr<float>(
+      d, "metric_cart_x_zt", "float32", g.ni);
+  b.metric_cart_z_xi = device_ptr<float>(
+      d, "metric_cart_z_xi", "float32", g.nk);
+  b.metric_cart_z_zt = device_ptr<float>(
+      d, "metric_cart_z_zt", "float32", g.nk);
 
   for (const std::string& name : medium_component_names(medium_kind)) {
     float* p = device_ptr<float>(d, "medium_" + name, "float32", siz_icmp);

@@ -72,6 +72,86 @@ def allocate_device_buffers(inputs, md, params: Dict[str, Any]) -> Dict[str, tor
             getattr(inputs, name), torch.float32, device
         )
 
+    # Cartesian separable metric: for cartesian grids x depends only on i and
+    # z only on k, so the four metric arrays can be reconstructed from four
+    # 1-D derivative tables (a few KiB) instead of reading 240 MB per stage.
+    xi_x_cpu = torch.as_tensor(getattr(inputs, "xi_x")).detach().to(torch.float32)
+    xi_z_cpu = torch.as_tensor(getattr(inputs, "xi_z")).detach().to(torch.float32)
+    zeta_x_cpu = torch.as_tensor(getattr(inputs, "zeta_x")).detach().to(torch.float32)
+    zeta_z_cpu = torch.as_tensor(getattr(inputs, "zeta_z")).detach().to(torch.float32)
+    x_cpu = torch.as_tensor(getattr(inputs, "x")).detach().to(torch.float32)
+    z_cpu = torch.as_tensor(getattr(inputs, "z")).detach().to(torch.float32)
+    fdc_coef = torch.as_tensor(inputs.fd.fdc_coef).detach().to(torch.float32)
+    fdc_indx = [int(v) for v in inputs.fd.fdc_indx.detach().tolist()]
+    ni_i, nk_i = int(inputs.ni), int(inputs.nk)
+    ni1_i, nk1_i = int(inputs.ni1), int(inputs.nk1)
+    ni2_i, nk2_i = int(inputs.ni2), int(inputs.nk2)
+    x_row = x_cpu[nk1_i, :]
+    z_row = z_cpu[:, ni1_i]
+
+    def _shifted_sum_1d(vec, base, nout):
+        out = None
+        for n, sh in enumerate(fdc_indx):
+            sl = vec[base + sh:base + nout + sh]
+            term = fdc_coef[n] * sl
+            out = term if out is None else out + term
+        return out
+
+    def _constant_deriv_1d(vec, base, nout):
+        out = None
+        sl = vec[base:base + nout]
+        for n in range(len(fdc_indx)):
+            term = fdc_coef[n] * sl
+            out = term if out is None else out + term
+        return out
+
+    x_xi_1d = _shifted_sum_1d(x_row, ni1_i, ni_i)
+    x_zt_1d = _constant_deriv_1d(x_row, ni1_i, ni_i)
+    z_xi_1d = _constant_deriv_1d(z_row, nk1_i, nk_i)
+    z_zt_1d = _shifted_sum_1d(z_row, nk1_i, nk_i)
+
+    # Verify the separable reconstruction against the actual metric on a
+    # deterministic sample; curvilinear grids fall back to the generic kernel.
+    is_cart = False
+    if ni_i > 0 and nk_i > 0:
+        gen = torch.Generator().manual_seed(0)
+        si = torch.randint(0, ni_i, (min(4096, ni_i * nk_i),), generator=gen)
+        sk = torch.randint(0, nk_i, (min(4096, ni_i * nk_i),), generator=gen)
+        xxi = x_xi_1d[si]
+        xzt = x_zt_1d[si]
+        zxi = z_xi_1d[sk]
+        zzt = z_zt_1d[sk]
+        cross = xxi * zzt - zxi * xzt
+        jac_s = torch.sqrt((cross * cross).to(torch.float64)).to(torch.float32)
+        nz_mask = jac_s != 0
+        if bool(nz_mask.all()):
+            r_xix = zzt / jac_s
+            r_xiz = -xzt / jac_s
+            r_ztx = -zxi / jac_s
+            r_ztz = xxi / jac_s
+            ri = ni1_i + si
+            rk = nk1_i + sk
+            scale = max(
+                float(xi_x_cpu[nk1_i:nk2_i + 1, ni1_i:ni2_i + 1].abs().mean()),
+                float(zeta_z_cpu[nk1_i:nk2_i + 1, ni1_i:ni2_i + 1].abs().mean()),
+                1e-30,
+            )
+            err = max(
+                float((r_xix - xi_x_cpu[rk, ri]).abs().max()),
+                float((r_xiz - xi_z_cpu[rk, ri]).abs().max()),
+                float((r_ztx - zeta_x_cpu[rk, ri]).abs().max()),
+                float((r_ztz - zeta_z_cpu[rk, ri]).abs().max()),
+            )
+            is_cart = err <= 1e-5 * scale
+    buffers["metric_cart"] = torch.tensor(
+        [1.0 if is_cart else 0.0, 0.0, 0.0],
+        dtype=torch.float32, device=device,
+    )
+    buffers["metric_cart_x_xi"] = _to_gpu(x_xi_1d, torch.float32, device)
+    buffers["metric_cart_x_zt"] = _to_gpu(x_zt_1d, torch.float32, device)
+    buffers["metric_cart_z_xi"] = _to_gpu(z_xi_1d, torch.float32, device)
+    buffers["metric_cart_z_zt"] = _to_gpu(z_zt_1d, torch.float32, device)
+
     # Medium components: convert rho to slowness once in the shared host
     # container, then upload the full local grid including ghosts.
     md.rho_to_slow()

@@ -110,9 +110,19 @@ __device__ __forceinline__ float fd_drp_dz(
 #define LAUNCH_INNER_DRP(kernel, grid, block, dir, ...) \
   do { \
     switch (dir) { \
-      case 0: kernel<0, 0, INNER_PTS><<<grid, block>>>(__VA_ARGS__); break; \
-      case 1: kernel<0, 1, INNER_PTS><<<grid, block>>>(__VA_ARGS__); break; \
-      case 2: kernel<1, 0, INNER_PTS><<<grid, block>>>(__VA_ARGS__); break; \
-      case 3: kernel<1, 1, INNER_PTS><<<grid, block>>>(__VA_ARGS__); break; \
+      case 0: kernel<0, 0, INNER_PTS, false><<<grid, block>>>(__VA_ARGS__); break; \
+      case 1: kernel<0, 1, INNER_PTS, false><<<grid, block>>>(__VA_ARGS__); break; \
+      case 2: kernel<1, 0, INNER_PTS, false><<<grid, block>>>(__VA_ARGS__); break; \
+      case 3: kernel<1, 1, INNER_PTS, false><<<grid, block>>>(__VA_ARGS__); break; \
+    } \
+  } while (0)
+
+#define LAUNCH_INNER_DRP_CART(kernel, grid, block, dir, ...) \
+  do { \
+    switch (dir) { \
+      case 0: kernel<0, 0, INNER_PTS, true><<<grid, block>>>(__VA_ARGS__); break; \
+      case 1: kernel<0, 1, INNER_PTS, true><<<grid, block>>>(__VA_ARGS__); break; \
+      case 2: kernel<1, 0, INNER_PTS, true><<<grid, block>>>(__VA_ARGS__); break; \
+      case 3: kernel<1, 1, INNER_PTS, true><<<grid, block>>>(__VA_ARGS__); break; \
     } \
   } while (0)

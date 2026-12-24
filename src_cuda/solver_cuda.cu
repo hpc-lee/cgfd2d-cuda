@@ -118,6 +118,9 @@ struct Simulation::Impl {
   float* w_rhs_d = nullptr;
   float* w_end_d = nullptr;
   int source_combine_count = 0;
+  int metric_cart = 0;
+  float cart_xix = 0.0f;
+  float cart_ztz = 0.0f;
   std::vector<float> w_end_host;
   std::vector<int> sample_raw_index;
   std::vector<float> sample_raw_host;
@@ -439,6 +442,15 @@ struct Simulation::Impl {
     metric_host.zeta_x = dev.metric_zeta_x;
     metric_host.zeta_z = dev.metric_zeta_z;
     metric_d = metric_host;
+
+    if (dev.metric_cart != nullptr) {
+      float cart_host[3] = {0.0f, 0.0f, 0.0f};
+      cudaMemcpy(cart_host, dev.metric_cart, 3 * sizeof(float),
+                 cudaMemcpyDeviceToHost);
+      metric_cart = (cart_host[0] > 0.5f) ? 1 : 0;
+      cart_xix = cart_host[1];
+      cart_ztz = cart_host[2];
+    }
 
     md_t md_host_struct;
     std::memset(&md_host_struct, 0, sizeof(md_host_struct));
@@ -1110,6 +1122,13 @@ struct Simulation::Impl {
     fd_ops.comb.stage_kind = stage_kind;
     fd_ops.comb.source_combine_index = dev.source_combine_index;
     fd_ops.comb.source_combine_count = source_combine_count;
+    fd_ops.comb.cart_x_xi = dev.metric_cart_x_xi;
+    fd_ops.comb.cart_x_zt = dev.metric_cart_x_zt;
+    fd_ops.comb.cart_z_xi = dev.metric_cart_z_xi;
+    fd_ops.comb.cart_z_zt = dev.metric_cart_z_zt;
+    fd_ops.metric_cart = metric_cart;
+    fd_ops.cart_xix = cart_xix;
+    fd_ops.cart_ztz = cart_ztz;
     const int top_free = (bdry_d.is_sides_free[CONST_NDIM - 1][1] == 1) ? 1 : 0;
     fd_ops.comb.top_free = top_free;
     fd_ops.comb.vel_fs_min =

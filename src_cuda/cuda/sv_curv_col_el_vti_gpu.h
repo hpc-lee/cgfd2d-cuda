@@ -20,7 +20,7 @@ sv_curv_col_el_vti_onestage(
                bdry_t bdry_d,
                src_t src_d);
 
-template <int XDIR, int ZDIR, int PTS>
+template <int XDIR, int ZDIR, int PTS, bool CART>
 __global__ void
 sv_curv_col_el_vti_rhs_inner_kernel(
                 const float * __restrict__ Vx,
@@ -43,6 +43,7 @@ sv_curv_col_el_vti_rhs_inner_kernel(
                 const float * __restrict__ c55d,
                 const float * __restrict__ slw3d,
                 int ni1, int ni, int nk1, int nk, size_t siz_iz,
-                rk_combine_t comb, size_t siz_icmp);
+                rk_combine_t comb, size_t siz_icmp,
+                float cart_xix, float cart_ztz);
 
 #endif

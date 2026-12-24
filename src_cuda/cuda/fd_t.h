@@ -40,6 +40,10 @@ typedef struct
   int top_free;
   int vel_fs_min;
   int stress_fs_min;
+  const float *cart_x_xi;
+  const float *cart_x_zt;
+  const float *cart_z_xi;
+  const float *cart_z_zt;
 } rk_combine_t;
 
 typedef struct
@@ -65,6 +69,9 @@ typedef struct
   size_t *fdz_shift_all;
 
   rk_combine_t comb;
+  int metric_cart;
+  float cart_xix;
+  float cart_ztz;
 } fd_stage_ops_t;
 
 #endif
