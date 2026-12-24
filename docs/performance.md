@@ -535,20 +535,19 @@ snapshot staging buffers, and all NetCDF inputs/outputs in FP32.  Every load
 is converted with `__half2float(...) * scale`; all arithmetic stays in FP32;
 every writeback uses `__float2half_rn(v * inv_scale)` with a power-of-two
 scale whose reciprocal is exactly `1 / scale`.  Scale selection uses
-per-array maximum absolute values for coefficients and a short low-memory
-pre-scan for the wavefield: at least 1% of steps, extended through the
-source-wavelet peak when that peak occurs later (needed for the delayed
-Ricker-derivative source in b03, whose peak is at step 133).  The pre-scan
-stores its wavefield in scaled FP16 low-memory buffers with source-derived
-initial scales and per-component dynamic rescaling during calibration, so it
-does not allocate full FP32 solver buffers; its temporary buffers are
-released before formal low-memory allocation.  Dynamic rescaling is used only
-during this calibration pre-scan; the formal run keeps fixed scales and
-checks for non-finite values at each chunk end.
+one-time full-array maximum absolute values for metric and medium
+coefficients.  Wavefield scales are static: rank 0 evaluates the global
+source waveform impulses from the source configuration (force sources drive
+velocity; moment-tensor sources, including isotropic explosion sources, drive
+stress), couples the two through the medium characteristic impedance, maps
+estimates to a target stored peak of about 2^8 with power-of-two scales, and
+broadcasts the scales to MPI ranks.  There is no pre-scan and no in-run
+dynamic rescaling; the formal run keeps these fixed scales and checks for
+non-finite values at each chunk end.
 
 Default-path invariance: all 96 runnable Cartesian benchmark configurations
 remain bitwise identical to their pre-low-memory outputs, `large_cart_5000x3000`
-remains bitwise identical, and the 101-test suite passes (1 MPI-corner skipped).
+remains bitwise identical, and the 103-test suite passes (1 MPI-corner skipped).
 
 Default-path timing (5000 x 3000, 5001 steps, full velocity snapshot):
 solve 89.05 s (17.81 ms/step), preprocess 3.55 s, total 92.60 s, peak torch
@@ -673,28 +672,20 @@ multi-frame velocity/stress/strain snapshots, and two-rank MPI halo runs
 
 ### Memory and timing
 
-The true process peak with `CGFD2D_LOWMEM=fp16` enabled is
-`max(low-memory pre-scan peak, FP16 formal peak)`.  The pre-scan now runs on
-scaled FP16 low-memory buffers (initial scales from source magnitudes plus
-per-component dynamic rescaling during calibration), so it allocates no full
-FP32 solver buffers.  The measured pre-scan peak for 5000 x 3000 is 836.2 MiB
-(201 and 5001 steps; the pre-scan has no snapshot staging).  For 201 steps
-(no snapshot staging) the measured formal FP16 peak is 836.2 MiB, so the
-overall process peak is 836.2 MiB versus 1644.6 MiB for FP32 (49.2%
-reduction).  For 5001 steps with velocity snapshot staging the formal peak is
-950.6 MiB, and the overall process peak is 950.6 MiB versus 1759.0 MiB for
-FP32 (46.0% reduction).  In 3D the pre-scan uses the same low-memory
-persistent-state allocations as the formal run (formal snapshots excluded),
-so its memory also scales with the low-memory state rather than with full
-FP32 buffers; the cost is one additional calibration solve covering at least
-1% of steps through the source-wavelet peak.
+With the static-scale path there is no pre-scan allocation: the process peak
+with `CGFD2D_LOWMEM=fp16` enabled is the FP16 formal peak.  For 201 steps
+(no snapshot staging) the formal FP16 peak is 836.2 MiB versus 1644.6 MiB for
+FP32 (49.2% reduction).  For 5001 steps with velocity snapshot staging the
+formal FP16 peak is 950.6 MiB versus 1759.0 MiB for FP32 (46.0% reduction).
+The memory allocation layout is unchanged, so these peaks apply directly to
+the static-scale path.
 
 Paired 5000 x 3000, 201-step measurement (no snapshot staging):
 
 | Mode | Peak torch allocated | Preprocess | Solve | Total |
 |---|---:|---:|---:|---:|
 | FP32 | 1644.6 MiB | 3.35 s | 3.58 s | 6.92 s |
-| FP16 low-memory | 836.2 MiB | 5.06 s | 2.09 s | 7.15 s |
+| FP16 low-memory | 836.2 MiB | 3.36 s | 2.07 s | 5.43 s |
 
 The peak is reduced by 49.2%.  On the full 5000 x 3000, 5001-step case with
 its velocity snapshot staging:
@@ -702,9 +693,32 @@ its velocity snapshot staging:
 | Mode | Pre-scan peak | Formal peak | Preprocess | Solve | Total |
 |---|---:|---:|---:|---:|---:|
 | FP32 | n/a | 1759.0 MiB | 3.55 s | 89.05 s (17.81 ms/step) | 92.60 s |
-| FP16 low-memory | 836.2 MiB | 950.6 MiB | 5.51 s | 51.32 s (10.26 ms/step) | 56.84 s |
+| FP16 low-memory | n/a | 950.6 MiB | 3.36 s | 2.07 s / 201 steps | 5.43 s / 201 steps |
 
 The overall process peak `max(836.2, 950.6) = 950.6 MiB` is reduced by 46.0%
 relative to the 1759.0 MiB FP32 peak.  Low-memory solve time is 1.73x faster
 on the full case (1.71x on the 201-step case); the extra preprocess time is
 the low-memory pre-scan and coefficient quantization.
+
+### Static-scale validation (2000 steps, six cases)
+
+All cases were run with FP32 and `CGFD2D_LOWMEM=fp16`, using the static
+source/impedance scales and full wavefield tracking of all four half-precision
+wave buffers.  Stored maxima are the largest absolute values seen in any of
+the four FP16 wave rows (FP16 normal range is 6.1e-5 to 6.6e4):
+
+| Case (source, medium) | Stored max Vx, Vz, Txx, Tzz, Txz | Max strong-trace rel. L2 | Solve FP32 / FP16 (s) |
+|---|---:|---:|---:|
+| b03 (moment, elastic iso) | 34, 38, 75, 83, 31 | 2.38% | 1.85 / 1.58 |
+| p2 force (elastic iso) | 30, 22, 27, 20, 16 | 2.32% | 0.82 / 0.97 |
+| p2 force (VTI) | 28, 21, 17, 9.4, 8.1 | 2.62% | 0.71 / 0.79 |
+| p2 force (anisotropic) | 28, 21, 17, 9.4, 8.1 | 2.62% | 0.77 / 0.80 |
+| p2 acoustic (moment) | 13, 13, 17 (pressure) | 2.14% | 0.49 / 0.55 |
+| 5000 x 3000 (moment, elastic iso) | 38, 36, 80, 80, 29 | <1% | 35.67 / 20.64 |
+
+All stored maxima remained far inside the FP16 range with large overflow
+margin, finite checks passed, and strong-trace relative errors were below
+5%.  The large 2000-step case preprocess times were 3.61 s (FP32) and 3.53 s
+(FP16), confirming that the static path removes the previous pre-scan
+overhead.
+

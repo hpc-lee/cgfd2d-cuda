@@ -182,12 +182,13 @@ coefficients, PML coefficients, sampling/snapshot staging, and all NetCDF
 inputs/outputs remain FP32.  Sampling and snapshot kernels currently read the
 FP16 active layer and convert to FP32, adding one FP16 rounding of about
 4.9e-4 relative to sampled values (rather than sampling an FP32 layer before
-half writeback).  Wave scales are obtained from a short low-memory pre-scan
-(at least 1% of steps and extended through the source-wavelet peak when the
-peak is later) that stores its wavefield in scaled FP16 with per-component
-dynamic rescaling, so it does not allocate full FP32 solver buffers;
-coefficient scales use per-array maximum absolute values.  The default path
-is bitwise unchanged.
+half writeback).  Wave scales are determined statically at startup from the
+global source waveform impulses (force sources drive velocity; moment-tensor
+sources drive stress) and the medium characteristic impedance, with a wide
+FP16 target window (stored peak about 2^8) and rank-0 broadcast in MPI runs.
+There is no FP16 pre-scan or in-run rescaling; coefficient and metric scales
+use one-time full-array maximum absolute values.  The default path is
+bitwise unchanged.
 
 ### Why halo communication is in C++
 
@@ -344,7 +345,7 @@ Run the unit tests serially:
 MPLBACKEND=Agg python3 -m unittest discover -s tests -p 'test_*.py' -v
 ```
 
-The suite has 101 tests (1 skipped: the MPI corner test is enabled only with
+The suite has 103 tests (1 skipped: the MPI corner test is enabled only with
 `CGFD2D_RUN_MPI_TESTS=1`) covering configuration, grid/metric localization,
 CSR/stencil operators, the Python time loop, Python preprocessing, media
 evaluation, output contracts, and post-processing.
