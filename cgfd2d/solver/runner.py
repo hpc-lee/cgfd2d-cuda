@@ -24,7 +24,7 @@ from ..boundary import prepare_boundary
 from .contract import validate_metadata
 from .allocation import allocate_device_buffers
 from .interface import ABI_VERSION
-from .scaling import scale_from_estimate
+from .scaling import WAVE_STORAGE_TARGET_EXPONENT, scale_from_estimate
 from .distributed import (
     HaloExchange,
     complete_parallel_metadata,
@@ -421,6 +421,45 @@ def _source_impulse_from_config(src_cfg, dt: float):
     return force_imp, moment_imp
 
 
+def _local_mean_positive(tensor):
+    t = torch.as_tensor(tensor, dtype=torch.float32).reshape(-1)
+    mask = torch.isfinite(t) & (t > 1e-30)
+    if not bool(mask.any()):
+        return 0.0, 0
+    vals = t[mask]
+    return float(vals.sum().item()), int(vals.numel())
+
+
+def _global_mean_positive(tensor, parallel):
+    total, count = _local_mean_positive(tensor)
+    if parallel is not None and int(getattr(parallel, "size", 1)) > 1:
+        parts = parallel.allgather((total, count))
+        total = float(sum(p[0] for p in parts))
+        count = int(sum(p[1] for p in parts))
+    return (total / count) if count > 0 else 0.0
+
+
+def _medium_impedance(md) -> float:
+    rho = torch.as_tensor(md.raw_component("rho"), dtype=torch.float32)
+    kind = int(md.kind)
+    if kind == 1:
+        kappa = torch.as_tensor(md.raw_component("kappa"), dtype=torch.float32)
+        prod = rho * kappa
+    elif kind == 2:
+        lam = torch.as_tensor(md.raw_component("lambda"), dtype=torch.float32)
+        mu = torch.as_tensor(md.raw_component("mu"), dtype=torch.float32)
+        prod = rho * (lam + 2.0 * mu)
+    else:
+        c11 = torch.as_tensor(md.raw_component("c11"), dtype=torch.float32)
+        c33 = torch.as_tensor(md.raw_component("c33"), dtype=torch.float32)
+        c_diag = torch.maximum(c11, c33)
+        prod = rho * c_diag
+    mask = torch.isfinite(prod) & (prod > 0.0)
+    if not bool(mask.any()):
+        return 0.0
+    return float(torch.sqrt(prod[mask]).max().item())
+
+
 def _static_wave_scales(inputs, md, src_cfg, dt: float, parallel=None,
                         verbose: int = 1) -> list[float]:
     """Static FP16 wavefield scales derived from source and medium data.
@@ -455,10 +494,10 @@ def _static_wave_scales(inputs, md, src_cfg, dt: float, parallel=None,
         sigma_est = max(sigma_est_moment, sigma_est_force)
         v_est = max(v_est_force, v_est_moment)
         vel_scale = scale_from_estimate(
-            v_est, _WAVE_STORAGE_TARGET_EXPONENT
+            v_est, WAVE_STORAGE_TARGET_EXPONENT
         )
         stress_scale = scale_from_estimate(
-            sigma_est, _WAVE_STORAGE_TARGET_EXPONENT
+            sigma_est, WAVE_STORAGE_TARGET_EXPONENT
         )
         ncmp = 3 if int(md.kind) == 1 else 5
         if ncmp == 3:
