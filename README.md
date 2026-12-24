@@ -104,9 +104,11 @@ point are compiled. The split is:
 | Grid-medium equivalent processing (`loc`/`har`/`ari`, Thomsen/Bond/CIJ stiffness conversion) | Python (CPU torch) | `cgfd2d/medium_grid.py` | One-time CPU setup, vectorized on CPU; final components uploaded once |
 | Layer-medium equivalent processing (`loc`/`har`/`ari`, interface interpolation and gradients, 81-point submesh averaging) | Python (CPU torch) | `cgfd2d/medium_layer.py` | One-time CPU setup; direct `.md2lay` input; final components uploaded once |
 | Medium container, `code`/`import` construction, export, `rho_to_slow`, dtmax estimate | Python (CPU torch) | `cgfd2d/medium.py` | CPU torch tensors; final components uploaded once to GPU |
-| Spatial stencils, free surface, CFSPML kernels, ABLEXP damping, source injection, RK updates, sampling | CUDA | `src_cuda/cuda/*.cu`, `src_cuda/solver_cuda.cu` | Called every RK stage/time step |
-| RK level updates, ABLEXP damping, MPI halo pack/unpack, sample gathering | CUDA | `src_cuda/cuda/{rk_update,ablexp,halo_exchange,sample_gather}.cu` | Small kernels that update or read the persistent device wavefield |
-| Persistent GPU buffer allocation and ownership | Python (PyTorch CUDA tensors) | `solver/device.py` | One torch allocation per array; the extension receives raw device pointers once |
+| Inner stencil, free surface, CFSPML, source injection, fused RK combine, sampling/snapshot kernels | CUDA | `src_cuda/cuda/*.cu`, `src_cuda/solver_cuda.cu` | Called every RK stage/time step |
+| RK combine/ABLEXP/level rotation | Python (PyTorch) | `solver/state.py` (`WaveLevels`) | Operations over unified `(4, layer_len)` state; fused RK path is default, torch path selectable with `CGFD2D_FUSED_RK=0` |
+| MPI halo pack/unpack | CUDA | `src_cuda/cuda/halo_exchange.cu` | Read/write persistent device wavefield ghost slabs |
+| Persistent GPU input buffer ownership | Python (PyTorch CUDA tensors) | `solver/device.py` | One torch allocation per array; the extension receives raw device pointers once |
+| Sampling/snapshot chunk staging buffers | CUDA | `src_cuda/solver_cuda.cu` | Accumulate per chunk on device and copy back once per chunk |
 
 Prepared grid/metric/source inputs are assembled in Python
 (`cgfd2d/solver/inputs.py`) and passed to the extension once. Python builds
@@ -115,10 +117,11 @@ boundary coefficient arrays in `boundary.py`. All persistent GPU arrays
 coefficients and auxiliary levels, preloaded finite-difference operator
 tables, halo buffers, and sampling buffers) are allocated as contiguous
 `torch.Tensor` objects on the CUDA device in `cgfd2d/solver/device.py`.
-The extension validates each tensor (CUDA, contiguous, dtype, size) and
-stores its raw pointer in the `Simulation`/`Boundary`/`Medium` device
-descriptors; it performs no `cudaMalloc`/`cudaFree` of its own. Python keeps
-the tensors alive for the lifetime of the `Simulation` object. Grid
+The extension validates each input tensor (CUDA, contiguous, dtype, size) and
+stores its raw pointer in `Simulation`/`Boundary`/`Medium` device descriptors;
+chunk sampling and snapshot staging buffers are allocated by the extension and
+freed with the `Simulation`. Python keeps the input tensors alive for the
+lifetime of the `Simulation` object. Grid
 generation and metric calculation, medium generation/import, and the grid and
 layer medium `loc`/`har`/`ari`/stiffness conversion (`cgfd2d/medium_grid.py`,
 `cgfd2d/medium_layer.py`) all run on the CPU; only the metric coefficients
@@ -131,13 +134,12 @@ copies. The `Simulation` object references these
 device buffers and exposes:
 
 - `metadata()`, `halo_plan()`
-- non-looping operators `.onestage(it, istage)`,
-  `.rk_combine(coef_a, coef_b, stage_kind)`, `.apply_ablexp()`,
-  `.rotate_levels()`, `.sample_step(it)`,
-  `.finish_chunk()`
+- `.onestage(it, istage, coef_a, coef_b, stage_kind)` (the fused RK path
+  updates `end` and, on stage 0, `tmp` inside the right-hand-side kernels),
+  `.set_levels(pre, tmp, rhs, end)`, `.sample_step(it)`, `.finish_chunk()`
 - halo helpers `.halo_begin()`, `.halo_send(stage_kind)`, and
   `.halo_finish(stage_kind)`
-- `_debug_wavefield(...)` for tests
+- `_debug_wavefield(level)` returns a tensor view of the stored level
 
 `build_medium(inputs, params)` evaluates the medium and converts stiffness
 components in Python on CPU torch and returns a CPU-backed `Medium` object.
@@ -149,10 +151,11 @@ dictionary is required and must be allocated and kept alive by Python. Python's
 `solver/runner.py` performs every stage and time step by calling the
 operators above, exactly as it does for `_core` in `cgfd2d-cpu`.
 
-Sampling in `sample_step` gathers only station corners and receiver-line
-points into a compact device buffer on ordinary steps, then copies that small
-buffer to host. A full wavefield copy is made only on steps where a snapshot
-frame is actually due.
+Sampling and snapshots run on the device. `sample_step` launches a compact
+accumulation kernel into a per-chunk device buffer; snapshot triggers launch a
+frame kernel that extracts the local block and computes elastic strain on the
+device. `finish_chunk` copies the sampling buffer and each active snapshot
+staging buffer back once per chunk; there is no per-step host wavefield copy.
 
 ### Why halo communication is in C++
 
@@ -166,18 +169,14 @@ buffers:
   claim rules, metadata reductions, and output gathering remain in Python.
 - The C++/CUDA layer knows the local block layout and holds the wavefield
   pointers into the PyTorch-owned tensors, so pack/unpack kernels and
-  `MPI_Irecv`/`MPI_Isend` operate on
-  device buffers directly. This avoids staging each halo slab through host
-  memory and keeps CUDA-aware MPI transfers asynchronous; doing the same
-  through Python would require exporting wavefield pointers and synchronizing
-  intermediate buffers at every stage.
-- The exchange order matches the CPU package: for each RK stage, receive
-  requests are posted before the stage update, followed by the x-face
-  exchange and then the z-face exchange. The z phase includes the updated x
-  ghost columns, which populates the corner ghost cells needed by bilinear
-  station interpolation. Requests are nonblocking: x-face receives are
-  posted before the stage update so transfers can overlap local computation,
-  and sends use `MPI_Isend` on the device halo buffers.
+  CUDA-aware MPI operate on device buffers directly. A dedicated non-blocking
+  CUDA stream and events order packing/unpacking with the compute stream, and
+  persistent MPI requests are started each stage.
+- The exchange order matches the CPU package: for each RK stage, x and z
+  receive requests are started before the stage update; x packing/sending
+  follows the stage compute event, then x unpacking feeds the z pack so the
+  updated x ghost columns populate the corner ghost cells needed by bilinear
+  station interpolation.
 - Device selection follows the process rank for any run launched by `mpirun`:
   `solver/device.py` calls `torch.cuda.set_device(rank)` for the torch
   allocations, and the C++ constructor calls `cudaSetDevice(rank)` for the
@@ -265,22 +264,24 @@ Cartesian grid (origin `[0, -29990]`, spacing 10 m, `dt = 0.002 s`,
 two receiver lines, and one velocity snapshot). It has no reference output
 and is used only for single-GPU timing and GPU memory measurements.
 
-Measured on the available A40 GPU (`CUDA_VISIBLE_DEVICES=3`, single process):
+Per-step measurements and kernel profiles are recorded in
+[`docs/performance.md`](docs/performance.md). Summary of single-GPU A40
+measurements (`CUDA_VISIBLE_DEVICES=3`):
 
-| Version | Wall time (s) | Solve time (s) | Peak GPU memory (MiB) | Peak RSS (MiB) |
-|---|---:|---:|---:|---:|
-| This version (Python loop, `cgfd2d-cuda`) | 116.780 | 111.109 | 1976 | 1822.3 |
-| Standalone C++ program (`gpu-CGFD2D-elastic`) | 119.355 | 116.000 | 1934 | 1855.0 |
+| Stage | Key measurement |
+|---|---|
+| Baseline | large 5001-step solve 109.298 s (21.86 ms/step); b01 solve 0.887 s; inner kernel 1.99 ms / 1.32 GB DRAM after step 1 |
+| Fused RK combine | large 201-step fused 3.623 s vs torch control 4.100 s (-2.37 ms/step) |
+| Cartesian metric kernel | large 201-step 3.29 s vs generic 3.62 s (-0.42 ms/stage); RHS-only inner kernel 0.979 GB DRAM |
+| GPU sampling/snapshots | b01 solve 0.701 s (step 4) vs 0.738 s before; b02 0.632 s vs 0.706 s |
+| Output agreement | all representative benchmarks bitwise identical to the baseline; unit tests 97 passed, 1 MPI-corner skipped |
 
 The large-case output was also compared numerically against the standalone
 C++ program's output with the same FP32 criteria as the 102-case benchmark:
 overall PASS, worst `max_abs/max|ref| = 2.455974e-05`, worst `rel_L2 =
 7.044458e-06` (station/line traces aligned by offset 2; snapshot field
 variables are structurally checked and N/A because the reference saves
-pre-step frames while this version saves post-step frames). The standalone
-program cannot run the CPU JSON configuration directly, so the reference run
-was produced with an equivalent input converted for that program and its
-output was compared with `tests/compare_baselines.py`.
+pre-step frames while this version saves post-step frames).
 
 Whole-case serial wall times on the same A40 GPU:
 
