@@ -50,7 +50,7 @@ sv_curv_col_ac_iso_rhs_inner(
  ******************************************************************************/
 
 template <int XDIR, int ZDIR, int PTS>
-__global__ void
+__global__ void __launch_bounds__(256)
 sv_curv_col_ac_iso_rhs_inner_kernel(
               const float * __restrict__ Vx,
               const float * __restrict__ Vz,

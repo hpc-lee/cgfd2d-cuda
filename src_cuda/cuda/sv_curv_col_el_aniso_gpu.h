@@ -14,7 +14,7 @@ sv_curv_col_el_aniso_rhs_inner(
     int top_free, int vel_fs_min, int stress_fs_min);
 
 template <int XDIR, int ZDIR, int PTS>
-__global__ void
+__global__ void __launch_bounds__(256)
 sv_curv_col_el_aniso_rhs_inner_kernel(
                 const float * __restrict__ Vx,
                 const float * __restrict__ Vz,
