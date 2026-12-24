@@ -296,11 +296,17 @@ Cartesian grids are converted to coordinates/metrics and solved through the
 same generic curvilinear grid path as imported grids.
 
 **Curvilinear grid** — generate or import `coord_px0_pz0.nc` with variables
-`x(nk, ni)` and `z(nk, ni)`:
+`x(nk, ni)` and `z(nk, ni)`.  The bundled lightweight example generator is:
 
 ```bash
 python3 preprocess/prep_grid/gen_grid.py --output-dir preprocess/prep_grid
 ```
+
+For production curvilinear grids, the companion repository
+[`hpc-lee/2d_grid_generate_python`](https://github.com/hpc-lee/2d_grid_generate_python)
+is recommended: it provides parabolic, hyperbolic, and elliptic grid
+generation, grid-quality tools, and outputs a compatible
+`coord_px0_pz0.nc` file that can be imported directly by `cgfd2d-cuda`.
 
 Then configure:
 

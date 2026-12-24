@@ -80,7 +80,7 @@ The metric section accepts:
 
 \section{Grid preparation tool}
 
-The repository provides a simple curvilinear-grid generator:
+The repository provides a simple curvilinear-grid example generator:
 
 \begin{lstlisting}[language=bash,
 caption={Generate a 2D curvilinear coordinate file},
@@ -92,6 +92,13 @@ The script creates \texttt{coord\_px0\_pz0.nc}; grid dimensions ($NX=801$,
 $NZ=401$), domain extent, flat bottom boundary, and a Gaussian mountain
 topography are set at the top of the script.  Use the output directory as
 \texttt{grid.directory} in the simulation configuration.
+
+For production curvilinear grids, the companion repository
+\url{https://github.com/hpc-lee/2d_grid_generate_python} is recommended.  It
+provides parabolic, hyperbolic, and elliptic grid generation methods, grid
+quality/post-processing tools, and a compatible \texttt{coord\_px0\_pz0.nc}
+output that can be imported directly by \texttt{cgfd2d-cuda} using
+\texttt{grid.type: "import"}.
 
 For imported Cartesian-like grids, any conforming \texttt{coord\_px0\_pz0.nc}
 with the same variable layout can be used.  The solver applies 3-cell ghost
