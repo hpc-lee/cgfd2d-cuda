@@ -543,7 +543,7 @@ stress), couples the two through the medium characteristic impedance, maps
 estimates to a target stored peak of about 2^8 with power-of-two scales, and
 broadcasts the scales to MPI ranks.  There is no pre-scan and no in-run
 dynamic rescaling; the formal run keeps these fixed scales and checks for
-non-finite values at each chunk end.
+non-finite values every 1000 steps (and at the final step).
 
 Default-path invariance: all 96 runnable Cartesian benchmark configurations
 remain bitwise identical to their pre-low-memory outputs, `large_cart_5000x3000`

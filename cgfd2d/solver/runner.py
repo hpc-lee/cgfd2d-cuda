@@ -307,6 +307,9 @@ def _prepare_boundary_data(cfg: SimulationConfig, inputs, md, dt: float,
     return boundary_params, boundary_data
 
 
+_LOWMEM_FINITE_CHECK_STRIDE = 1000
+
+
 def _all_finite(tensor) -> bool:
     return bool(_core.all_finite(tensor))
 
@@ -316,13 +319,13 @@ def _check_lowmem_finite(levels: WaveLevels, completed_steps: int) -> None:
     if int(active.numel()) > 0 and not _all_finite(active):
         raise RuntimeError(
             "CGFD2D_LOWMEM=fp16: non-finite value in active wavefield layer "
-            f"at chunk end (completed steps={completed_steps})"
+            f"during run (completed steps={completed_steps})"
         )
     aux = getattr(levels, "aux_pre", None)
     if aux is not None and int(aux.numel()) > 0 and not _all_finite(aux):
         raise RuntimeError(
             "CGFD2D_LOWMEM=fp16: non-finite value in active PML auxiliary "
-            f"layer at chunk end (completed steps={completed_steps})"
+            f"layer during run (completed steps={completed_steps})"
         )
 
 
@@ -334,13 +337,19 @@ def _run_solver_chunks(sim, cfg: SimulationConfig, fd_tables, dt: float,
         halo = HaloExchange(sim, parallel)
         if not halo.active:
             halo = None
+        next_finite_check = _LOWMEM_FINITE_CHECK_STRIDE
         for start in range(0, int(steps), chunk_steps):
             n = min(chunk_steps, int(steps) - start)
             for it in range(start, start + n):
                 run_time_step(sim, fd_tables, float(dt), it, levels,
                               halo=halo)
-            if sim.lowmem():
-                _check_lowmem_finite(levels, start + n)
+            completed = start + n
+            if sim.lowmem() and (
+                completed >= next_finite_check or completed >= int(steps)
+            ):
+                _check_lowmem_finite(levels, completed)
+                while next_finite_check <= completed:
+                    next_finite_check += _LOWMEM_FINITE_CHECK_STRIDE
             local_chunk = sim.finish_chunk()
             chunk = gather_chunk_outputs(local_chunk, parallel, meta)
             if writers is not None and chunk is not None:
