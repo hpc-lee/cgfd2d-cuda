@@ -535,12 +535,16 @@ snapshot staging buffers, and all NetCDF inputs/outputs in FP32.  Every load
 is converted with `__half2float(...) * scale`; all arithmetic stays in FP32;
 every writeback uses `__float2half_rn(v * inv_scale)` with a power-of-two
 scale whose reciprocal is exactly `1 / scale`.  Scale selection uses
-per-array maximum absolute values for coefficients and a short FP32 pre-scan
-for the wavefield: at least 1% of steps, extended through the source-wavelet
-peak when that peak occurs later (needed for the delayed Ricker-derivative
-source in b03, whose peak is at step 133).  The pre-scan uses temporary FP32
-buffers that are released before formal low-memory allocation; the recorded
-low-memory peak is the formal persistent-state peak.
+per-array maximum absolute values for coefficients and a short low-memory
+pre-scan for the wavefield: at least 1% of steps, extended through the
+source-wavelet peak when that peak occurs later (needed for the delayed
+Ricker-derivative source in b03, whose peak is at step 133).  The pre-scan
+stores its wavefield in scaled FP16 low-memory buffers with source-derived
+initial scales and per-component dynamic rescaling during calibration, so it
+does not allocate full FP32 solver buffers; its temporary buffers are
+released before formal low-memory allocation.  Dynamic rescaling is used only
+during this calibration pre-scan; the formal run keeps fixed scales and
+checks for non-finite values at each chunk end.
 
 Default-path invariance: all 96 runnable Cartesian benchmark configurations
 remain bitwise identical to their pre-low-memory outputs, `large_cart_5000x3000`
@@ -571,6 +575,26 @@ traces is at most about 1.2e-2 (e.g. line_x Txx 4.0e-3, Tzz 1.05e-2,
 Txz 1.20e-2, Vx 3.75e-3, Vz 3.10e-3; stations Txx 3.88e-3, Tzz 8.98e-3,
 Txz 1.06e-2).
 
+### Long-run (10000-step) accuracy check
+
+Extending `b03` to 10000 steps (same grid, source, and boundaries) gives the
+following relative L2 errors against the FP32 run on physical traces:
+
+| Component | 801 steps | 10000 steps |
+|---|---:|---:|
+| Vx | 4.4e-3 to 5.1e-3 | 4.7e-3 to 4.9e-3 |
+| Vz | 2.9e-3 to 5.4e-3 | 3.4e-3 to 4.5e-3 |
+| Txx | 4.1e-3 to 6.6e-3 | 2.6e-3 to 1.39e-2 |
+| Tzz | 4.4e-3 to 1.59e-2 | 1.72e-2 to 2.97e-2 |
+| Txz | 1.74e-2 to 1.90e-2 | 2.35e-2 to 3.19e-2 |
+| Exx / Ezz / Exz | 6.7e-3 / 1.39e-2 / 1.74e-2 | 1.41e-2 / 1.79e-2 / 2.35e-2 |
+
+Stress and strain errors grow slowly with time (about 1.3x to 2.1x from 801
+to 10000 steps), while velocities stay at roughly 5e-3; all 10000-step
+outputs remain finite.  The strict per-trace allclose criterion still fails.
+For the 10000-step `b03` run, FP32 solve time was 16.66 s and FP16 low-memory
+solve time was 7.22 s (2.3x faster).
+
 **Acceptance item 2 (per-trace `allclose(rtol=1e-2, atol=trace_peak*1e-3)`)
 is not met.**  No velocity or stress trace passes this pointwise check
 (velocity `0/30` on line_x, for example); even on strong traces the K=1 FP16
@@ -599,40 +623,37 @@ multi-frame velocity/stress/strain snapshots, and two-rank MPI halo runs
 ### Memory and timing
 
 The true process peak with `CGFD2D_LOWMEM=fp16` enabled is
-`max(FP32 pre-scan peak, FP16 formal peak)`: the pre-scan phase allocates the
-full FP32 solver buffers to obtain wavefield peaks before the low-memory
-formal buffers are allocated.  The measured FP32 pre-scan peak for
-5000 x 3000 is 1644.5 MiB.  For 201 steps (no snapshot staging) the measured
-formal FP16 peak is 843.2 MiB (including the chunked finite-check temporary),
-so the overall low-memory process peak is 1644.5 MiB.  For the 5000 x 3000,
-5001-step case the formal FP16 peak is 957.6 MiB, and the overall low-memory
-peak remains the 1644.5 MiB FP32 pre-scan allocation.  Thus the low-memory
-mode reduces the formal persistent-state allocation, not the peak allocation
-during the FP32 pre-scan.
-
-A limitation of this scheme is that a full-grid FP32 pre-scan is infeasible in
-3D at the grids where the FP16 saving is needed (for example a 5000 x 3000 x
-3000 FP32 pre-scan would require terabytes of memory).  In 3D the pre-scan
-must either use a smaller calibration grid or a tiled/streamed pre-scan rather
-than the full-grid FP32 buffers used in 2D.
+`max(low-memory pre-scan peak, FP16 formal peak)`.  The pre-scan now runs on
+scaled FP16 low-memory buffers (initial scales from source magnitudes plus
+per-component dynamic rescaling during calibration), so it allocates no full
+FP32 solver buffers.  The measured pre-scan peak for 5000 x 3000 is 836.2 MiB
+(201 and 5001 steps; the pre-scan has no snapshot staging).  For 201 steps
+(no snapshot staging) the measured formal FP16 peak is 836.2 MiB, so the
+overall process peak is 836.2 MiB versus 1644.6 MiB for FP32 (49.2%
+reduction).  For 5001 steps with velocity snapshot staging the formal peak is
+950.6 MiB, and the overall process peak is 950.6 MiB versus 1759.0 MiB for
+FP32 (46.0% reduction).  In 3D the pre-scan uses the same low-memory
+persistent-state allocations as the formal run (formal snapshots excluded),
+so its memory also scales with the low-memory state rather than with full
+FP32 buffers; the cost is one additional calibration solve covering at least
+1% of steps through the source-wavelet peak.
 
 Paired 5000 x 3000, 201-step measurement (no snapshot staging):
 
 | Mode | Peak torch allocated | Preprocess | Solve | Total |
 |---|---:|---:|---:|---:|
 | FP32 | 1644.6 MiB | 3.35 s | 3.58 s | 6.92 s |
-| FP16 low-memory | 843.2 MiB | 6.56 s | 2.18 s | 8.70 s |
+| FP16 low-memory | 836.2 MiB | 5.06 s | 2.09 s | 7.15 s |
 
-The formal peak is reduced by 48.7%.  On the full 5000 x 3000, 5001-step
-case with its velocity snapshot staging:
+The peak is reduced by 49.2%.  On the full 5000 x 3000, 5001-step case with
+its velocity snapshot staging:
 
 | Mode | Pre-scan peak | Formal peak | Preprocess | Solve | Total |
 |---|---:|---:|---:|---:|---:|
 | FP32 | n/a | 1759.0 MiB | 3.55 s | 89.05 s (17.81 ms/step) | 92.60 s |
-| FP16 low-memory | 1644.5 MiB | 957.6 MiB | 7.76 s | 53.28 s (10.65 ms/step) | 61.04 s |
+| FP16 low-memory | 836.2 MiB | 950.6 MiB | 5.51 s | 51.32 s (10.26 ms/step) | 56.84 s |
 
-The formal peak is reduced by 45.6%, while the overall process peak
-`max(1644.5, 957.6) = 1644.5 MiB` is reduced by 6.5% relative to the 1759.0
-MiB FP32 peak.  Low-memory solve time is 1.67x faster on the full case
-(1.65x on the 201-step case); the extra preprocess time is the FP32 pre-scan
-and coefficient quantization.
+The overall process peak `max(836.2, 950.6) = 950.6 MiB` is reduced by 46.0%
+relative to the 1759.0 MiB FP32 peak.  Low-memory solve time is 1.73x faster
+on the full case (1.71x on the 201-step case); the extra preprocess time is
+the low-memory pre-scan and coefficient quantization.

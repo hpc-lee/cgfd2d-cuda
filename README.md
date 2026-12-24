@@ -182,10 +182,12 @@ coefficients, PML coefficients, sampling/snapshot staging, and all NetCDF
 inputs/outputs remain FP32.  Sampling and snapshot kernels currently read the
 FP16 active layer and convert to FP32, adding one FP16 rounding of about
 4.9e-4 relative to sampled values (rather than sampling an FP32 layer before
-half writeback).  Wave scales are obtained from a short FP32
-pre-scan (at least 1% of steps and extended through the source-wavelet peak
-when the peak is later); coefficient scales use per-array maximum absolute
-values.  The default path is bitwise unchanged.
+half writeback).  Wave scales are obtained from a short low-memory pre-scan
+(at least 1% of steps and extended through the source-wavelet peak when the
+peak is later) that stores its wavefield in scaled FP16 with per-component
+dynamic rescaling, so it does not allocate full FP32 solver buffers;
+coefficient scales use per-array maximum absolute values.  The default path
+is bitwise unchanged.
 
 ### Why halo communication is in C++
 
