@@ -1,5 +1,7 @@
+import glob
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -9,11 +11,54 @@ from setuptools.command.build_ext import build_ext
 
 import pybind11
 
-CUDAHOME = os.environ.get("CUDAHOME", "/usr/local/cuda-11.8")
+def _detect_cudahome():
+    env = os.environ.get("CUDAHOME")
+    if env:
+        return env
+    candidates = ["/usr/local/cuda"]
+    candidates += sorted(glob.glob("/usr/local/cuda-12*"), reverse=True)
+    candidates += sorted(glob.glob("/usr/local/cuda-*"), reverse=True)
+    nvcc = shutil.which("nvcc")
+    if nvcc:
+        candidates.append(
+            os.path.dirname(os.path.dirname(os.path.realpath(nvcc)))
+        )
+    for path in candidates:
+        if os.path.isfile(os.path.join(path, "bin", "nvcc")):
+            return os.path.normpath(path)
+    raise RuntimeError(
+        "Could not locate CUDA toolkit (bin/nvcc); set CUDAHOME"
+    )
+
+
+def _detect_mpi_home():
+    env = os.environ.get("MPI_HOME")
+    if env:
+        return env
+    candidates = [
+        "/opt/hpcx/ompi",
+        "/usr/lib/x86_64-linux-gnu/openmpi",
+        "/data/apps/openmpi/4.1.5-cuda-aware",
+    ]
+    for tool in ("mpirun", "mpicc"):
+        exe = shutil.which(tool)
+        if exe:
+            prefix = os.path.dirname(
+                os.path.dirname(os.path.realpath(exe))
+            )
+            if prefix not in candidates:
+                candidates.append(prefix)
+    for path in candidates:
+        if os.path.isfile(os.path.join(path, "include", "mpi.h")):
+            return os.path.normpath(path)
+    raise RuntimeError(
+        "Could not locate OpenMPI (include/mpi.h); set MPI_HOME"
+    )
+
+
+CUDAHOME = _detect_cudahome()
 SMCODE = os.environ.get("SMCODE", "sm_86")
-MPI_HOME = os.environ.get(
-    "MPI_HOME", "/data/apps/openmpi/4.1.5-cuda-aware"
-)
+MPI_HOME = _detect_mpi_home()
 NVCC = os.path.join(CUDAHOME, "bin", "nvcc")
 
 HOST_SOURCES = [

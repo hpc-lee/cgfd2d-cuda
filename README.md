@@ -72,16 +72,18 @@ Build the extension in place from the repository root:
 python3 setup.py build_ext --inplace
 ```
 
-Environment variables can override the defaults:
+Environment variables can override the auto-detected toolchain paths:
 
-| Variable | Default | Meaning |
+| Variable | Detection order / default | Meaning |
 |---|---|---|
-| `CUDAHOME` | `/usr/local/cuda-11.8` | CUDA toolkit root |
+| `CUDAHOME` | `CUDAHOME`, `/usr/local/cuda`, `/usr/local/cuda-12*`, `/usr/local/cuda-*`, then prefix derived from `which nvcc` | CUDA toolkit root (`bin/nvcc`) |
+| `MPI_HOME` | `MPI_HOME`, `/opt/hpcx/ompi`, `/usr/lib/x86_64-linux-gnu/openmpi`, `/data/apps/openmpi/4.1.5-cuda-aware`, then prefix derived from `mpirun`/`mpicc` | MPI include/library root (`include/mpi.h`) |
 | `SMCODE` | `sm_86` | CUDA architecture passed to `nvcc` |
-| `MPI_HOME` | `/data/apps/openmpi/4.1.5-cuda-aware` | MPI include/library root |
+| `CGFD2D_NVCC_EXTRA` | empty | Extra options appended to every `nvcc` command |
 
-The host C++ code is compiled with `-std=c++17 -O3`; CUDA kernels are
-compiled with `-O3`.
+Set `CUDAHOME` and `MPI_HOME` explicitly when the toolchains are installed
+in non-standard locations.  The host C++ code is compiled with
+`-std=c++17 -O3`; CUDA kernels are compiled with `-O3` in parallel.
 
 ## Architecture: Python, CUDA, and C++ MPI
 
