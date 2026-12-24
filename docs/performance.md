@@ -268,3 +268,36 @@ retained z-window preload keeps one row per thread while issuing the shared
 z-neighbor loads before the x derivatives; it is bitwise identical to the
 reference on `b01`, `b02`, `p2_acoustic`, `p2_vti`, and `p2_aniso`.  Large
 5000 x 3000 (201 steps) solve time is 3.27 s.
+
+## Step 4: GPU sampling and snapshot staging
+
+Receiver/line sampling and snapshot extraction now run on the GPU.  Each
+`sample_step` launches one compact accumulation kernel that writes receiver
+bilinear values and line values directly into a per-chunk device buffer; the
+bilinear arithmetic uses explicit round-to-nearest multiply/add in the same
+left-to-right order as the previous host expression.  Snapshot triggers launch
+a frame kernel that copies the local snapshot block and computes elastic strain
+on the device with explicit round-to-nearest arithmetic.  Snapshot frames are
+packed frame-major in a staging buffer with capacity computed from the chunk
+schedule.
+
+At `finish_chunk` the sampling accumulation buffer is copied to the host once
+per chunk and unpacked into the existing chunk layout; each active snapshot
+staging buffer is likewise copied once per chunk and unpacked into the
+snapshot chunk.  The per-step full-wavefield copy to host, host receiver
+scatter, and host lambda/mu copies for strain were removed.
+
+### Validation and timing
+
+- Unit tests: 97 passed, 1 MPI-corner skipped.
+- Bitwise comparison against the step 0/step 3 reference: `b01`, `b02`,
+  `p2_acoustic`, `p2_vti`, `p2_aniso` all have zero differing values.
+- A small elastic-isotropic case with velocity + stress + strain snapshots and
+  snapshot `time_increment=3` (multiple frames per chunk) is bitwise identical
+  to the step 2 reference.
+- Solve times:
+
+| Case | Before step 4 | Step 4 | Change |
+|---|---:|---:|---:|
+| `b01` (801 steps) | 0.738 s | 0.701 s | -5.0% |
+| `b02` (801 steps) | 0.706 s | 0.632 s | -10.4% |

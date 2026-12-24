@@ -70,6 +70,124 @@ LocalSnapBlock compute_local_snap_block(const SnapshotInfo& snap,
   return lb;
 }
 
+__global__ void sample_accum_kernel(
+    const float* __restrict__ w_end,
+    const int* __restrict__ raw_idx,
+    const float* __restrict__ recv_w,
+    float* __restrict__ accum,
+    int recv_slots, int line_slots, int cap, int local) {
+  const int slot = blockIdx.x * blockDim.x + threadIdx.x;
+  if (slot >= recv_slots + line_slots) return;
+  float val;
+  if (slot < recv_slots) {
+    const int ib = slot * 4;
+    const int* p = raw_idx + ib;
+    const float* w = recv_w + ib;
+    const float s0 = w_end[p[0]];
+    const float s1 = w_end[p[1]];
+    const float s2 = w_end[p[2]];
+    const float s3 = w_end[p[3]];
+    const float lx1 = w[0], lx2 = w[1];
+    const float lz1 = w[2], lz2 = w[3];
+    const float t0 = __fmul_rn(__fmul_rn(s0, lx1), lz1);
+    const float t1 = __fmul_rn(__fmul_rn(s1, lx2), lz1);
+    const float t2 = __fmul_rn(__fmul_rn(s2, lx1), lz2);
+    const float t3 = __fmul_rn(__fmul_rn(s3, lx2), lz2);
+    val = __fadd_rn(__fadd_rn(__fadd_rn(t0, t1), t2), t3);
+  } else {
+    const int ls = slot - recv_slots;
+    const int idx = raw_idx[recv_slots * 4 + ls];
+    val = w_end[idx];
+  }
+  accum[static_cast<size_t>(slot) * static_cast<size_t>(cap) +
+        static_cast<size_t>(local)] = val;
+}
+
+__global__ void snapshot_frame_kernel(
+    const float* __restrict__ w_end,
+    const float* __restrict__ lam3d,
+    const float* __restrict__ mu3d,
+    float* __restrict__ out_buf,
+    int frame_idx, int frame_elems, int lni, int lnk,
+    int i1, int k1, int di, int dk,
+    size_t siz_iz, size_t siz_icmp,
+    int is_acoustic, int out_vel, int out_stress, int out_strain,
+    int ncomp) {
+  const int idx = blockIdx.x * blockDim.x + threadIdx.x;
+  if (idx >= frame_elems) return;
+  const int n3 = idx / lni;
+  const int n1 = idx - n3 * lni;
+  const int i = i1 + n1 * di;
+  const int k = k1 + n3 * dk;
+  const size_t iptr = static_cast<size_t>(i) +
+                      static_cast<size_t>(k) * siz_iz;
+  const size_t fe = static_cast<size_t>(frame_elems);
+  const size_t base =
+      static_cast<size_t>(frame_idx) * static_cast<size_t>(ncomp) * fe +
+      static_cast<size_t>(idx);
+  int c = 0;
+  if (out_vel) {
+    out_buf[base + static_cast<size_t>(c++) * fe] =
+        w_end[0 * siz_icmp + iptr];
+    out_buf[base + static_cast<size_t>(c++) * fe] =
+        w_end[1 * siz_icmp + iptr];
+  }
+  if (out_stress) {
+    if (is_acoustic) {
+      out_buf[base + static_cast<size_t>(c++) * fe] =
+          w_end[2 * siz_icmp + iptr];
+    } else {
+      out_buf[base + static_cast<size_t>(c++) * fe] =
+          w_end[2 * siz_icmp + iptr];
+      out_buf[base + static_cast<size_t>(c++) * fe] =
+          w_end[3 * siz_icmp + iptr];
+      out_buf[base + static_cast<size_t>(c++) * fe] =
+          w_end[4 * siz_icmp + iptr];
+    }
+  }
+  if (out_strain && !is_acoustic) {
+    const float Txx = w_end[2 * siz_icmp + iptr];
+    const float Tzz = w_end[3 * siz_icmp + iptr];
+    const float Txz = w_end[4 * siz_icmp + iptr];
+    const float lam_l = lam3d[iptr];
+    const float mu_l = mu3d[iptr];
+    const float term = __fadd_rn(__fmul_rn(3.0f, lam_l),
+                                 __fmul_rn(2.0f, mu_l));
+    const float denom = __fmul_rn(mu_l, term);
+    const float E1 = __fdiv_rn(__fadd_rn(lam_l, mu_l), denom);
+    const float E2 = __fdiv_rn(-lam_l,
+                               __fmul_rn(__fmul_rn(2.0f, mu_l), term));
+    const float E3 = __fdiv_rn(1.0f, mu_l);
+    const float E0 = __fmul_rn(E2, __fadd_rn(Txx, Tzz));
+    const float E2mE1 = __fsub_rn(E2, E1);
+    out_buf[base + static_cast<size_t>(c++) * fe] =
+        __fsub_rn(E0, __fmul_rn(E2mE1, Txx));
+    out_buf[base + static_cast<size_t>(c++) * fe] =
+        __fsub_rn(E0, __fmul_rn(E2mE1, Tzz));
+    out_buf[base + static_cast<size_t>(c++) * fe] =
+        __fmul_rn(__fmul_rn(0.5f, E3), Txz);
+  }
+}
+
+int compute_snap_max_frames(const SnapshotInfo& snap, int nt_total,
+                            int chunk_steps) {
+  if (snap.dit <= 0) return 0;
+  int max_frames = 0;
+  for (int cs = 0; cs < nt_total; cs += chunk_steps) {
+    const int ce = std::min(nt_total, cs + chunk_steps);
+    int cnt = 0;
+    for (int it = cs; it < ce; it++) {
+      if (it < snap.it1) continue;
+      const int mod = (it - snap.it1) % snap.dit;
+      const int num = (it - snap.it1) / snap.dit;
+      const int steps = (nt_total - snap.it1) / snap.dit;
+      if (mod == 0 && num <= steps) cnt++;
+    }
+    if (cnt > max_frames) max_frames = cnt;
+  }
+  return max_frames;
+}
+
 } // namespace
 
 struct Simulation::Impl {
@@ -92,8 +210,6 @@ struct Simulation::Impl {
   int gk0 = 0;
   Grid gd_copy;
 
-  std::vector<float> md_lambda_host_owned;
-  std::vector<float> md_mu_host_owned;
   FdScheme fd;
   std::vector<std::string> cmp_names;
   std::vector<ReceiverInfo> receivers;
@@ -104,6 +220,14 @@ struct Simulation::Impl {
   std::vector<LocalSnapBlock> local_snap_blocks;
   std::vector<SnapshotChunk> local_snap_chunks;
   SimulationChunk chunk;
+
+  struct SnapGpu {
+    int max_frames = 0;
+    int ncomp = 0;
+    int frames_used = 0;
+    size_t frame_elems = 0;
+    float* buf = nullptr;
+  };
 
   DeviceBuffers dev;
   gd_t gd_d{};
@@ -121,11 +245,17 @@ struct Simulation::Impl {
   int metric_cart = 0;
   float cart_xix = 0.0f;
   float cart_ztz = 0.0f;
-  std::vector<float> w_end_host;
   std::vector<int> sample_raw_index;
-  std::vector<float> sample_raw_host;
   int* sample_index_d = nullptr;
   float* sample_raw_d = nullptr;
+  size_t recv_slots = 0;
+  size_t line_slots = 0;
+  size_t total_slots = 0;
+  float* sample_weights_d = nullptr;
+  float* sample_accum_d = nullptr;
+  std::vector<float> sample_accum_host;
+  std::vector<size_t> line_slot_offsets;
+  std::vector<SnapGpu> snap_gpu;
 
   bool halo_active_mpi = false;
   size_t halo_xcount = 0;
@@ -329,7 +459,6 @@ struct Simulation::Impl {
         }
       }
     }
-    sample_raw_host.resize(sample_raw_index.size(), 0.0f);
     if (sample_raw_index.size() > dev.sample_capacity) {
       throw std::runtime_error(
           "device sample buffer capacity is smaller than the sample count");
@@ -343,6 +472,42 @@ struct Simulation::Impl {
       CUDACHECK(cudaMemcpy(sample_index_d, sample_raw_index.data(),
                            sample_raw_index.size() * sizeof(int),
                            cudaMemcpyHostToDevice));
+    }
+    recv_slots = owned_receiver_indices.size() * static_cast<size_t>(ncmp);
+    line_slots = 0;
+    line_slot_offsets.resize(lines.size() + 1, 0);
+    for (size_t ln = 0; ln < lines.size(); ln++) {
+      line_slot_offsets[ln] = line_slots;
+      line_slots += local_line_samples[ln].size() *
+                    static_cast<size_t>(ncmp);
+    }
+    line_slot_offsets[lines.size()] = line_slots;
+    total_slots = recv_slots + line_slots;
+    if (recv_slots > 0) {
+      std::vector<float> weights(recv_slots * 4);
+      for (size_t ir = 0; ir < owned_receiver_indices.size(); ir++) {
+        const ReceiverInfo& r =
+            receivers[static_cast<size_t>(owned_receiver_indices[ir])];
+        float Lx2 = r.di;
+        float Lx1 = 1.0f - Lx2;
+        float Lz2 = r.dk;
+        float Lz1 = 1.0f - Lz2;
+        for (int icmp = 0; icmp < ncmp; icmp++) {
+          size_t slot = ir * static_cast<size_t>(ncmp) +
+                        static_cast<size_t>(icmp);
+          float* w = weights.data() + slot * 4;
+          w[0] = Lx1; w[1] = Lx2; w[2] = Lz1; w[3] = Lz2;
+        }
+      }
+      CUDACHECK(cudaMalloc(&sample_weights_d, weights.size() * sizeof(float)));
+      CUDACHECK(cudaMemcpy(sample_weights_d, weights.data(),
+                           weights.size() * sizeof(float),
+                           cudaMemcpyHostToDevice));
+    }
+    if (total_slots > 0) {
+      size_t elems = total_slots * static_cast<size_t>(chunk_steps);
+      CUDACHECK(cudaMalloc(&sample_accum_d, elems * sizeof(float)));
+      sample_accum_host.resize(elems);
     }
 
     //----------------------------------------------------------------------
@@ -404,6 +569,26 @@ struct Simulation::Impl {
       }
     }
     local_snap_chunks.resize(snapshots.size());
+    snap_gpu.resize(snapshots.size());
+    for (size_t sn = 0; sn < snapshots.size(); sn++) {
+      const SnapshotInfo& snap = snapshots[sn];
+      const LocalSnapBlock& lb = local_snap_blocks[sn];
+      SnapGpu& sg = snap_gpu[sn];
+      int ncomp = 0;
+      if (snap.out_vel == 1) ncomp += 2;
+      if (snap.out_stress == 1) ncomp += (acoustic ? 1 : 3);
+      if (snap.out_strain == 1 && !acoustic) ncomp += 3;
+      sg.ncomp = ncomp;
+      sg.max_frames = compute_snap_max_frames(snap, nt_total, chunk_steps);
+      if (lb.active && lb.lni > 0 && lb.lnk > 0 && ncomp > 0 &&
+          sg.max_frames > 0) {
+        sg.frame_elems = static_cast<size_t>(lb.lni) *
+                         static_cast<size_t>(lb.lnk);
+        size_t elems = sg.frame_elems * static_cast<size_t>(sg.ncomp) *
+                       static_cast<size_t>(sg.max_frames);
+        CUDACHECK(cudaMalloc(&sg.buf, elems * sizeof(float)));
+      }
+    }
 
     //----------------------------------------------------------------------
     // Boundary setup on host
@@ -618,11 +803,16 @@ struct Simulation::Impl {
       }
     }
 
-    w_end_host.clear();
     init_chunk_storage();
   }
 
-  ~Impl() = default;
+  ~Impl() {
+    if (sample_weights_d != nullptr) { cudaFree(sample_weights_d); }
+    if (sample_accum_d != nullptr) { cudaFree(sample_accum_d); }
+    for (auto& sg : snap_gpu) {
+      if (sg.buf != nullptr) cudaFree(sg.buf);
+    }
+  }
 
   float* halo_level_d(int stage_kind) {
     if (stage_kind < 0 || stage_kind > 2) {
@@ -783,22 +973,7 @@ struct Simulation::Impl {
       clear_snapshot(sc);
       clear_snapshot(chunk.snapshots[sn]);
     }
-  }
-
-  void ensure_host_elastic_medium() {
-    if (!md_lambda_host_owned.empty()) return;
-    if (dev.md_lambda == nullptr || dev.md_mu == nullptr) {
-      throw std::runtime_error(
-          "missing device elastic medium component for snapshot strain");
-    }
-    md_lambda_host_owned.resize(siz_icmp);
-    md_mu_host_owned.resize(siz_icmp);
-    CUDACHECK(cudaMemcpy(md_lambda_host_owned.data(), dev.md_lambda,
-                         siz_icmp * sizeof(float),
-                         cudaMemcpyDeviceToHost));
-    CUDACHECK(cudaMemcpy(md_mu_host_owned.data(), dev.md_mu,
-                         siz_icmp * sizeof(float),
-                         cudaMemcpyDeviceToHost));
+    for (auto& sg : snap_gpu) sg.frames_used = 0;
   }
 
   void sample_step(int it) {
@@ -820,161 +995,48 @@ struct Simulation::Impl {
     float t_cur = it * dt + t0;
     float t_end = t_cur + dt;
     chunk.times.push_back(t_end);
-    bool need_snapshot = false;
-    for (const auto& snap : snapshots) {
-      if (it >= snap.it1) {
-        int snap_it_mod = (it - snap.it1) % snap.dit;
-        int snap_it_num = (it - snap.it1) / snap.dit;
-        int snap_steps = (nt_total - snap.it1) / snap.dit;
-        if (snap_it_num <= snap_steps && snap_it_mod == 0) {
-          need_snapshot = true;
-          break;
-        }
-      }
-    }
-    if (need_snapshot) {
-      if (w_end_host.size() != siz_ilevel) {
-        w_end_host.resize(siz_ilevel);
-      }
-      cudaError_t copy_err = cudaMemcpy(w_end_host.data(), w_end_d,
-                                        siz_ilevel * sizeof(float),
-                                        cudaMemcpyDeviceToHost);
-      CUDACHECK(copy_err);
-      for (size_t k = 0; k < sample_raw_index.size(); k++) {
-        sample_raw_host[k] =
-            w_end_host[static_cast<size_t>(sample_raw_index[k])];
-      }
-    } else if (!sample_raw_index.empty()) {
-      gather_sample_apply_device(w_end_d, sample_index_d, sample_raw_d,
-                                 sample_raw_index.size());
-      CUDACHECK(cudaStreamSynchronize(0));
-      cudaError_t copy_err =
-          cudaMemcpy(sample_raw_host.data(), sample_raw_d,
-                     sample_raw_host.size() * sizeof(float),
-                     cudaMemcpyDeviceToHost);
-      CUDACHECK(copy_err);
+
+    if (total_slots > 0 && sample_accum_d != nullptr) {
+      const int nslots = static_cast<int>(total_slots);
+      dim3 block(256);
+      dim3 grid(static_cast<unsigned>((nslots + 255) / 256));
+      sample_accum_kernel<<<grid, block>>>(
+          w_end_d, sample_index_d, sample_weights_d, sample_accum_d,
+          static_cast<int>(recv_slots), static_cast<int>(line_slots),
+          static_cast<int>(cap), local);
     }
 
-    // Receiver sampling (locally owned stations only).
-    size_t raw = 0;
-    for (size_t ir = 0; ir < owned_receiver_indices.size(); ir++) {
-      const ReceiverInfo& r =
-          receivers[static_cast<size_t>(owned_receiver_indices[ir])];
-      float Lx2 = r.di;
-      float Lx1 = 1.0f - Lx2;
-      float Lz2 = r.dk;
-      float Lz1 = 1.0f - Lz2;
-      for (int icmp = 0; icmp < ncmp; icmp++) {
-        size_t out_idx = (ir * ncmp + icmp) * cap + local;
-        float s0 = sample_raw_host[raw++];
-        float s1 = sample_raw_host[raw++];
-        float s2 = sample_raw_host[raw++];
-        float s3 = sample_raw_host[raw++];
-        chunk.receivers[out_idx] =
-            s0 * Lx1 * Lz1 +
-            s1 * Lx2 * Lz1 +
-            s2 * Lx1 * Lz2 +
-            s3 * Lx2 * Lz2;
-      }
-    }
-
-    // Line sampling (locally owned line points only).
-    for (size_t ln = 0; ln < lines.size(); ln++) {
-      const auto& samples = local_line_samples[ln];
-      std::vector<float>& dst = chunk.lines[ln];
-      for (size_t ir = 0; ir < samples.size(); ir++) {
-        for (int icmp = 0; icmp < ncmp; icmp++) {
-          size_t out_idx = (ir * ncmp + icmp) * cap + local;
-          dst[out_idx] = sample_raw_host[raw++];
-        }
-      }
-    }
-    const float* w_end = w_end_host.data();
-
-    // Snapshots (local intersection block only).
     for (size_t sn = 0; sn < snapshots.size(); sn++) {
       const SnapshotInfo& snap = snapshots[sn];
       const LocalSnapBlock& lb = local_snap_blocks[sn];
-      int snap_it1 = snap.it1;
-      int snap_dit = snap.dit;
-      int snap_it_mod = (it - snap_it1) % snap_dit;
-      int snap_it_num = (it - snap_it1) / snap_dit;
-      int snap_steps = (nt_total - snap_it1) / snap_dit;
-      if (it >= snap_it1 && snap_it_num <= snap_steps &&
-          snap_it_mod == 0) {
+      const int snap_it1 = snap.it1;
+      const int snap_dit = snap.dit;
+      if (it < snap_it1) continue;
+      const int snap_it_mod = (it - snap_it1) % snap_dit;
+      const int snap_it_num = (it - snap_it1) / snap_dit;
+      const int snap_steps = (nt_total - snap_it1) / snap_dit;
+      if (snap_it_num <= snap_steps && snap_it_mod == 0) {
         SnapshotChunk& sc = local_snap_chunks[sn];
         sc.times.push_back(t_end);
         if (!lb.active || lb.lni <= 0 || lb.lnk <= 0) continue;
-        size_t frame_elems =
-            static_cast<size_t>(lb.lni) * static_cast<size_t>(lb.lnk);
-        auto pack_frame = [&](const float* comp, std::vector<float>& out) {
-          size_t old = out.size();
-          out.resize(old + frame_elems);
-          float* dst = out.data() + old;
-          size_t idx = 0;
-          for (int n3 = 0; n3 < lb.lnk; n3++) {
-            int k = lb.k1 + n3 * lb.dk;
-            for (int n1 = 0; n1 < lb.lni; n1++) {
-              int i = lb.i1 + n1 * lb.di;
-              size_t iptr = static_cast<size_t>(i) +
-                            static_cast<size_t>(k) *
-                                static_cast<size_t>(siz_iz);
-              dst[idx++] = comp[iptr];
-            }
-          }
-        };
-        const float* Vx_p = w_end + 0 * siz_icmp;
-        const float* Vz_p = w_end + 1 * siz_icmp;
-        const float* Txx_p = w_end + 2 * siz_icmp;
-        const float* Tzz_p = (is_acoustic ? w_end + 2 * siz_icmp
-                                          : w_end + 3 * siz_icmp);
-        const float* Txz_p = (is_acoustic ? w_end + 2 * siz_icmp
-                                          : w_end + 4 * siz_icmp);
-        if (snap.out_vel == 1) {
-          pack_frame(Vx_p, sc.Vx);
-          pack_frame(Vz_p, sc.Vz);
+        SnapGpu& sg = snap_gpu[sn];
+        if (sg.buf == nullptr || sg.ncomp <= 0 || sg.max_frames <= 0) {
+          continue;
         }
-        if (snap.out_stress == 1) {
-          if (is_acoustic) {
-            pack_frame(Txx_p, sc.Tii);
-          } else {
-            pack_frame(Txx_p, sc.Txx);
-            pack_frame(Tzz_p, sc.Tzz);
-            pack_frame(Txz_p, sc.Txz);
-          }
+        if (sg.frames_used >= sg.max_frames) {
+          throw std::runtime_error("snapshot GPU frame capacity exceeded");
         }
-        if (snap.out_strain == 1 && !is_acoustic) {
-          ensure_host_elastic_medium();
-          size_t old = sc.Exx.size();
-          sc.Exx.resize(old + frame_elems);
-          sc.Ezz.resize(old + frame_elems);
-          sc.Exz.resize(old + frame_elems);
-          float* dst_exx = sc.Exx.data() + old;
-          float* dst_ezz = sc.Ezz.data() + old;
-          float* dst_exz = sc.Exz.data() + old;
-          size_t idx = 0;
-          for (int n3 = 0; n3 < lb.lnk; n3++) {
-            int k = lb.k1 + n3 * lb.dk;
-            for (int n1 = 0; n1 < lb.lni; n1++) {
-              int i = lb.i1 + n1 * lb.di;
-              size_t iptr = static_cast<size_t>(i) +
-                            static_cast<size_t>(k) *
-                                static_cast<size_t>(siz_iz);
-              float lam_l = md_lambda_host_owned[iptr];
-              float mu_l = md_mu_host_owned[iptr];
-              float E1 = (lam_l + mu_l) /
-                         (mu_l * (3.0f * lam_l + 2.0f * mu_l));
-              float E2 = -lam_l /
-                         (2.0f * mu_l * (3.0f * lam_l + 2.0f * mu_l));
-              float E3 = 1.0f / mu_l;
-              float E0 = E2 * (Txx_p[iptr] + Tzz_p[iptr]);
-              dst_exx[idx] = E0 - (E2 - E1) * Txx_p[iptr];
-              dst_ezz[idx] = E0 - (E2 - E1) * Tzz_p[iptr];
-              dst_exz[idx] = 0.5f * E3 * Txz_p[iptr];
-              idx++;
-            }
-          }
-        }
+        const int frame_elems = static_cast<int>(sg.frame_elems);
+        dim3 block(256);
+        dim3 grid(static_cast<unsigned>((frame_elems + 255) / 256));
+        snapshot_frame_kernel<<<grid, block>>>(
+            w_end_d, dev.md_lambda, dev.md_mu, sg.buf,
+            sg.frames_used, frame_elems, lb.lni, lb.lnk,
+            lb.i1, lb.k1, lb.di, lb.dk,
+            static_cast<size_t>(siz_iz), siz_icmp,
+            is_acoustic ? 1 : 0, snap.out_vel, snap.out_stress,
+            snap.out_strain, sg.ncomp);
+        sg.frames_used++;
       }
     }
     chunk_len++;
@@ -1028,31 +1090,116 @@ struct Simulation::Impl {
     chunk.start_step = chunk_start;
     chunk.nsteps = n;
     chunk.receiver_count = static_cast<int>(owned_receiver_indices.size());
-    if (n != chunk_steps) {
-      const size_t recv_slots =
-          owned_receiver_indices.size() * static_cast<size_t>(ncmp);
-      std::vector<float> recv_compact(recv_slots * static_cast<size_t>(n));
+
+    if (n > 0 && total_slots > 0 && sample_accum_d != nullptr) {
+      const size_t total_elems = total_slots * cap;
+      CUDACHECK(cudaMemcpy(sample_accum_host.data(), sample_accum_d,
+                           total_elems * sizeof(float),
+                           cudaMemcpyDeviceToHost));
+      chunk.receivers.resize(recv_slots * static_cast<size_t>(n));
       for (size_t slot = 0; slot < recv_slots; slot++) {
-        if (n > 0) {
-          std::memcpy(recv_compact.data() + slot * static_cast<size_t>(n),
-                      chunk.receivers.data() + slot * cap,
+        std::memcpy(chunk.receivers.data() + slot * static_cast<size_t>(n),
+                    sample_accum_host.data() + slot * cap,
+                    static_cast<size_t>(n) * sizeof(float));
+      }
+      for (size_t l = 0; l < lines.size(); l++) {
+        const size_t lstart = recv_slots + line_slot_offsets[l];
+        const size_t lslots = local_line_samples[l].size() *
+                              static_cast<size_t>(ncmp);
+        chunk.line_nr[l] = static_cast<int>(local_line_samples[l].size());
+        chunk.lines[l].resize(lslots * static_cast<size_t>(n));
+        for (size_t slot = 0; slot < lslots; slot++) {
+          std::memcpy(chunk.lines[l].data() + slot * static_cast<size_t>(n),
+                      sample_accum_host.data() + (lstart + slot) * cap,
                       static_cast<size_t>(n) * sizeof(float));
         }
       }
-      chunk.receivers.swap(recv_compact);
+    } else {
+      chunk.receivers.clear();
       for (size_t l = 0; l < lines.size(); l++) {
-        const size_t ln_slots =
-            local_line_samples[l].size() * static_cast<size_t>(ncmp);
-        std::vector<float> line_compact(ln_slots * static_cast<size_t>(n));
-        for (size_t slot = 0; slot < ln_slots; slot++) {
-          if (n > 0) {
-            std::memcpy(line_compact.data() + slot * static_cast<size_t>(n),
-                        chunk.lines[l].data() + slot * cap,
-                        static_cast<size_t>(n) * sizeof(float));
+        chunk.line_nr[l] = static_cast<int>(local_line_samples[l].size());
+        chunk.lines[l].clear();
+      }
+    }
+
+    for (size_t sn = 0; sn < snapshots.size(); sn++) {
+      SnapshotChunk& sc = local_snap_chunks[sn];
+      SnapGpu& sg = snap_gpu[sn];
+      if (sg.frames_used > 0 && sg.buf != nullptr) {
+        const SnapshotInfo& snap = snapshots[sn];
+        const size_t fe = sg.frame_elems;
+        const size_t frames = static_cast<size_t>(sg.frames_used);
+        const size_t used = frames * static_cast<size_t>(sg.ncomp) * fe;
+        std::vector<float> host_buf(used);
+        CUDACHECK(cudaMemcpy(host_buf.data(), sg.buf,
+                             used * sizeof(float),
+                             cudaMemcpyDeviceToHost));
+        sc.Vx.clear(); sc.Vz.clear();
+        sc.Txx.clear(); sc.Tzz.clear(); sc.Txz.clear(); sc.Tii.clear();
+        sc.Exx.clear(); sc.Ezz.clear(); sc.Exz.clear();
+        const size_t frame_total = frames * fe;
+        const bool ac = is_acoustic;
+        if (snap.out_vel == 1) {
+          sc.Vx.resize(frame_total);
+          sc.Vz.resize(frame_total);
+        }
+        if (snap.out_stress == 1) {
+          if (ac) {
+            sc.Tii.resize(frame_total);
+          } else {
+            sc.Txx.resize(frame_total);
+            sc.Tzz.resize(frame_total);
+            sc.Txz.resize(frame_total);
           }
         }
-        chunk.lines[l].swap(line_compact);
+        if (snap.out_strain == 1 && !ac) {
+          sc.Exx.resize(frame_total);
+          sc.Ezz.resize(frame_total);
+          sc.Exz.resize(frame_total);
+        }
+        for (size_t f = 0; f < frames; f++) {
+          const float* frame = host_buf.data() +
+              f * static_cast<size_t>(sg.ncomp) * fe;
+          int c = 0;
+          if (snap.out_vel == 1) {
+            std::memcpy(sc.Vx.data() + f * fe,
+                        frame + static_cast<size_t>(c++) * fe,
+                        fe * sizeof(float));
+            std::memcpy(sc.Vz.data() + f * fe,
+                        frame + static_cast<size_t>(c++) * fe,
+                        fe * sizeof(float));
+          }
+          if (snap.out_stress == 1) {
+            if (ac) {
+              std::memcpy(sc.Tii.data() + f * fe,
+                          frame + static_cast<size_t>(c++) * fe,
+                          fe * sizeof(float));
+            } else {
+              std::memcpy(sc.Txx.data() + f * fe,
+                          frame + static_cast<size_t>(c++) * fe,
+                          fe * sizeof(float));
+              std::memcpy(sc.Tzz.data() + f * fe,
+                          frame + static_cast<size_t>(c++) * fe,
+                          fe * sizeof(float));
+              std::memcpy(sc.Txz.data() + f * fe,
+                          frame + static_cast<size_t>(c++) * fe,
+                          fe * sizeof(float));
+            }
+          }
+          if (snap.out_strain == 1 && !ac) {
+            std::memcpy(sc.Exx.data() + f * fe,
+                        frame + static_cast<size_t>(c++) * fe,
+                        fe * sizeof(float));
+            std::memcpy(sc.Ezz.data() + f * fe,
+                        frame + static_cast<size_t>(c++) * fe,
+                        fe * sizeof(float));
+            std::memcpy(sc.Exz.data() + f * fe,
+                        frame + static_cast<size_t>(c++) * fe,
+                        fe * sizeof(float));
+          }
+        }
       }
+      sg.frames_used = 0;
     }
     copy_local_snapshots();
     chunk_open = false;
@@ -1167,6 +1314,7 @@ struct Simulation::Impl {
         throw std::runtime_error("Unsupported medium type in CUDA driver");
     }
   }
+
 };
 
 Simulation::Simulation(Grid gd, int medium_kind, Source src,
