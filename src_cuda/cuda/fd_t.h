@@ -13,13 +13,6 @@
        deriv += fd_coef[n] * var[iptr + fd_shift[n]]; \
    }
 
-#define M_FD_SHIFT_PTR_MACDRP(deriv, var_ptr, fd_length, fd_shift, fd_coef) \
-  deriv =  fd_coef[0] * *(var_ptr + fd_shift[0])                    \
-          +fd_coef[1] * *(var_ptr + fd_shift[1])                    \
-          +fd_coef[2] * *(var_ptr + fd_shift[2])                    \
-          +fd_coef[3] * *(var_ptr + fd_shift[3])                    \
-          +fd_coef[4] * *(var_ptr + fd_shift[4]);
-
 #define M_FD_NOINDX(deriv, var, fd_length, fd_coef, n) \
    deriv = fd_coef[0] * var[0]; \
    for (n=1; n<fd_length; n++) { \

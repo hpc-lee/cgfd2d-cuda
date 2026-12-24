@@ -31,16 +31,6 @@ class AxisPartition:
         """Return ``(global_start, size)`` for process coordinate ``coord``."""
         return self.starts[coord], self.sizes[coord]
 
-    def owner(self, global_index: int) -> int:
-        if not (0 <= global_index < self.total):
-            raise ValueError(
-                f"global index {global_index} outside axis [0,{self.total})"
-            )
-        for coord, (s, n) in enumerate(zip(self.starts, self.sizes)):
-            if s <= global_index < s + n:
-                return coord
-        raise AssertionError("partition does not cover global index")
-
 
 def _axis_partition(total: int, pml_low: int, pml_high: int,
                     nprocs: int, nghosts: int = NGHOSTS) -> AxisPartition:
@@ -148,11 +138,6 @@ class Partition:
             "z_low": at(ix, iz - 1),
             "z_high": at(ix, iz + 1),
         }
-
-    def owner(self, gi: int, gk: int) -> int:
-        ix = self.x.owner(gi)
-        iz = self.z.owner(gk)
-        return self.rank(ix, iz)
 
 
 def pml_layers_from_boundaries(boundaries) -> Tuple[Tuple[int, int], Tuple[int, int]]:

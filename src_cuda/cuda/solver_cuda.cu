@@ -29,7 +29,6 @@
 #include "sv_curv_col_ac_iso_gpu.h"
 #include "sv_curv_col_boundary_gpu.cuh"
 #include "halo_exchange.cuh"
-#include "sample_gather.cuh"
 
 namespace cgfd2d {
 

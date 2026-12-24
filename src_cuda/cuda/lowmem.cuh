@@ -43,10 +43,6 @@ struct ScaledArray<true, CONST> {
       const float cur = static_cast<float>(*this);
       return operator=(cur + v);
     }
-    __device__ __forceinline__ Ref& operator*=(float v) {
-      const float cur = static_cast<float>(*this);
-      return operator=(cur * v);
-    }
   };
   P base;
   float scale;
@@ -68,16 +64,6 @@ __device__ __forceinline__ ScaledArray<UseFP16, true> make_cview(
   }
 }
 
-template <bool UseFP16>
-__device__ __forceinline__ ScaledArray<UseFP16, false> make_view(
-    float* raw, float scale) {
-  if constexpr (UseFP16) {
-    return ScaledArray<UseFP16, false>(reinterpret_cast<__half*>(raw), scale);
-  } else {
-    return ScaledArray<UseFP16, false>(raw);
-  }
-}
-
 __device__ __forceinline__ float scales_metric(
     const float* scales, int idx) {
   return scales ? scales[5 + idx] : 1.0f;
@@ -86,17 +72,6 @@ __device__ __forceinline__ float scales_metric(
 __device__ __forceinline__ float scales_medium(
     const float* scales, int idx) {
   return scales ? scales[10 + idx] : 1.0f;
-}
-
-template <bool UseFP16>
-__device__ __forceinline__ float wave_scale(const float* scales, int comp) {
-  if constexpr (UseFP16) {
-    return scales[comp];
-  } else {
-    (void)scales;
-    (void)comp;
-    return 1.0f;
-  }
 }
 
 template <bool UseFP16>

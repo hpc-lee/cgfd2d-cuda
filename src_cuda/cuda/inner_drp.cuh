@@ -19,50 +19,6 @@ __device__ __forceinline__ void rk_combine_elem(
   }
 }
 
-__device__ __forceinline__ void rk_combine_masked(
-    const rk_combine_t& c, const float* pre, float* tmp, float* end,
-    size_t iptr, float rhs) {
-  if (c.stage_kind < 0) return;
-  if (c.source_mask[iptr]) return;
-  rk_combine_elem(c, pre, tmp, end, iptr, rhs);
-}
-
-__device__ __forceinline__ void rk_combine_five(
-    const rk_combine_t& c, size_t siz_icmp, size_t iptr, int ak,
-    int top_free, int vel_fs_min, int stress_fs_min,
-    float vx, float vz, float txx, float tzz, float txz) {
-  if (c.stage_kind < 0) return;
-  if (c.source_mask[iptr] & 3) return;
-  if (!(top_free && ak >= vel_fs_min)) {
-    rk_combine_elem(c, c.pre, c.tmp, c.end, iptr, vx);
-    rk_combine_elem(c, c.pre + siz_icmp, c.tmp + siz_icmp, c.end + siz_icmp,
-                    iptr, vz);
-  }
-  if (!(top_free && ak >= stress_fs_min)) {
-    rk_combine_elem(c, c.pre + 2 * siz_icmp, c.tmp + 2 * siz_icmp,
-                    c.end + 2 * siz_icmp, iptr, txx);
-    rk_combine_elem(c, c.pre + 3 * siz_icmp, c.tmp + 3 * siz_icmp,
-                    c.end + 3 * siz_icmp, iptr, tzz);
-    rk_combine_elem(c, c.pre + 4 * siz_icmp, c.tmp + 4 * siz_icmp,
-                    c.end + 4 * siz_icmp, iptr, txz);
-  }
-}
-
-__device__ __forceinline__ void rk_combine_three(
-    const rk_combine_t& c, size_t siz_icmp, size_t iptr, int ak,
-    int top_free, int vel_fs_min, int stress_fs_min,
-    float vx, float vz, float p) {
-  if (c.stage_kind < 0) return;
-  if (c.source_mask[iptr] & 3) return;
-  rk_combine_elem(c, c.pre, c.tmp, c.end, iptr, vx);
-  rk_combine_elem(c, c.pre + siz_icmp, c.tmp + siz_icmp, c.end + siz_icmp,
-                  iptr, vz);
-  if (!(top_free && ak >= stress_fs_min)) {
-    rk_combine_elem(c, c.pre + 2 * siz_icmp, c.tmp + 2 * siz_icmp,
-                    c.end + 2 * siz_icmp, iptr, p);
-  }
-}
-
 template <bool UseFP16>
 __device__ __forceinline__ void rk_combine_elem_wave(
     const rk_combine_t& c, const float* scales, int comp,
