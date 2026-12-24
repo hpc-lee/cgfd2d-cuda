@@ -274,11 +274,10 @@ measurements (`CUDA_VISIBLE_DEVICES=3`):
 
 | Measurement | Current result |
 |---|---|
-| Large 5001-step solve | 85.167 s (17.03 ms/step, 5.68 ms/RK stage); peak host RSS 1452 MiB |
-| RHS-only inner kernel (NCU) | 1.51 ms, 0.979 GB DRAM (44 registers) |
-| `b01` (801 steps) solve | 0.698 s |
-| `b02` (801 steps) solve | 0.635 s |
-| Output agreement | representative benchmarks bitwise identical to the reference; unit tests 97 passed, 1 MPI-corner skipped |
+| Large 5001-step solve | 90.067 s (18.01 ms/step, 6.00 ms/RK stage); peak host RSS 1458 MiB |
+| `b01` (801 steps) solve | 0.724 s |
+| `b02` (801 steps) solve | 0.662 s |
+| Output agreement | all 96 runnable Cartesian benchmark cases bitwise identical to the reference; unit tests 97 passed, 1 MPI-corner skipped |
 
 The large-case output was also compared numerically against the standalone
 C++ program's output with the same FP32 criteria as the 102-case benchmark:

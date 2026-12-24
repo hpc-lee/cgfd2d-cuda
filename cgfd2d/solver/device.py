@@ -72,13 +72,6 @@ def allocate_device_buffers(inputs, md, params: Dict[str, Any]) -> Dict[str, tor
             getattr(inputs, name), torch.float32, device
         )
 
-    # Cartesian 1-D metric derivative tables prepared by prepare_metric.
-    for name in ("x_xi", "x_zt", "z_xi", "z_zt"):
-        val = getattr(inputs, f"metric_cart_{name}", None)
-        if val is None:
-            val = torch.empty(0, dtype=torch.float32)
-        buffers[f"metric_cart_{name}"] = _to_gpu(val, torch.float32, device)
-
     # Medium components are already prepared by the solver setup stage.
     for name in md.component_names():
         buffers[f"medium_{name}"] = _to_gpu(
@@ -381,7 +374,6 @@ def simulation_setup(
         int(getattr(inputs, "neigh_x_high", -1)),
         int(getattr(inputs, "neigh_z_low", -1)),
         int(getattr(inputs, "neigh_z_high", -1)),
-        int(getattr(inputs, "metric_cart", 0)),
         medium_kind, steps, chunk_steps,
         1 if bool(params.get("fused_rk", True)) else 0,
         src_total, src_max_nt, src_max_stage, src_max_ext,
@@ -526,11 +518,6 @@ def simulation_setup(
     add("wave", expected=4 * aux_layer_off)
     for name in ("jac", "xi_x", "xi_z", "zeta_x", "zeta_z"):
         add(f"metric_{name}", expected=siz_icmp)
-    for name in ("x_xi", "x_zt", "z_xi", "z_zt"):
-        expected = None
-        if int(getattr(inputs, "metric_cart", 0)) == 1:
-            expected = ni if name in ("x_xi", "x_zt") else nk
-        add(f"metric_cart_{name}", required=False, expected=expected)
     component_names = list(md.component_names())
     medium_keys = [
         "rho", "kappa", "lambda", "mu",

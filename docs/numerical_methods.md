@@ -272,7 +272,7 @@ expected dtype (float32 or int32/int64 index tables).
 
 All persistent GPU buffers are separate CUDA torch tensors allocated once in
 `cgfd2d/solver/device.py:allocate_device_buffers`: the four wavefield levels,
-metric arrays (including the optional separable Cartesian 1-D tables), medium
+metric arrays, medium
 components, source arrays, boundary/PML coefficients and auxiliary levels,
 finite-difference index/shift/length tables (fixed coefficients live in CUDA
 constant memory), MPI halo buffers, compact sampling buffers

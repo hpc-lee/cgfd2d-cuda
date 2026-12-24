@@ -12,9 +12,6 @@ sv_curv_col_el_vti_rhs_inner(
     int ni1, int ni, int nk1, int nk,
     const float* xi_x, const float* xi_z,
     const float* zeta_x, const float* zeta_z,
-    const float* cart_x_xi, const float* cart_x_zt,
-    const float* cart_z_xi, const float* cart_z_zt,
-    int metric_cart,
     const float* c11, const float* c13, const float* c33, const float* c55, const float* rho,
     fd_stage_ops_t fd_ops, rk_combine_t comb,
     int top_free, int vel_fs_min, int stress_fs_min)
@@ -46,32 +43,20 @@ sv_curv_col_el_vti_rhs_inner(
     carveout_set = true;
   }
   const int dir = fd_ops.fdx_dir * 2 + fd_ops.fdz_dir;
-  if (metric_cart) {
-    LAUNCH_INNER_DRP_CART(sv_curv_col_el_vti_rhs_inner_kernel, grid, block, dir,
+  LAUNCH_INNER_DRP(sv_curv_col_el_vti_rhs_inner_kernel, grid, block, dir,
                      Vx, Vz, Txx, Tzz, Txz,
                      hVx, hVz, hTxx, hTzz, hTxz,
                      xi_x, xi_z, zeta_x, zeta_z,
                      c11d, c13d, c33d, c55d, slw3d,
                      ni1, ni, nk1, nk, siz_iz,
-                     comb, siz_icmp, top_free, vel_fs_min, stress_fs_min,
-                     cart_x_xi, cart_x_zt, cart_z_xi, cart_z_zt);
-  } else {
-    LAUNCH_INNER_DRP(sv_curv_col_el_vti_rhs_inner_kernel, grid, block, dir,
-                     Vx, Vz, Txx, Tzz, Txz,
-                     hVx, hVz, hTxx, hTzz, hTxz,
-                     xi_x, xi_z, zeta_x, zeta_z,
-                     c11d, c13d, c33d, c55d, slw3d,
-                     ni1, ni, nk1, nk, siz_iz,
-                     comb, siz_icmp, top_free, vel_fs_min, stress_fs_min,
-                     cart_x_xi, cart_x_zt, cart_z_xi, cart_z_zt);
-  }
+                     comb, siz_icmp, top_free, vel_fs_min, stress_fs_min);
 }
 
 /*******************************************************************************
  * calculate all points without boundaries treatment
  ******************************************************************************/
 
-template <int XDIR, int ZDIR, int PTS, bool CART>
+template <int XDIR, int ZDIR, int PTS>
 __global__ void
 sv_curv_col_el_vti_rhs_inner_kernel(
                 const float * __restrict__ Vx,
@@ -95,11 +80,7 @@ sv_curv_col_el_vti_rhs_inner_kernel(
                 const float * __restrict__ slw3d,
                 int ni1, int ni, int nk1, int nk, size_t siz_iz,
                 rk_combine_t comb, size_t siz_icmp,
-                int top_free, int vel_fs_min, int stress_fs_min,
-                const float* __restrict__ cart_x_xi,
-                const float* __restrict__ cart_x_zt,
-                const float* __restrict__ cart_z_xi,
-                const float* __restrict__ cart_z_zt)
+                int top_free, int vel_fs_min, int stress_fs_min)
 {
   constexpr int TILE_X = INNER_BLOCK_X * INNER_PTS;
   const int x0 = blockIdx.x * TILE_X;
@@ -138,24 +119,10 @@ sv_curv_col_el_vti_rhs_inner_kernel(
 
       // metric
       float xix, xiz, ztx, ztz;
-      if constexpr (CART) {
-        const float xxi = cart_x_xi[ix];
-        const float xzt = cart_x_zt[ix];
-        const float zxi = cart_z_xi[iz];
-        const float zzt = cart_z_zt[iz];
-        const float cross = __fsub_rn(__fmul_rn(xxi, zzt),
-                                       __fmul_rn(zxi, xzt));
-        const float jac = fabsf(cross);
-        xix = zzt / jac;
-        xiz = -xzt / jac;
-        ztx = -zxi / jac;
-        ztz = xxi / jac;
-      } else {
-        xix = xi_x[iptr];
-        xiz = xi_z[iptr];
-        ztx = zt_x[iptr];
-        ztz = zt_z[iptr];
-      }
+      xix = xi_x[iptr];
+      xiz = xi_z[iptr];
+      ztx = zt_x[iptr];
+      ztz = zt_z[iptr];
 
       // medium
       const float slw = slw3d[iptr];

@@ -135,28 +135,16 @@ struct InnerZWindow {
 // Prefer the largest L1 carveout for all direction/medium specializations.
 #define INNER_SET_MAX_L1(kernel) \
   do { \
-    cudaFuncSetAttribute(kernel<0, 0, INNER_PTS, false>, \
+    cudaFuncSetAttribute(kernel<0, 0, INNER_PTS>, \
         cudaFuncAttributePreferredSharedMemoryCarveout, \
         cudaSharedmemCarveoutMaxL1); \
-    cudaFuncSetAttribute(kernel<0, 1, INNER_PTS, false>, \
+    cudaFuncSetAttribute(kernel<0, 1, INNER_PTS>, \
         cudaFuncAttributePreferredSharedMemoryCarveout, \
         cudaSharedmemCarveoutMaxL1); \
-    cudaFuncSetAttribute(kernel<1, 0, INNER_PTS, false>, \
+    cudaFuncSetAttribute(kernel<1, 0, INNER_PTS>, \
         cudaFuncAttributePreferredSharedMemoryCarveout, \
         cudaSharedmemCarveoutMaxL1); \
-    cudaFuncSetAttribute(kernel<1, 1, INNER_PTS, false>, \
-        cudaFuncAttributePreferredSharedMemoryCarveout, \
-        cudaSharedmemCarveoutMaxL1); \
-    cudaFuncSetAttribute(kernel<0, 0, INNER_PTS, true>, \
-        cudaFuncAttributePreferredSharedMemoryCarveout, \
-        cudaSharedmemCarveoutMaxL1); \
-    cudaFuncSetAttribute(kernel<0, 1, INNER_PTS, true>, \
-        cudaFuncAttributePreferredSharedMemoryCarveout, \
-        cudaSharedmemCarveoutMaxL1); \
-    cudaFuncSetAttribute(kernel<1, 0, INNER_PTS, true>, \
-        cudaFuncAttributePreferredSharedMemoryCarveout, \
-        cudaSharedmemCarveoutMaxL1); \
-    cudaFuncSetAttribute(kernel<1, 1, INNER_PTS, true>, \
+    cudaFuncSetAttribute(kernel<1, 1, INNER_PTS>, \
         cudaFuncAttributePreferredSharedMemoryCarveout, \
         cudaSharedmemCarveoutMaxL1); \
   } while (0)
@@ -165,19 +153,9 @@ struct InnerZWindow {
 #define LAUNCH_INNER_DRP(kernel, grid, block, dir, ...) \
   do { \
     switch (dir) { \
-      case 0: kernel<0, 0, INNER_PTS, false><<<grid, block>>>(__VA_ARGS__); break; \
-      case 1: kernel<0, 1, INNER_PTS, false><<<grid, block>>>(__VA_ARGS__); break; \
-      case 2: kernel<1, 0, INNER_PTS, false><<<grid, block>>>(__VA_ARGS__); break; \
-      case 3: kernel<1, 1, INNER_PTS, false><<<grid, block>>>(__VA_ARGS__); break; \
-    } \
-  } while (0)
-
-#define LAUNCH_INNER_DRP_CART(kernel, grid, block, dir, ...) \
-  do { \
-    switch (dir) { \
-      case 0: kernel<0, 0, INNER_PTS, true><<<grid, block>>>(__VA_ARGS__); break; \
-      case 1: kernel<0, 1, INNER_PTS, true><<<grid, block>>>(__VA_ARGS__); break; \
-      case 2: kernel<1, 0, INNER_PTS, true><<<grid, block>>>(__VA_ARGS__); break; \
-      case 3: kernel<1, 1, INNER_PTS, true><<<grid, block>>>(__VA_ARGS__); break; \
+      case 0: kernel<0, 0, INNER_PTS><<<grid, block>>>(__VA_ARGS__); break; \
+      case 1: kernel<0, 1, INNER_PTS><<<grid, block>>>(__VA_ARGS__); break; \
+      case 2: kernel<1, 0, INNER_PTS><<<grid, block>>>(__VA_ARGS__); break; \
+      case 3: kernel<1, 1, INNER_PTS><<<grid, block>>>(__VA_ARGS__); break; \
     } \
   } while (0)

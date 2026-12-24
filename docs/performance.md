@@ -420,3 +420,33 @@ Validation for the interface cleanup:
   default fused path.
 - Multi-GPU physical test remains pending while GPUs 0-2 are occupied by
   other jobs; only GPU 3 is idle on this machine.
+
+
+## ADR-2: unified curvilinear kernel for Cartesian grids
+
+`grid.type: "cartesian"` remains an input form for coordinate generation, but
+all grids now execute the generic curvilinear inner kernel.  The Cartesian
+specialization was removed: the 1-D metric derivative tables, their buffer
+upload and validation, the `metric_cart` flag and pointer entries, the kernel
+template `CART` parameter and branches, and the separable-table preparation
+in `prepare_metric` are gone.  `fd_t.h` contains no Cartesian fields.
+
+Verification on A40 (`CUDA_VISIBLE_DEVICES=3`):
+
+- All 96 supported Cartesian benchmark configurations (the 3 unsupported
+  `tti` configs are excluded) pass bitwise comparison with zero differing
+  values against the pre-removal outputs.
+- The 5001-step `large_cart_5000x3000` output is bitwise identical to the
+  pre-removal output.
+- Unit tests: 97 passed, 1 MPI-corner skipped.
+
+Performance re-measurement (known cost of removing the specialization):
+
+| Case | Measurement | Before ADR-2 | After ADR-2 | Change |
+|---|---|---:|---:|---:|
+| `large_cart_5000x3000` (201 steps, 3 runs) | Solve | 3.29 s | 3.614 s | +9.9% |
+| `large_cart_5000x3000` (201 steps) | Solve / step | 16.36 ms | 17.98 ms | +1.62 ms |
+| `large_cart_5000x3000` (5001 steps) | Solve | 85.167 s | 90.067 s | +5.75% |
+| `large_cart_5000x3000` (5001 steps) | Solve / step | 17.03 ms | 18.01 ms | +0.98 ms |
+| `large_cart_5000x3000` (5001 steps) | Solve / RK stage | 5.68 ms | 6.00 ms | +0.32 ms |
+| `large_cart_5000x3000` (5001 steps) | Peak host RSS | 1452 MiB | 1458 MiB | +6 MiB |

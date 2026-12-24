@@ -37,8 +37,6 @@ enum BufferIndex : int {
   kBufWave = 0,
   kBufMetricJac, kBufMetricXiX, kBufMetricXiZ,
   kBufMetricZetaX, kBufMetricZetaZ,
-  kBufMetricCartXXi, kBufMetricCartXZt,
-  kBufMetricCartZXi, kBufMetricCartZZt,
   kBufMdRho, kBufMdKappa, kBufMdLambda, kBufMdMu,
   kBufMdC11, kBufMdC13, kBufMdC15,
   kBufMdC33, kBufMdC35, kBufMdC55,
@@ -47,20 +45,20 @@ enum BufferIndex : int {
   kBufSrcExtCoef, kBufSrcFx, kBufSrcFz,
   kBufSrcMxx, kBufSrcMzz, kBufSrcMxz,
   kBufBoundaryVec, kBufBoundaryEx, kBufBoundaryEz,
-  kBufPmlA = 35,
-  kBufFdFdxIndx = 47,
-  kBufFdFdxShift = 48,
-  kBufFdFdzIndx = 49,
-  kBufFdFdzShift = 50,
-  kBufFdFdzLen = 51,
-  kBufHaloSendX = 52,
-  kBufHaloRecvX = 53,
-  kBufHaloSendZ = 54,
-  kBufHaloRecvZ = 55,
-  kBufSampleIndex = 56,
-  kBufSampleWeights = 57,
-  kBufSampleAccum = 58,
-  kBufSnapshotBase = 59,
+  kBufPmlA = 31,
+  kBufFdFdxIndx = 43,
+  kBufFdFdxShift = 44,
+  kBufFdFdzIndx = 45,
+  kBufFdFdzShift = 46,
+  kBufFdFdzLen = 47,
+  kBufHaloSendX = 48,
+  kBufHaloRecvX = 49,
+  kBufHaloSendZ = 50,
+  kBufHaloRecvZ = 51,
+  kBufSampleIndex = 52,
+  kBufSampleWeights = 53,
+  kBufSampleAccum = 54,
+  kBufSnapshotBase = 55,
 };
 
 LocalSnapBlock compute_local_snap_block(const SnapshotInfo& snap,
@@ -273,7 +271,6 @@ struct Simulation::Impl {
   float* w_rhs_d = nullptr;
   float* w_end_d = nullptr;
   int source_combine_count = 0;
-  int metric_cart = 0;
   int sample_accum_stride = 0;
   size_t sample_capacity = 0;
   std::vector<int> sample_raw_index;
@@ -363,7 +360,6 @@ struct Simulation::Impl {
     gd.neigh_x_high = next_i();
     gd.neigh_z_low = next_i();
     gd.neigh_z_high = next_i();
-    gd.metric_cart = next_i();
     gd.siz_iz = static_cast<size_t>(gd.nx);
     gd.siz_icmp = static_cast<size_t>(gd.nx) * static_cast<size_t>(gd.nz);
     const int medium_kind_in = next_i();
@@ -850,7 +846,6 @@ struct Simulation::Impl {
     // Raw parameter views into the PyTorch-owned tensors.
     //----------------------------------------------------------------------
     medium_kind_ = medium_kind_in;
-    metric_cart = gd.metric_cart;
     vecVx2Vz_d = ptr<float>(kBufBoundaryVec);
     if (ptrs_.size() < static_cast<size_t>(kBufSnapshotBase) + nsnap) {
       throw std::runtime_error("device buffer address table is too short");
@@ -1399,9 +1394,6 @@ struct Simulation::Impl {
             gd_copy.ni1, gd_copy.ni, gd_copy.nk1, gd_copy.nk,
             ptr<float>(kBufMetricXiX), ptr<float>(kBufMetricXiZ),
             ptr<float>(kBufMetricZetaX), ptr<float>(kBufMetricZetaZ),
-            ptr<float>(kBufMetricCartXXi), ptr<float>(kBufMetricCartXZt),
-            ptr<float>(kBufMetricCartZXi), ptr<float>(kBufMetricCartZZt),
-            metric_cart,
             ptr<float>(kBufMdLambda), ptr<float>(kBufMdMu), ptr<float>(kBufMdRho),
             fd_ops, comb, top_free, vel_fs_min, stress_fs_min);
         break;
@@ -1411,9 +1403,6 @@ struct Simulation::Impl {
             gd_copy.ni1, gd_copy.ni, gd_copy.nk1, gd_copy.nk,
             ptr<float>(kBufMetricXiX), ptr<float>(kBufMetricXiZ),
             ptr<float>(kBufMetricZetaX), ptr<float>(kBufMetricZetaZ),
-            ptr<float>(kBufMetricCartXXi), ptr<float>(kBufMetricCartXZt),
-            ptr<float>(kBufMetricCartZXi), ptr<float>(kBufMetricCartZZt),
-            metric_cart,
             ptr<float>(kBufMdC11), ptr<float>(kBufMdC13), ptr<float>(kBufMdC33), ptr<float>(kBufMdC55), ptr<float>(kBufMdRho),
             fd_ops, comb, top_free, vel_fs_min, stress_fs_min);
         break;
@@ -1423,9 +1412,6 @@ struct Simulation::Impl {
             gd_copy.ni1, gd_copy.ni, gd_copy.nk1, gd_copy.nk,
             ptr<float>(kBufMetricXiX), ptr<float>(kBufMetricXiZ),
             ptr<float>(kBufMetricZetaX), ptr<float>(kBufMetricZetaZ),
-            ptr<float>(kBufMetricCartXXi), ptr<float>(kBufMetricCartXZt),
-            ptr<float>(kBufMetricCartZXi), ptr<float>(kBufMetricCartZZt),
-            metric_cart,
             ptr<float>(kBufMdC11), ptr<float>(kBufMdC13), ptr<float>(kBufMdC15),
             ptr<float>(kBufMdC33), ptr<float>(kBufMdC35), ptr<float>(kBufMdC55), ptr<float>(kBufMdRho),
             fd_ops, comb, top_free, vel_fs_min, stress_fs_min);
@@ -1436,9 +1422,6 @@ struct Simulation::Impl {
             gd_copy.ni1, gd_copy.ni, gd_copy.nk1, gd_copy.nk,
             ptr<float>(kBufMetricXiX), ptr<float>(kBufMetricXiZ),
             ptr<float>(kBufMetricZetaX), ptr<float>(kBufMetricZetaZ),
-            ptr<float>(kBufMetricCartXXi), ptr<float>(kBufMetricCartXZt),
-            ptr<float>(kBufMetricCartZXi), ptr<float>(kBufMetricCartZZt),
-            metric_cart,
             ptr<float>(kBufMdKappa), ptr<float>(kBufMdRho),
             fd_ops, comb, top_free, vel_fs_min, stress_fs_min);
         break;

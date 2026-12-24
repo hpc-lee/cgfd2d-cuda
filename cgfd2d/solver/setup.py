@@ -127,82 +127,6 @@ def prepare_grid(cfg: SimulationConfig, verbose: int = 1,
     return gd
 
 
-def _prepare_cartesian_metric_tables(gd: grid_mod.Grid, fd_tables) -> None:
-    """Prepare separable 1-D metric derivative tables for the inner kernel.
-
-    A grid is Cartesian-separable when x depends only on i and z only on k at
-    every grid point (including ghosts).  The four 1-D derivative tables are
-    built with the same finite-difference accumulation order as the metric,
-    then the full interior reconstruction is compared pointwise against the
-    stored metric arrays before the special kernel path is enabled.
-    """
-    x = torch.as_tensor(gd.x, dtype=torch.float32)
-    z = torch.as_tensor(gd.z, dtype=torch.float32)
-    x_ok = bool(torch.equal(x, x[gd.nk1:gd.nk1 + 1, :].expand_as(x)))
-    z_ok = bool(torch.equal(z, z[:, gd.ni1:gd.ni1 + 1].expand_as(z)))
-    is_cart = x_ok and z_ok
-    empty = torch.empty(0, dtype=torch.float32)
-    gd.metric_cart = 0
-    gd.metric_cart_x_xi = empty
-    gd.metric_cart_x_zt = empty
-    gd.metric_cart_z_xi = empty
-    gd.metric_cart_z_zt = empty
-    if not is_cart:
-        return
-    if fd_tables is None:
-        from .. import fd as fd_mod
-        fd_tables = fd_mod.build_fd_tables()
-    coef = torch.as_tensor(fd_tables.fdc_coef).detach().to(torch.float32)
-    indx = [int(v) for v in fd_tables.fdc_indx.detach().tolist()]
-    ni, nk = int(gd.ni), int(gd.nk)
-    ni1, ni2 = int(gd.ni1), int(gd.ni2)
-    nk1, nk2 = int(gd.nk1), int(gd.nk2)
-    x_row = x[nk1, :]
-    z_row = z[:, ni1]
-
-    def shifted(vec, base, nout):
-        out = None
-        for n, sh in enumerate(indx):
-            term = coef[n] * vec[base + sh:base + nout + sh]
-            out = term if out is None else out + term
-        return out
-
-    def constant_deriv(vec, base, nout):
-        out = None
-        sl = vec[base:base + nout]
-        for n in range(len(indx)):
-            term = coef[n] * sl
-            out = term if out is None else out + term
-        return out
-
-    x_xi = shifted(x_row, ni1, ni)
-    x_zt = constant_deriv(x_row, ni1, ni)
-    z_xi = constant_deriv(z_row, nk1, nk)
-    z_zt = shifted(z_row, nk1, nk)
-    XIX = x_xi.unsqueeze(0).expand(nk, ni)
-    XZT = x_zt.unsqueeze(0).expand(nk, ni)
-    ZTX = z_xi.unsqueeze(1).expand(nk, ni)
-    ZTZ = z_zt.unsqueeze(1).expand(nk, ni)
-    cross = XIX * ZTZ - ZTX * XZT
-    jac = torch.sqrt((cross * cross).to(torch.float64)).to(torch.float32)
-    if bool((jac == 0).any()):
-        return
-    sl = (slice(nk1, nk2 + 1), slice(ni1, ni2 + 1))
-    recon = (
-        (ZTZ / jac, torch.as_tensor(gd.xi_x)[sl]),
-        (-XZT / jac, torch.as_tensor(gd.xi_z)[sl]),
-        (-ZTX / jac, torch.as_tensor(gd.zeta_x)[sl]),
-        (XIX / jac, torch.as_tensor(gd.zeta_z)[sl]),
-    )
-    if not all(torch.equal(r, ref) for r, ref in recon):
-        return
-    gd.metric_cart = 1
-    gd.metric_cart_x_xi = x_xi.contiguous()
-    gd.metric_cart_x_zt = x_zt.contiguous()
-    gd.metric_cart_z_xi = z_xi.contiguous()
-    gd.metric_cart_z_zt = z_zt.contiguous()
-
-
 def _prepare_metric_local(cfg: SimulationConfig, gd: grid_mod.Grid,
                           parallel, fd_tables=None, verbose: int = 1):
     ni, nk = cfg.grid.shape
@@ -238,7 +162,6 @@ def _prepare_metric_local(cfg: SimulationConfig, gd: grid_mod.Grid,
     else:
         log_info("import metric file ...", verbose)
         grid_mod.import_metric_local(gd, metric_cfg.directory)
-    _prepare_cartesian_metric_tables(gd, fd_tables)
     if cfg.output.export_metric:
         log_info("export metric to file ...", verbose)
         glob = _gather_blocks(parallel, grid_mod.export_metric(gd))
@@ -282,7 +205,6 @@ def prepare_metric(cfg: SimulationConfig, gd: grid_mod.Grid,
         metric = io_netcdf.read_metric_file(metric_cfg.directory)
         grid_mod.import_metric(gd, metric)
 
-    _prepare_cartesian_metric_tables(gd, fd_tables)
     if cfg.output.export_metric:
         log_info("export metric to file ...", verbose)
         io_netcdf.write_metric_file(
