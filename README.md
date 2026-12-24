@@ -118,11 +118,11 @@ for CUDA.
 | Medium containers and grid/layer equivalent processing | Python (CPU torch) | `cgfd2d/medium.py`, `medium_grid.py`, `medium_layer.py` | `code`/`import`/`grid`/`layer` preparation, export, `rho_to_slow`, dt estimate |
 | Source/station localization, FD tables, source wavelets | Python (CPU torch/scalars) | `locate.py`, `source.py`, `fd.py`, `io/` | JSON/`.md2grd`/`.md2lay` parsing and setup |
 | Time-step / RK-stage / chunk orchestration | Python | `cgfd2d/solver/runner.py` | Calls operators per stage and step, manages output chunks |
-| CUDA operators: inner stencil, boundaries/PML, source injection, fused RK combine, sampling/snapshots | CUDA/C++ | `src_cuda/cuda/*.cu`, `src_cuda/solver_cuda.cu` | Per-stage and per-step hot path |
+| CUDA operators: inner stencil, boundaries/PML, source injection, fused RK combine, sampling/snapshots | CUDA/C++ | `src_cuda/cuda/*.cu` | Per-stage and per-step hot path |
 | PyTorch-side level views and middle-stage/ABLEXP support | Python (PyTorch) | `cgfd2d/solver/state.py` (`WaveLevels`) | Holds level views; non-low-memory middle-stage combine and ABLEXP damping |
 | Buffer allocation and interface setup | Python (PyTorch CUDA tensors) | `cgfd2d/solver/allocation.py`, `solver/interface.py`, `solver/device.py` | Allocates persistent buffers and packs flat `vi`/`vf`/pointer vectors; `device.py` re-exports the compatibility facade |
 | MPI halo pack/unpack | CUDA | `src_cuda/cuda/halo_exchange.cu` | Packs/unpacks ghost slabs between persistent buffers and CUDA-aware MPI buffers |
-| MPI halo transport and simulation driver | C++/CUDA-aware MPI | `src_cuda/solver_cuda.cu` | Non-blocking halos, RK dispatch, sampling and chunk assembly |
+| MPI halo transport and simulation driver | C++/CUDA-aware MPI | `src_cuda/cuda/solver_cuda.cu` | Non-blocking halos, RK dispatch, sampling and chunk assembly |
 
 All persistent GPU arrays are allocated as contiguous `torch.Tensor` objects
 in `cgfd2d/solver/allocation.py`, kept alive by Python for the lifetime of
@@ -522,8 +522,8 @@ cgfd2d/                    Python package
 src_cuda/
   include/                 C++ headers (Simulation interface, grid, medium, FD)
   bindings/                pybind11 tensor/parameter converters
-  cuda/                    CUDA kernels and device headers
-  solver_cuda.cu           persistent GPU Simulation, operators, halo transport
+  cuda/                    CUDA kernels, device headers, and solver_cuda.cu
+                           (persistent GPU Simulation, operators, halo transport)
   pybind_module.cpp        cgfd2d._cuda pybind11 module
 preprocess/                example inputs and preparation tools
   config.json              runnable example configuration

@@ -74,7 +74,7 @@ CUDA_SOURCES = [
     "src_cuda/cuda/sv_curv_col_el_vti_gpu.cu",
     "src_cuda/cuda/sv_curv_col_el_aniso_gpu.cu",
     "src_cuda/cuda/sv_curv_col_ac_iso_gpu.cu",
-    "src_cuda/solver_cuda.cu",
+    "src_cuda/cuda/solver_cuda.cu",
 ]
 
 
