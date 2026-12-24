@@ -70,3 +70,16 @@ metric-degenerate special case (`xi_x = 1/dx`, `zeta_z = 1/dz`,
 - The measured cost on `large_cart_5000x3000` is 16.36 to 17.98 ms/step on
   the 201-step timing case and 17.03 to 18.01 ms/step on the 5001-step case;
   all supported Cartesian benchmark outputs remain bitwise identical.
+
+## Related H100 evidence chain
+
+The H100-side document `OPTIMIZATION_PLAN.md` (maintained in the external
+design-document collection) provides an independent evidence chain based on
+31 measured precision/storage combinations, including mixed-precision
+component selection and the K=1/K=8/K=64 rounding experiments.  Its
+conclusions agree with this repository's recorded decisions: full-field FP16
+storage with FP32 arithmetic is the only viable low-memory route under the
+5e-2 error budget, K=8/K=64 require time tiling, and mixed-precision storage,
+double-FP16 residuals, BF16, tensor cores, matrix-multiply finite differences,
+and unscaled metric storage are rejected.  The two documents record different
+measurement sets and are kept as cross-references rather than duplicated data.
