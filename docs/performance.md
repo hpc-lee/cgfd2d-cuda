@@ -234,3 +234,37 @@ identical to the generic kernel.
 The Cartesian kernel saves about 0.34 s over 201 steps (1.69 ms/step, 9.4%
 of solve time, or about 0.42 ms per RK stage), matching the expected traffic
 reduction.
+
+## Step 3d: inner kernel memory-traffic tuning
+
+The 5000 x 3000 elastic-isotropic inner kernel was profiled with NCU before
+and after each single-factor experiment.  The RHS-only measurement uses the
+PyTorch RK control (`CGFD2D_FUSED_RK=0`) so the kernel traffic can be
+compared directly with the 1.02 GB lower bound from the analysis.
+
+| Factor | Status | Kernel time | DRAM bytes | Registers |
+|---|---|---:|---:|---:|
+| Step 1 baseline | reference | 1.99 ms | 1.32 GB | 40 |
+| Cartesian separable metric (step 3c) | kept | - | - | 40 |
+| Max L1 carveout | kept | 3.56 ms (fused) | 2.24 GB (fused) | 40 |
+| `__ldg` on read-only wave/metric/medium arrays | reverted | 3.57 ms (fused) | 2.26 GB (fused) | 40 |
+| Z-window preload, 1 row/thread | kept | 3.40 ms (fused) | 2.14 GB (fused) | 44 |
+| Z-window preload, 2 rows/thread | rejected | 3.62 ms (fused) | 2.27 GB (fused) | 66 |
+| Per-component 2-row register cache | rejected | 3.47 ms (fused) | 2.19 GB (fused) | 72 |
+
+For the RHS-only kernel after the kept factors, NCU reports **0.979 GB** and
+**1.51 ms** (44 registers, 93.6% DRAM throughput), slightly under the 1.02 GB
+lower bound because the one-dimensional metric tables and parts of the
+medium/wave working set stay in cache.  The fused stage-0 kernel additionally
+reads `pre` and writes `tmp`/`end` for the fused RK combine, which accounts
+for its 2.14 GB traffic; middle stages only read/write `end`.
+
+The 2-row register-cache variants were bitwise correct for the first
+implementation and reduced load instructions, but raised register pressure
+(66-72 registers), reduced occupancy, and slightly increased DRAM traffic, so
+they were not adopted.  `__ldg` produced no benefit because the compiler
+already emits read-only loads for the `const __restrict__` pointers.  The
+retained z-window preload keeps one row per thread while issuing the shared
+z-neighbor loads before the x derivatives; it is bitwise identical to the
+reference on `b01`, `b02`, `p2_acoustic`, `p2_vti`, and `p2_aniso`.  Large
+5000 x 3000 (201 steps) solve time is 3.27 s.

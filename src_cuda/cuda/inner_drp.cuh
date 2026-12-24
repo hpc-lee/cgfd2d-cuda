@@ -10,8 +10,9 @@ __device__ __forceinline__ void rk_combine_elem(
     size_t iptr, float rhs) {
   if (c.stage_kind < 0) return;
   if (c.stage_kind == 0) {
-    tmp[iptr] = pre[iptr] + c.coef_a * rhs;
-    end[iptr] = pre[iptr] + c.coef_b * rhs;
+    const float pv = pre[iptr];
+    tmp[iptr] = pv + c.coef_a * rhs;
+    end[iptr] = pv + c.coef_b * rhs;
   } else if (c.stage_kind == 1 || c.stage_kind == 2) {
     end[iptr] = end[iptr] + c.coef_b * rhs;
   }
@@ -105,6 +106,58 @@ __device__ __forceinline__ float fd_drp_dz(
          + c[4] * f[iptr + siz_iz];
   }
 }
+
+#ifndef INNER_ZPTS
+#define INNER_ZPTS 1
+#endif
+
+template <int ZDIR, int ZR>
+struct InnerZWindow {
+  float v[ZR + 4];
+  __device__ __forceinline__ void load(const float* __restrict__ f,
+                                       size_t iptr, size_t siz_iz,
+                                       int active) {
+    constexpr int start = (ZDIR == 0) ? -1 : -3;
+    #pragma unroll
+    for (int q = 0; q < ZR + 4; ++q) {
+      if (q < active + 4) v[q] = f[iptr + (start + q) * siz_iz];
+    }
+  }
+  __device__ __forceinline__ float deriv(int r) const {
+    const float* c = c_fdz_coef + (3 + ZDIR) * 5;
+    return c[0] * v[r] + c[1] * v[r + 1] + c[2] * v[r + 2]
+         + c[3] * v[r + 3] + c[4] * v[r + 4];
+  }
+};
+
+// Prefer the largest L1 carveout for all direction/medium specializations.
+#define INNER_SET_MAX_L1(kernel) \
+  do { \
+    cudaFuncSetAttribute(kernel<0, 0, INNER_PTS, false>, \
+        cudaFuncAttributePreferredSharedMemoryCarveout, \
+        cudaSharedmemCarveoutMaxL1); \
+    cudaFuncSetAttribute(kernel<0, 1, INNER_PTS, false>, \
+        cudaFuncAttributePreferredSharedMemoryCarveout, \
+        cudaSharedmemCarveoutMaxL1); \
+    cudaFuncSetAttribute(kernel<1, 0, INNER_PTS, false>, \
+        cudaFuncAttributePreferredSharedMemoryCarveout, \
+        cudaSharedmemCarveoutMaxL1); \
+    cudaFuncSetAttribute(kernel<1, 1, INNER_PTS, false>, \
+        cudaFuncAttributePreferredSharedMemoryCarveout, \
+        cudaSharedmemCarveoutMaxL1); \
+    cudaFuncSetAttribute(kernel<0, 0, INNER_PTS, true>, \
+        cudaFuncAttributePreferredSharedMemoryCarveout, \
+        cudaSharedmemCarveoutMaxL1); \
+    cudaFuncSetAttribute(kernel<0, 1, INNER_PTS, true>, \
+        cudaFuncAttributePreferredSharedMemoryCarveout, \
+        cudaSharedmemCarveoutMaxL1); \
+    cudaFuncSetAttribute(kernel<1, 0, INNER_PTS, true>, \
+        cudaFuncAttributePreferredSharedMemoryCarveout, \
+        cudaSharedmemCarveoutMaxL1); \
+    cudaFuncSetAttribute(kernel<1, 1, INNER_PTS, true>, \
+        cudaFuncAttributePreferredSharedMemoryCarveout, \
+        cudaSharedmemCarveoutMaxL1); \
+  } while (0)
 
 // Launch the inner kernel for one of the four DRP direction combinations.
 #define LAUNCH_INNER_DRP(kernel, grid, block, dir, ...) \

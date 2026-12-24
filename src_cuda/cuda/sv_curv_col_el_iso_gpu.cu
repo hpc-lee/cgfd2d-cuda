@@ -51,7 +51,13 @@ sv_curv_col_el_iso_onestage(
   dim3 grid;
   grid.x = (ni + INNER_BLOCK_X * INNER_PTS - 1) /
            (INNER_BLOCK_X * INNER_PTS);
-  grid.y = (nk + INNER_BLOCK_Y - 1) / INNER_BLOCK_Y;
+  grid.y = (nk + INNER_BLOCK_Y * INNER_ZPTS - 1) /
+           (INNER_BLOCK_Y * INNER_ZPTS);
+  static bool carveout_set = false;
+  if (!carveout_set) {
+    INNER_SET_MAX_L1(sv_curv_col_el_iso_rhs_inner_kernel);
+    carveout_set = true;
+  }
   const int dir = fd_ops.fdx_dir * 2 + fd_ops.fdz_dir;
   if (fd_ops.metric_cart) {
     LAUNCH_INNER_DRP_CART(sv_curv_col_el_iso_rhs_inner_kernel, grid, block, dir,
@@ -109,94 +115,98 @@ sv_curv_col_el_iso_rhs_inner_kernel(
 {
   constexpr int TILE_X = INNER_BLOCK_X * INNER_PTS;
   const int x0 = blockIdx.x * TILE_X;
-  const int z0 = blockIdx.y * INNER_BLOCK_Y;
-
-  const int iz = z0 + threadIdx.y;
-  if (iz >= nk) return;
+  const int z0 = blockIdx.y * (INNER_BLOCK_Y * INNER_ZPTS);
+  const int iz0 = z0 + threadIdx.y * INNER_ZPTS;
+  if (iz0 >= nk) return;
+  const int active = (nk - iz0 < INNER_ZPTS) ? (nk - iz0) : INNER_ZPTS;
 
   #pragma unroll
   for (int p = 0; p < PTS; ++p) {
     const int loc_x = threadIdx.x + p * INNER_BLOCK_X;
     const int ix = x0 + loc_x;
     if (ix < ni) {
-      const size_t iptr = static_cast<size_t>(ix + ni1) +
-                          static_cast<size_t>(iz + nk1) * siz_iz;
+      const size_t iptr0 = static_cast<size_t>(ix + ni1) +
+                           static_cast<size_t>(iz0 + nk1) * siz_iz;
+      InnerZWindow<ZDIR, INNER_ZPTS> wVx, wVz, wTxx, wTzz, wTxz;
+      wVx.load(Vx, iptr0, siz_iz, active);
+      wVz.load(Vz, iptr0, siz_iz, active);
+      wTxx.load(Txx, iptr0, siz_iz, active);
+      wTzz.load(Tzz, iptr0, siz_iz, active);
+      wTxz.load(Txz, iptr0, siz_iz, active);
 
-      // Vx derivatives
-      const float DxVx = fd_drp_dx<XDIR>(Vx, iptr);
-      const float DzVx = fd_drp_dz<ZDIR>(Vx, iptr, siz_iz);
+      #pragma unroll
+      for (int r = 0; r < INNER_ZPTS; ++r) {
+        if (r >= active) continue;
+        const size_t iptr = iptr0 + static_cast<size_t>(r) * siz_iz;
+        const int iz = iz0 + r;
 
-      // Vz derivatives
-      const float DxVz = fd_drp_dx<XDIR>(Vz, iptr);
-      const float DzVz = fd_drp_dz<ZDIR>(Vz, iptr, siz_iz);
+        const float DxVx = fd_drp_dx<XDIR>(Vx, iptr);
+        const float DzVx = wVx.deriv(r);
+        const float DxVz = fd_drp_dx<XDIR>(Vz, iptr);
+        const float DzVz = wVz.deriv(r);
+        const float DxTxx = fd_drp_dx<XDIR>(Txx, iptr);
+        const float DzTxx = wTxx.deriv(r);
+        const float DxTzz = fd_drp_dx<XDIR>(Tzz, iptr);
+        const float DzTzz = wTzz.deriv(r);
+        const float DxTxz = fd_drp_dx<XDIR>(Txz, iptr);
+        const float DzTxz = wTxz.deriv(r);
 
-      // Txx derivatives
-      const float DxTxx = fd_drp_dx<XDIR>(Txx, iptr);
-      const float DzTxx = fd_drp_dz<ZDIR>(Txx, iptr, siz_iz);
+        // metric
+        float xix, xiz, ztx, ztz;
+        if constexpr (CART) {
+          const float xxi = comb.cart_x_xi[ix];
+          const float xzt = comb.cart_x_zt[ix];
+          const float zxi = comb.cart_z_xi[iz];
+          const float zzt = comb.cart_z_zt[iz];
+          const float cross = __fsub_rn(__fmul_rn(xxi, zzt),
+                                         __fmul_rn(zxi, xzt));
+          const float jac = fabsf(cross);
+          xix = zzt / jac;
+          xiz = -xzt / jac;
+          ztx = -zxi / jac;
+          ztz = xxi / jac;
+        } else {
+          xix = xi_x[iptr];
+          xiz = xi_z[iptr];
+          ztx = zt_x[iptr];
+          ztz = zt_z[iptr];
+        }
 
-      // Tzz derivatives
-      const float DxTzz = fd_drp_dx<XDIR>(Tzz, iptr);
-      const float DzTzz = fd_drp_dz<ZDIR>(Tzz, iptr, siz_iz);
+        // medium
+        const float lam = lam3d[iptr];
+        const float mu  = mu3d[iptr];
+        const float slw = slw3d[iptr];
+        const float lam2mu = lam + 2.0 * mu;
 
-      // Txz derivatives
-      const float DxTxz = fd_drp_dx<XDIR>(Txz, iptr);
-      const float DzTxz = fd_drp_dz<ZDIR>(Txz, iptr, siz_iz);
-
-      // metric
-      float xix, xiz, ztx, ztz;
-      if constexpr (CART) {
-        const float xxi = comb.cart_x_xi[ix];
-        const float xzt = comb.cart_x_zt[ix];
-        const float zxi = comb.cart_z_xi[iz];
-        const float zzt = comb.cart_z_zt[iz];
-        const float cross = __fsub_rn(__fmul_rn(xxi, zzt),
-                                       __fmul_rn(zxi, xzt));
-        const float jac = fabsf(cross);
-        xix = zzt / jac;
-        xiz = -xzt / jac;
-        ztx = -zxi / jac;
-        ztz = xxi / jac;
-      } else {
-        xix = xi_x[iptr];
-        xiz = xi_z[iptr];
-        ztx = zt_x[iptr];
-        ztz = zt_z[iptr];
+        // moment equation
+        float outVx = slw*( xix*DxTxx + xiz*DxTxz
+                         +ztx*DzTxx + ztz*DzTxz );
+        float outVz = slw*( xix*DxTxz + xiz*DxTzz
+                         +ztx*DzTxz + ztz*DzTzz );
+        float outTxx =  lam2mu * ( xix*DxVx + ztx*DzVx)
+                    + lam    * ( xiz*DxVz + ztz*DzVz);
+        float outTzz = lam2mu * ( xiz*DxVz  + ztz*DzVz)
+                    +lam    * ( xix*DxVx  + ztx*DzVx);
+        float outTxz;
+        if constexpr (CART) {
+          float acc = __fmul_rn(xiz, DxVx);
+          acc = __fmaf_rn(xix, DxVz, acc);
+          acc = __fmaf_rn(ztz, DzVx, acc);
+          acc = __fmaf_rn(ztx, DzVz, acc);
+          outTxz = __fmul_rn(mu, acc);
+        } else {
+          outTxz = mu *(
+                          xiz*DxVx + xix*DxVz
+                         +ztz*DzVx + ztx*DzVz);
+        }
+        hVx[iptr] = outVx;
+        hVz[iptr] = outVz;
+        hTxx[iptr] = outTxx;
+        hTzz[iptr] = outTzz;
+        hTxz[iptr] = outTxz;
+        rk_combine_five(comb, siz_icmp, iptr, iz + nk1, outVx, outVz,
+                        outTxx, outTzz, outTxz);
       }
-
-      // medium
-      const float lam = lam3d[iptr];
-      const float mu  = mu3d[iptr];
-      const float slw = slw3d[iptr];
-      const float lam2mu = lam + 2.0 * mu;
-
-      // moment equation
-      float outVx = slw*( xix*DxTxx + xiz*DxTxz
-                       +ztx*DzTxx + ztz*DzTxz );
-      float outVz = slw*( xix*DxTxz + xiz*DxTzz
-                       +ztx*DzTxz + ztz*DzTzz );
-      float outTxx =  lam2mu * ( xix*DxVx + ztx*DzVx)
-                  + lam    * ( xiz*DxVz + ztz*DzVz);
-      float outTzz = lam2mu * ( xiz*DxVz  + ztz*DzVz)
-                  +lam    * ( xix*DxVx  + ztx*DzVx);
-      float outTxz;
-      if constexpr (CART) {
-        float acc = __fmul_rn(xiz, DxVx);
-        acc = __fmaf_rn(xix, DxVz, acc);
-        acc = __fmaf_rn(ztz, DzVx, acc);
-        acc = __fmaf_rn(ztx, DzVz, acc);
-        outTxz = __fmul_rn(mu, acc);
-      } else {
-        outTxz = mu *(
-                        xiz*DxVx + xix*DxVz
-                       +ztz*DzVx + ztx*DzVz);
-      }
-      hVx[iptr] = outVx;
-      hVz[iptr] = outVz;
-      hTxx[iptr] = outTxx;
-      hTzz[iptr] = outTzz;
-      hTxz[iptr] = outTxz;
-      rk_combine_five(comb, siz_icmp, iptr, iz + nk1, outVx, outVz,
-                      outTxx, outTzz, outTxz);
     }
   }
 }

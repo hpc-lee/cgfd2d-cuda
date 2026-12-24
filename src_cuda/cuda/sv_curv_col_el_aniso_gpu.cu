@@ -56,6 +56,11 @@ sv_curv_col_el_aniso_onestage(
   grid.x = (ni + INNER_BLOCK_X * INNER_PTS - 1) /
            (INNER_BLOCK_X * INNER_PTS);
   grid.y = (nk + INNER_BLOCK_Y - 1) / INNER_BLOCK_Y;
+  static bool carveout_set = false;
+  if (!carveout_set) {
+    INNER_SET_MAX_L1(sv_curv_col_el_aniso_rhs_inner_kernel);
+    carveout_set = true;
+  }
   const int dir = fd_ops.fdx_dir * 2 + fd_ops.fdz_dir;
   if (fd_ops.metric_cart) {
     LAUNCH_INNER_DRP_CART(sv_curv_col_el_aniso_rhs_inner_kernel, grid, block, dir,
