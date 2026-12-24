@@ -127,7 +127,6 @@ ext_modules = [
         depends=CUDA_SOURCES,
         include_dirs=[
             "src_cuda/include",
-            "src_cuda/host",
             "src_cuda/cuda",
             "src_cuda/bindings",
             os.path.join(MPI_HOME, "include"),
