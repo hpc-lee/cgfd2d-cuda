@@ -544,7 +544,13 @@ low-memory peak is the formal persistent-state peak.
 
 Default-path invariance: all 96 runnable Cartesian benchmark configurations
 remain bitwise identical to their pre-low-memory outputs, `large_cart_5000x3000`
-remains bitwise identical, and the 97-test suite passes (1 MPI-corner skipped).
+remains bitwise identical, and the 101-test suite passes (1 MPI-corner skipped).
+
+Default-path timing (5000 x 3000, 5001 steps, full velocity snapshot):
+solve 88.97 s (17.79 ms/step), preprocess 3.17 s, total 92.14 s, peak torch
+allocated 1759.0 MiB.  The pre-low-memory reference was 90.067 s
+(18.01 ms/step); the runtime `if (quantized)` branch and removal of
+`__restrict__` therefore do not slow the default path.
 
 ### b03 (801 steps) FP16 vs FP32 validation
 
