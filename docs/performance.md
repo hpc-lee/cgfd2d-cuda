@@ -577,6 +577,14 @@ to relax the acceptance threshold is a user decision and the criterion was
 not changed here.  Physically near-zero channels (`line_z` Vx and Txz) are
 additionally dominated by the same FP16 noise floor.
 
+Sampling and snapshot kernels read the active layer after it has been
+written to FP16 (`sample_load_index` in `solver_cuda.cu` reads the scaled
+half values and converts to FP32) rather than sampling an FP32 active layer
+before the half writeback described in plan section 1.2.  Sampling staging,
+snapshot staging, and NetCDF outputs remain FP32, but each sampled output
+value carries one additional FP16 rounding (about 4.9e-4 relative) from its
+source value; sampling is therefore not fused into the FP32 writeback path.
+
 All media paths exercised under the switch remain finite: elastic
 isotropic, acoustic isotropic, VTI, anisotropic, PML/free-surface, ABLEXP,
 multi-frame velocity/stress/strain snapshots, and two-rank MPI halo runs
