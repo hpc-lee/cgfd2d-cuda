@@ -313,3 +313,29 @@ scalar kernel arguments were removed.
 
 Validation: 97 unit tests passed (1 MPI-corner skipped); `b01` output remains
 bitwise identical to the reference.
+
+## Step 6: halo exchange scheduling and mpi4py test
+
+The MPI halo exchange now uses a dedicated non-blocking CUDA stream and events
+for packing, unpacking, and ordering with the compute stream.  X and Z receive
+requests are persistent MPI requests initialized once from the fixed neighbor
+buffers.  Both X and Z receive requests are started in `halo_begin` (Z receive
+registration is no longer delayed until `halo_finish`), X packing and sending
+run after the stage compute event, and Z packing follows the X unpack so that
+received corners are available.  The compute stream waits on the unpack event
+instead of the host synchronizing the whole default stream.
+
+Single-process validation: 97 unit tests passed (1 MPI-corner skipped) and
+`b01` output remains bitwise identical to the reference.  Multi-GPU execution
+was not run in this round.
+
+### Section 4.5 mpi4py CUDA tensor test
+
+A two-rank OpenMPI 4.1.5 test directly called `comm.Send(tensor, ...)` and
+`comm.Recv(tensor, ...)` with `torch.float32` CUDA tensors (both ranks
+`CUDA_VISIBLE_DEVICES=3`).  The transfer completed successfully and the
+received values matched bitwise (`torch.equal` true, 4096 floats).  A 64 KiB
+ping-pong benchmark measured 554.7 us per round trip for CUDA tensors versus
+42.3 us for CPU tensors in this same-GPU test; the CUDA-aware path works
+directly but has higher latency than host memory for small messages.  The C++
+MPI communication code was not changed based on this test.

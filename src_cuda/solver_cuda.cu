@@ -261,8 +261,18 @@ struct Simulation::Impl {
   float* halo_recv_x[2] = {nullptr, nullptr};
   float* halo_send_z[2] = {nullptr, nullptr};
   float* halo_recv_z[2] = {nullptr, nullptr};
-  std::vector<MPI_Request> halo_x_reqs;
-  std::vector<MPI_Request> halo_z_reqs;
+  MPI_Request halo_x_rreq[2] = {MPI_REQUEST_NULL, MPI_REQUEST_NULL};
+  MPI_Request halo_x_sreq[2] = {MPI_REQUEST_NULL, MPI_REQUEST_NULL};
+  MPI_Request halo_z_rreq[2] = {MPI_REQUEST_NULL, MPI_REQUEST_NULL};
+  MPI_Request halo_z_sreq[2] = {MPI_REQUEST_NULL, MPI_REQUEST_NULL};
+  bool halo_x_rvalid[2] = {false, false};
+  bool halo_x_svalid[2] = {false, false};
+  bool halo_z_rvalid[2] = {false, false};
+  bool halo_z_svalid[2] = {false, false};
+  cudaStream_t halo_stream = nullptr;
+  cudaEvent_t halo_compute_done = nullptr;
+  cudaEvent_t halo_pack_done = nullptr;
+  cudaEvent_t halo_unpack_done = nullptr;
 
   Impl(Grid& gd, int medium_kind_in, Source& src,
        const SimulationParams& params, const DeviceBuffers& devices) {
@@ -795,12 +805,61 @@ struct Simulation::Impl {
         halo_send_z[i] = dev.halo_send_z + i * halo_zcount;
         halo_recv_z[i] = dev.halo_recv_z + i * halo_zcount;
       }
+      const int xc = static_cast<int>(halo_xcount);
+      const int zc = static_cast<int>(halo_zcount);
+      if (gd.neigh_x_low >= 0) {
+        MPI_Recv_init(halo_recv_x[0], xc, MPI_FLOAT, gd.neigh_x_low, 101,
+                      MPI_COMM_WORLD, &halo_x_rreq[0]);
+        MPI_Send_init(halo_send_x[0], xc, MPI_FLOAT, gd.neigh_x_low, 102,
+                      MPI_COMM_WORLD, &halo_x_sreq[0]);
+        halo_x_rvalid[0] = halo_x_svalid[0] = true;
+      }
+      if (gd.neigh_x_high >= 0) {
+        MPI_Recv_init(halo_recv_x[1], xc, MPI_FLOAT, gd.neigh_x_high, 102,
+                      MPI_COMM_WORLD, &halo_x_rreq[1]);
+        MPI_Send_init(halo_send_x[1], xc, MPI_FLOAT, gd.neigh_x_high, 101,
+                      MPI_COMM_WORLD, &halo_x_sreq[1]);
+        halo_x_rvalid[1] = halo_x_svalid[1] = true;
+      }
+      if (gd.neigh_z_low >= 0) {
+        MPI_Recv_init(halo_recv_z[0], zc, MPI_FLOAT, gd.neigh_z_low, 104,
+                      MPI_COMM_WORLD, &halo_z_rreq[0]);
+        MPI_Send_init(halo_send_z[0], zc, MPI_FLOAT, gd.neigh_z_low, 103,
+                      MPI_COMM_WORLD, &halo_z_sreq[0]);
+        halo_z_rvalid[0] = halo_z_svalid[0] = true;
+      }
+      if (gd.neigh_z_high >= 0) {
+        MPI_Recv_init(halo_recv_z[1], zc, MPI_FLOAT, gd.neigh_z_high, 103,
+                      MPI_COMM_WORLD, &halo_z_rreq[1]);
+        MPI_Send_init(halo_send_z[1], zc, MPI_FLOAT, gd.neigh_z_high, 104,
+                      MPI_COMM_WORLD, &halo_z_sreq[1]);
+        halo_z_rvalid[1] = halo_z_svalid[1] = true;
+      }
+      CUDACHECK(cudaStreamCreateWithFlags(&halo_stream, cudaStreamNonBlocking));
+      CUDACHECK(cudaEventCreateWithFlags(&halo_compute_done,
+                                         cudaEventDisableTiming));
+      CUDACHECK(cudaEventCreateWithFlags(&halo_pack_done,
+                                         cudaEventDisableTiming));
+      CUDACHECK(cudaEventCreateWithFlags(&halo_unpack_done,
+                                         cudaEventDisableTiming));
     }
 
     init_chunk_storage();
   }
 
   ~Impl() {
+    if (halo_active_mpi) {
+      for (int i = 0; i < 2; i++) {
+        if (halo_x_rvalid[i]) MPI_Request_free(&halo_x_rreq[i]);
+        if (halo_x_svalid[i]) MPI_Request_free(&halo_x_sreq[i]);
+        if (halo_z_rvalid[i]) MPI_Request_free(&halo_z_rreq[i]);
+        if (halo_z_svalid[i]) MPI_Request_free(&halo_z_sreq[i]);
+      }
+      if (halo_stream != nullptr) cudaStreamDestroy(halo_stream);
+      if (halo_compute_done != nullptr) cudaEventDestroy(halo_compute_done);
+      if (halo_pack_done != nullptr) cudaEventDestroy(halo_pack_done);
+      if (halo_unpack_done != nullptr) cudaEventDestroy(halo_unpack_done);
+    }
     if (sample_weights_d != nullptr) { cudaFree(sample_weights_d); }
     if (sample_accum_d != nullptr) { cudaFree(sample_accum_d); }
     for (auto& sg : snap_gpu) {
@@ -817,95 +876,67 @@ struct Simulation::Impl {
 
   void halo_begin() {
     if (!halo_active_mpi) return;
-    halo_x_reqs.clear();
     const Grid& g = gd_copy;
-    if (g.neigh_x_low >= 0) {
-      MPI_Request req;
-      MPI_Irecv(halo_recv_x[0], static_cast<int>(halo_xcount), MPI_FLOAT,
-                g.neigh_x_low, 101, MPI_COMM_WORLD, &req);
-      halo_x_reqs.push_back(req);
-    }
-    if (g.neigh_x_high >= 0) {
-      MPI_Request req;
-      MPI_Irecv(halo_recv_x[1], static_cast<int>(halo_xcount), MPI_FLOAT,
-                g.neigh_x_high, 102, MPI_COMM_WORLD, &req);
-      halo_x_reqs.push_back(req);
-    }
+    if (g.neigh_x_low >= 0) MPI_Start(&halo_x_rreq[0]);
+    if (g.neigh_x_high >= 0) MPI_Start(&halo_x_rreq[1]);
+    if (g.neigh_z_low >= 0) MPI_Start(&halo_z_rreq[0]);
+    if (g.neigh_z_high >= 0) MPI_Start(&halo_z_rreq[1]);
   }
 
   void halo_send(int stage_kind) {
     if (!halo_active_mpi) return;
     const Grid& g = gd_copy;
     float* w = halo_level_d(stage_kind);
+    CUDACHECK(cudaEventRecord(halo_compute_done, 0));
+    CUDACHECK(cudaStreamWaitEvent(halo_stream, halo_compute_done, 0));
     halo_pack_x_apply_device(
         w, ncmp, g.nz, g.siz_iz, g.siz_icmp, g.ni1, g.ni2, halo_send_x[0],
-        halo_send_x[1], g.neigh_x_low >= 0, g.neigh_x_high >= 0);
-    CUDACHECK(cudaStreamSynchronize(0));
-    if (g.neigh_x_low >= 0) {
-      MPI_Request req;
-      MPI_Isend(halo_send_x[0], static_cast<int>(halo_xcount), MPI_FLOAT,
-                g.neigh_x_low, 102, MPI_COMM_WORLD, &req);
-      halo_x_reqs.push_back(req);
-    }
-    if (g.neigh_x_high >= 0) {
-      MPI_Request req;
-      MPI_Isend(halo_send_x[1], static_cast<int>(halo_xcount), MPI_FLOAT,
-                g.neigh_x_high, 101, MPI_COMM_WORLD, &req);
-      halo_x_reqs.push_back(req);
-    }
+        halo_send_x[1], g.neigh_x_low >= 0, g.neigh_x_high >= 0,
+        halo_stream);
+    CUDACHECK(cudaEventRecord(halo_pack_done, halo_stream));
+    CUDACHECK(cudaEventSynchronize(halo_pack_done));
+    if (g.neigh_x_low >= 0) MPI_Start(&halo_x_sreq[0]);
+    if (g.neigh_x_high >= 0) MPI_Start(&halo_x_sreq[1]);
   }
 
   void halo_finish(int stage_kind) {
     if (!halo_active_mpi) return;
     const Grid& g = gd_copy;
-    if (!halo_x_reqs.empty()) {
-      MPI_Waitall(static_cast<int>(halo_x_reqs.size()), halo_x_reqs.data(),
-                  MPI_STATUSES_IGNORE);
-      halo_x_reqs.clear();
+    if (g.neigh_x_low >= 0) {
+      MPI_Wait(&halo_x_rreq[0], MPI_STATUS_IGNORE);
+      MPI_Wait(&halo_x_sreq[0], MPI_STATUS_IGNORE);
+    }
+    if (g.neigh_x_high >= 0) {
+      MPI_Wait(&halo_x_rreq[1], MPI_STATUS_IGNORE);
+      MPI_Wait(&halo_x_sreq[1], MPI_STATUS_IGNORE);
     }
     float* w = halo_level_d(stage_kind);
     halo_unpack_x_apply_device(
         w, ncmp, g.nx, g.nz, g.siz_iz, g.siz_icmp, halo_recv_x[0],
-        halo_recv_x[1], g.neigh_x_low >= 0, g.neigh_x_high >= 0);
-
-    halo_z_reqs.clear();
-    if (g.neigh_z_low >= 0) {
-      MPI_Request req;
-      MPI_Irecv(halo_recv_z[0], static_cast<int>(halo_zcount), MPI_FLOAT,
-                g.neigh_z_low, 104, MPI_COMM_WORLD, &req);
-      halo_z_reqs.push_back(req);
-    }
-    if (g.neigh_z_high >= 0) {
-      MPI_Request req;
-      MPI_Irecv(halo_recv_z[1], static_cast<int>(halo_zcount), MPI_FLOAT,
-                g.neigh_z_high, 103, MPI_COMM_WORLD, &req);
-      halo_z_reqs.push_back(req);
-    }
+        halo_recv_x[1], g.neigh_x_low >= 0, g.neigh_x_high >= 0,
+        halo_stream);
     halo_pack_z_apply_device(
         w, ncmp, g.nx, g.siz_iz, g.siz_icmp, g.nk1, g.nk2, halo_send_z[0],
-        halo_send_z[1], g.neigh_z_low >= 0, g.neigh_z_high >= 0);
-    CUDACHECK(cudaStreamSynchronize(0));
+        halo_send_z[1], g.neigh_z_low >= 0, g.neigh_z_high >= 0,
+        halo_stream);
+    CUDACHECK(cudaEventRecord(halo_pack_done, halo_stream));
+    CUDACHECK(cudaEventSynchronize(halo_pack_done));
+    if (g.neigh_z_low >= 0) MPI_Start(&halo_z_sreq[0]);
+    if (g.neigh_z_high >= 0) MPI_Start(&halo_z_sreq[1]);
     if (g.neigh_z_low >= 0) {
-      MPI_Request req;
-      MPI_Isend(halo_send_z[0], static_cast<int>(halo_zcount), MPI_FLOAT,
-                g.neigh_z_low, 103, MPI_COMM_WORLD, &req);
-      halo_z_reqs.push_back(req);
+      MPI_Wait(&halo_z_rreq[0], MPI_STATUS_IGNORE);
+      MPI_Wait(&halo_z_sreq[0], MPI_STATUS_IGNORE);
     }
     if (g.neigh_z_high >= 0) {
-      MPI_Request req;
-      MPI_Isend(halo_send_z[1], static_cast<int>(halo_zcount), MPI_FLOAT,
-                g.neigh_z_high, 104, MPI_COMM_WORLD, &req);
-      halo_z_reqs.push_back(req);
-    }
-    if (!halo_z_reqs.empty()) {
-      MPI_Waitall(static_cast<int>(halo_z_reqs.size()), halo_z_reqs.data(),
-                  MPI_STATUSES_IGNORE);
-      halo_z_reqs.clear();
+      MPI_Wait(&halo_z_rreq[1], MPI_STATUS_IGNORE);
+      MPI_Wait(&halo_z_sreq[1], MPI_STATUS_IGNORE);
     }
     halo_unpack_z_apply_device(
         w, ncmp, g.nx, g.nz, g.siz_iz, g.siz_icmp, halo_recv_z[0],
-        halo_recv_z[1], g.neigh_z_low >= 0, g.neigh_z_high >= 0);
-    CUDACHECK(cudaStreamSynchronize(0));
+        halo_recv_z[1], g.neigh_z_low >= 0, g.neigh_z_high >= 0,
+        halo_stream);
+    CUDACHECK(cudaEventRecord(halo_unpack_done, halo_stream));
+    CUDACHECK(cudaStreamWaitEvent(0, halo_unpack_done, 0));
   }
 
   void init_chunk_storage() {

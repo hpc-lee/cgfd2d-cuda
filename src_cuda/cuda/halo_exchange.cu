@@ -79,47 +79,55 @@ halo_unpack_z_gpu(float* w, int ncmp, int nx, int nz, size_t siz_iz,
 void halo_pack_x_apply_device(const float* w, int ncmp, int nz,
                               size_t siz_iz, size_t siz_icmp, int ni1,
                               int ni2, float* left, float* right,
-                              int has_left, int has_right) {
+                              int has_left, int has_right,
+                              cudaStream_t stream) {
   size_t total = static_cast<size_t>(ncmp) * static_cast<size_t>(nz) * 3;
   if (total == 0) return;
   dim3 block(256);
   dim3 grid((total + block.x - 1) / block.x);
-  halo_pack_x_gpu<<<grid, block>>>(w, ncmp, nz, siz_iz, siz_icmp, ni1,
-                                   ni2, left, right, has_left, has_right);
+  halo_pack_x_gpu<<<grid, block, 0, stream>>>(
+      w, ncmp, nz, siz_iz, siz_icmp, ni1, ni2, left, right,
+      has_left, has_right);
 }
 
 void halo_unpack_x_apply_device(float* w, int ncmp, int nx, int nz,
                                 size_t siz_iz, size_t siz_icmp,
                                 const float* left, const float* right,
-                                int has_left, int has_right) {
+                                int has_left, int has_right,
+                                cudaStream_t stream) {
   size_t total = static_cast<size_t>(ncmp) * static_cast<size_t>(nz) * 3;
   if (total == 0) return;
   dim3 block(256);
   dim3 grid((total + block.x - 1) / block.x);
-  halo_unpack_x_gpu<<<grid, block>>>(w, ncmp, nx, nz, siz_iz, siz_icmp,
-                                     left, right, has_left, has_right);
+  halo_unpack_x_gpu<<<grid, block, 0, stream>>>(
+      w, ncmp, nx, nz, siz_iz, siz_icmp, left, right,
+      has_left, has_right);
 }
 
 void halo_pack_z_apply_device(const float* w, int ncmp, int nx,
                               size_t siz_iz, size_t siz_icmp, int nk1,
                               int nk2, float* low, float* high,
-                              int has_low, int has_high) {
+                              int has_low, int has_high,
+                              cudaStream_t stream) {
   size_t total = static_cast<size_t>(ncmp) * 3 * static_cast<size_t>(nx);
   if (total == 0) return;
   dim3 block(256);
   dim3 grid((total + block.x - 1) / block.x);
-  halo_pack_z_gpu<<<grid, block>>>(w, ncmp, nx, siz_iz, siz_icmp, nk1,
-                                   nk2, low, high, has_low, has_high);
+  halo_pack_z_gpu<<<grid, block, 0, stream>>>(
+      w, ncmp, nx, siz_iz, siz_icmp, nk1, nk2, low, high,
+      has_low, has_high);
 }
 
 void halo_unpack_z_apply_device(float* w, int ncmp, int nx, int nz,
                                 size_t siz_iz, size_t siz_icmp,
                                 const float* low, const float* high,
-                                int has_low, int has_high) {
+                                int has_low, int has_high,
+                                cudaStream_t stream) {
   size_t total = static_cast<size_t>(ncmp) * 3 * static_cast<size_t>(nx);
   if (total == 0) return;
   dim3 block(256);
   dim3 grid((total + block.x - 1) / block.x);
-  halo_unpack_z_gpu<<<grid, block>>>(w, ncmp, nx, nz, siz_iz, siz_icmp,
-                                     low, high, has_low, has_high);
+  halo_unpack_z_gpu<<<grid, block, 0, stream>>>(
+      w, ncmp, nx, nz, siz_iz, siz_icmp, low, high,
+      has_low, has_high);
 }
