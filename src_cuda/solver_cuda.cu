@@ -388,9 +388,9 @@ struct Simulation::Impl {
         MPI_Init_thread(nullptr, nullptr, MPI_THREAD_FUNNELED, &provided);
       }
       int dev_count = 0;
-      if (cudaGetDeviceCount(&dev_count) == cudaSuccess &&
-          gd.mpi_rank >= 0 && gd.mpi_rank < dev_count) {
-        cudaSetDevice(gd.mpi_rank);
+      CUDACHECK(cudaGetDeviceCount(&dev_count));
+      if (gd.mpi_rank >= 0 && gd.mpi_rank < dev_count) {
+        CUDACHECK(cudaSetDevice(gd.mpi_rank));
       }
     }
     const MediumKind kind = static_cast<MediumKind>(medium_kind_in);
@@ -1106,6 +1106,7 @@ struct Simulation::Impl {
           w_end_d, sample_index_d, sample_weights_d, sample_accum_d,
           static_cast<int>(recv_slots), static_cast<int>(line_slots),
           sample_accum_stride, local);
+      CUDACHECK(cudaGetLastError());
     }
 
     for (size_t sn = 0; sn < snapshots.size(); sn++) {
@@ -1138,6 +1139,7 @@ struct Simulation::Impl {
             static_cast<size_t>(siz_iz), siz_icmp,
             is_acoustic ? 1 : 0, snap.out_vel, snap.out_stress,
             snap.out_strain, sg.ncomp);
+        CUDACHECK(cudaGetLastError());
         sg.frames_used++;
       }
     }
