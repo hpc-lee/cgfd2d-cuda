@@ -524,3 +524,74 @@ within-noise kernels relative to V0, and the seed kernel remains in
   vs 3.614 s on the 201-step large case, below the 2% adoption threshold).
 - The kernel-agent 40-step run produced no candidate at the 1.05x commit
   gate; the seed kernel remains in `src_cuda`.
+
+## FP16 low-memory storage path (`CGFD2D_LOWMEM=fp16`)
+
+The low-memory mode is opt-in (`CGFD2D_LOWMEM=fp16`, default off).  It stores
+the four wavefield layers (all active components), the five metric arrays,
+and the active medium components as scaled FP16 tensors while keeping PML
+auxiliary variables, source coefficients, PML coefficients, sampling and
+snapshot staging buffers, and all NetCDF inputs/outputs in FP32.  Every load
+is converted with `__half2float(...) * scale`; all arithmetic stays in FP32;
+every writeback uses `__float2half_rn(v * inv_scale)` with a power-of-two
+scale whose reciprocal is exactly `1 / scale`.  Scale selection uses
+per-array maximum absolute values for coefficients and a short FP32 pre-scan
+for the wavefield: at least 1% of steps, extended through the source-wavelet
+peak when that peak occurs later (needed for the delayed Ricker-derivative
+source in b03, whose peak is at step 133).  The pre-scan uses temporary FP32
+buffers that are released before formal low-memory allocation; the recorded
+low-memory peak is the formal persistent-state peak.
+
+Default-path invariance: all 96 runnable Cartesian benchmark configurations
+remain bitwise identical to their pre-low-memory outputs, `large_cart_5000x3000`
+remains bitwise identical, and the 97-test suite passes (1 MPI-corner skipped).
+
+### b03 (801 steps) FP16 vs FP32 validation
+
+Relative L2 error on physical traces (station and receiver-line components):
+
+| Component | Relative L2 |
+|---|---:|
+| Vx, Vz | 2.9e-3 to 5.4e-3 |
+| Txx | 4.1e-3 to 6.6e-3 |
+| Tzz | 4.4e-3 to 1.59e-2 |
+| Txz | 1.74e-2 to 1.90e-2 |
+| Exx / Ezz / Exz | 6.7e-3 / 1.39e-2 / 1.74e-2 |
+
+The stress family is in the expected 1.2e-2 to 1.8e-2 range (Txx lower);
+velocity error is a few 1e-3.  On the main signal segment (samples above 10%
+of each strong trace's peak), the local relative L2 error over physical
+traces is at most about 1.2e-2 (e.g. line_x Txx 4.0e-3, Tzz 1.05e-2,
+Txz 1.20e-2, Vx 3.75e-3, Vz 3.10e-3; stations Txx 3.88e-3, Tzz 8.98e-3,
+Txz 1.06e-2).  As noted in the plan, physically near-zero channels
+(`line_z` Vx and Txz) are dominated by the FP16 noise floor and are not
+meaningful as relative-error traces; strict pointwise allclose with an
+absolute floor of `peak * 1e-3` on every sample is also tighter than the
+accumulated K=1 FP16 noise at zero crossings and in the tail, while the
+trace-peak-normalized maximum errors are about 0.9% for velocity and
+0.6-1.3% for Txx/Tzz.
+
+All media paths exercised under the switch remain finite: elastic
+isotropic, acoustic isotropic, VTI, anisotropic, PML/free-surface, ABLEXP,
+multi-frame velocity/stress/strain snapshots, and two-rank MPI halo runs
+(x-split and z-split) matched the serial low-memory outputs bitwise.
+
+### Memory and timing
+
+Paired 5000 x 3000, 201-step measurement (no snapshot staging, same GPU
+conditions):
+
+| Mode | Peak torch allocated | Solve time |
+|---|---:|---:|
+| FP32 | 1644.6 MiB | 6.03 s |
+| FP16 low-memory | 836.2 MiB | 3.53 s |
+
+The persistent-state peak is reduced by 49.2% (about half).  On the full
+5000 x 3000, 5001-step case with its velocity snapshot staging:
+FP16 low-memory peak torch allocated is 950.6 MiB, versus the recorded
+1976 MiB baseline process GPU memory (the extra ~114 MiB is the FP32
+snapshot staging buffer).  Full-case solve time measured in this session was
+86.50 s (17.30 ms/step); GPU 3 was shared with another user's job during the
+measurement, so the same-load paired 201-step comparison above (1.71x faster
+for FP16) is the more reliable timing comparison; the uncontended FP32
+reference solve time remains 90.067 s (18.01 ms/step).

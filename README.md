@@ -80,6 +80,8 @@ Environment variables can override the auto-detected toolchain paths:
 | `MPI_HOME` | `MPI_HOME`, `/opt/hpcx/ompi`, `/usr/lib/x86_64-linux-gnu/openmpi`, `/data/apps/openmpi/4.1.5-cuda-aware`, then prefix derived from `mpirun`/`mpicc` | MPI include/library root (`include/mpi.h`) |
 | `SMCODE` | `sm_86` | CUDA architecture passed to `nvcc` |
 | `CGFD2D_NVCC_EXTRA` | empty | Extra options appended to every `nvcc` command |
+| `CGFD2D_LOWMEM` | off | Set to `fp16` to store wavefield, metric, and medium arrays in scaled FP16 (FP32 arithmetic and FP32 outputs) |
+| `CGFD2D_FUSED_RK` | `1` | Set to `0` to select the PyTorch RK control path |
 
 Set `CUDAHOME` and `MPI_HOME` explicitly when the toolchains are installed
 in non-standard locations.  The host C++ code is compiled with
@@ -167,6 +169,20 @@ accumulation kernel into a per-chunk device buffer; snapshot triggers launch a
 frame kernel that extracts the local block and computes elastic strain on the
 device. `finish_chunk` copies the sampling buffer and each active snapshot
 staging buffer back once per chunk; there is no per-step host wavefield copy.
+
+### Optional FP16 low-memory storage
+
+`CGFD2D_LOWMEM=fp16` (default off) stores the four wavefield layers (all
+active components), the five metric arrays, and the active medium components
+as FP16 tensors with per-array power-of-two scales.  Kernels convert on load
+with `__half2float(...) * scale`, keep all arithmetic in FP32, and write back
+with `__float2half_rn(... * inv_scale)` where the exact power-of-two inverse
+is equivalent to division by the scale.  PML auxiliary variables, source
+coefficients, PML coefficients, sampling/snapshot staging, and all NetCDF
+inputs/outputs remain FP32.  Wave scales are obtained from a short FP32
+pre-scan (at least 1% of steps and extended through the source-wavelet peak
+when the peak is later); coefficient scales use per-array maximum absolute
+values.  The default path is bitwise unchanged.
 
 ### Why halo communication is in C++
 

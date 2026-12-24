@@ -36,7 +36,7 @@ H800 single-GPU baseline: 5000 x 3000 curvilinear elastic-isotropic grid,
 
 | Direction | Decision | Reason |
 |---|---|---|
-| FP16/BF16 storage | Do not use | lambda is about 1.5e9 (above FP16 max), strain is about 1e-6 (underflows FP16), and BF16 7-bit mantissa is too coarse for 5001-step accumulation.  If revisited, statically scaled FP16 for medium/metric fields is the lower-risk starting point. |
+| FP16/BF16 storage | FP16 low-memory mode is optional (default off); BF16 and mixed precision are not used | For the strict 1e-2 budget, FP16 precision risk remains (lambda about 1.5e9, strain about 1e-6, BF16 7-bit mantissa too coarse).  Under the 5e-2 low-memory budget, full-field FP16 storage with per-array power-of-two scaling, FP32 arithmetic, and `CGFD2D_LOWMEM=fp16` is implemented as an opt-in path; the default FP32 path is bitwise unchanged. |
 | Striping / time tiling | Do not use | High complexity: PML, free surface, sources, and MPI halo exchange all need redesign. |
 | Shared-memory blocking | Do not use | Measured 34% slower than the L1/register path. |
 | CUDA Graph | Do not use | Expected benefit only 2-4%. |
@@ -83,3 +83,14 @@ storage with FP32 arithmetic is the only viable low-memory route under the
 double-FP16 residuals, BF16, tensor cores, matrix-multiply finite differences,
 and unscaled metric storage are rejected.  The two documents record different
 measurement sets and are kept as cross-references rather than duplicated data.
+
+
+## FP16 low-memory implementation note
+
+The opt-in `CGFD2D_LOWMEM=fp16` path stores wavefield (four layers), metric
+(5 arrays), and medium components as scaled FP16 while keeping arithmetic,
+PML auxiliary state, source/PML coefficients, sampling buffers, and NetCDF
+I/O in FP32.  Measured b03 (801 steps) accuracy is in the documented 5e-2
+budget (stress-family relative L2 about 1.2e-2 to 1.8e-2, velocity about
+3e-3); details and large-case memory/time measurements are in
+`docs/performance.md`.
