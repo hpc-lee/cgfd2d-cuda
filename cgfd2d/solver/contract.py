@@ -2,7 +2,7 @@
 
 The pybind11 boundary exchanges plain dictionaries (metadata, halo plans and
 output chunks).  This module keeps the expected key sets in one place so
-Python-side consumers and tests can detect drift from the C++ bindings.
+Python-side consumers can detect drift from the C++ bindings.
 """
 
 from __future__ import annotations
@@ -26,14 +26,6 @@ SNAPSHOT_META_KEYS = frozenset({
 })
 HALO_PLAN_KEYS = frozenset({
     "active", "ncmp", "neighbors", "nx", "nz", "xcount", "zcount",
-})
-CHUNK_KEYS = frozenset({
-    "start_step", "nsteps", "times", "receivers", "receiver_slots",
-    "lines", "line_slots", "snapshots",
-})
-SNAPSHOT_CHUNK_BASE_KEYS = frozenset({
-    "index", "name", "local_active", "local_i0", "local_k0",
-    "local_ni", "local_nk", "times",
 })
 SNAPSHOT_META_FIELD_KEYS = frozenset({
     "index", "name", "times", "local_active", "local_i0", "local_k0",
@@ -83,11 +75,3 @@ def validate_halo_plan(plan: Any) -> None:
     _check_keys(plan, HALO_PLAN_KEYS, "halo_plan")
     if len(plan["neighbors"]) != 4:
         raise RuntimeError("halo_plan.neighbors must have 4 entries")
-
-
-def validate_chunk(chunk: Any, meta: Dict[str, Any]) -> None:
-    _check_keys(chunk, CHUNK_KEYS, "chunk")
-    for i, snap in enumerate(chunk["snapshots"]):
-        info = meta["snapshots"][int(snap["index"])]
-        expected = set(SNAPSHOT_CHUNK_BASE_KEYS) | set(snapshot_fields(info))
-        _check_keys(snap, expected, f"chunk.snapshots[{i}]")

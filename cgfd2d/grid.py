@@ -140,12 +140,6 @@ class Grid:
         self.zmin = float(self.z.min())
         self.zmax = float(self.z.max())
 
-    def has_metric(self) -> bool:
-        return all(
-            t is not None
-            for t in (self.jac, self.xi_x, self.xi_z, self.zeta_x, self.zeta_z)
-        )
-
 
 def _interior(v: torch.Tensor, ni: int, nk: int) -> torch.Tensor:
     return v[_NGHOSTS:_NGHOSTS + nk, _NGHOSTS:_NGHOSTS + ni]

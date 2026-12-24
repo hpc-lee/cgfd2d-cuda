@@ -102,48 +102,6 @@ class WaveLevels:
                     base + min(off + _LOWMEM_CHUNK_ELEMS, comp_size),
                 )
 
-    def rk_combine(self, coef_a: float, coef_b: float, stage_kind: int) -> None:
-        if not self._lowmem:
-            if stage_kind == 0:
-                torch.add(self.pre, self.rhs, alpha=float(coef_a), out=self.tmp)
-                torch.add(self.pre, self.rhs, alpha=float(coef_b), out=self.end)
-            elif stage_kind == 1:
-                torch.add(self.pre, self.rhs, alpha=float(coef_a), out=self.tmp)
-                torch.add(self.end, self.rhs, alpha=float(coef_b), out=self.end)
-            elif stage_kind == 2:
-                torch.add(self.end, self.rhs, alpha=float(coef_b), out=self.end)
-            else:
-                raise RuntimeError("rk_combine invalid stage_kind")
-            return
-        if stage_kind not in (0, 1, 2):
-            raise RuntimeError("rk_combine invalid stage_kind")
-        a = float(coef_a)
-        b = float(coef_b)
-        for sl in self._lowmem_component_chunks():
-            pre32 = self.pre[sl].to(torch.float32)
-            rhs32 = self.rhs[sl].to(torch.float32)
-            if stage_kind == 0:
-                self.tmp[sl].copy_(
-                    torch.add(pre32, rhs32, alpha=a).to(torch.float16)
-                )
-                self.end[sl].copy_(
-                    torch.add(pre32, rhs32, alpha=b).to(torch.float16)
-                )
-            elif stage_kind == 1:
-                self.tmp[sl].copy_(
-                    torch.add(pre32, rhs32, alpha=a).to(torch.float16)
-                )
-                end32 = self.end[sl].to(torch.float32)
-                self.end[sl].copy_(
-                    torch.add(end32, rhs32, alpha=b).to(torch.float16)
-                )
-            else:
-                end32 = self.end[sl].to(torch.float32)
-                self.end[sl].copy_(
-                    torch.add(end32, rhs32, alpha=b).to(torch.float16)
-                )
-        self._aux_combine(coef_a, coef_b, stage_kind)
-
     def rk_combine_tmp(self, coef_a: float) -> None:
         if not self._lowmem:
             torch.add(self.pre, self.rhs, alpha=float(coef_a), out=self.tmp)

@@ -230,26 +230,6 @@ def gather_source_claims(parts, nsrc: int) -> Dict[str, List]:
     }
 
 
-def build_source_data(grid: Grid, src_cfg, t0: float, dt: float,
-                      rk_rhs_time: torch.Tensor,
-                      npoint_half_ext: int = 3) -> SourceData:
-    """Build source injection arrays on a full (serial) grid.
-
-    The full grid is treated as one local block and reuses the shared local
-    localization and array builder.
-    """
-    global_shape = (grid.global_ni, grid.global_nk)
-    if int(src_cfg.is_coord) == 0:
-        locs = localize_sources_index(src_cfg, global_shape)
-    else:
-        claims = localize_sources_local(grid, src_cfg)
-        locs = gather_source_claims([claims], len(src_cfg.sources))
-    return build_local_source_data(
-        grid, global_shape, locs, src_cfg, t0, dt, rk_rhs_time,
-        npoint_half_ext,
-    )
-
-
 def localize_sources_index(src_cfg, global_shape):
     """Locate absolute-index sources arithmetically (no grid needed)."""
     if int(src_cfg.is_coord) != 0:

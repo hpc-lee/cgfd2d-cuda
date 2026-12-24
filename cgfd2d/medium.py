@@ -68,9 +68,6 @@ class Medium:
     def component_names(self) -> List[str]:
         return _medium_component_names(self._kind)
 
-    def has_component(self, name: str) -> bool:
-        return name in self.components
-
     def raw_component(self, name: str) -> torch.Tensor:
         if name not in self.components:
             raise RuntimeError("unknown medium component: " + name)
@@ -92,18 +89,6 @@ class Medium:
     def export(self) -> Dict[str, torch.Tensor]:
         return {name: self.export_component(name)
                 for name in self.component_names()}
-
-    def export_rho(self) -> torch.Tensor:
-        return self.export_component("rho")
-
-    def export_lambda(self) -> torch.Tensor:
-        return self.export_component("lambda")
-
-    def export_mu(self) -> torch.Tensor:
-        return self.export_component("mu")
-
-    def export_kappa(self) -> torch.Tensor:
-        return self.export_component("kappa")
 
     def rho_to_slow(self) -> None:
         if self.rho_is_slow:
