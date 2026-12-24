@@ -76,13 +76,23 @@ With \texttt{"stf": {"type": "analytic", "length": ...}}, each source
 record contains a \texttt{wavelet} object.  The supported wavelet names are
 \texttt{ricker}, \texttt{ricker\_deriv}, \texttt{gaussian}, and
 \texttt{gaussian\_deriv}; \texttt{coefficients} is a list of at most ten
-numbers (zero-padded).  The analytic wavelet is evaluated on the fly during
-the simulation.
+numbers (zero-padded for unused entries):
+\begin{itemize}
+  \item \texttt{ricker} and \texttt{ricker\_deriv}: coefficients
+        $[f_c, t_0]$, peak frequency (Hz) and time shift (s);
+  \item \texttt{gaussian} and \texttt{gaussian\_deriv}: coefficients
+        $[a, t_0]$, Gaussian width (s) and time shift (s).
+\end{itemize}
+The wavelet starts at the source record's \texttt{tstart} (default 0) and is
+evaluated over the duration \texttt{stf.length} (s); it is computed on the
+fly at each RK stage time during the simulation.
 
 \subsection{Discrete samples}
 
 With \texttt{"stf": {"type": "discrete", "dt": ..., "nt": ...}}, source
-records provide \texttt{samples} arrays of length \texttt{nt}:
+records provide \texttt{samples} arrays of length \texttt{nt}, sampled at
+\texttt{tstart + k*dt} ($k=0,\dots,nt-1$).  The samples are interpolated at
+each RK stage time:
 \begin{itemize}
   \item force: \texttt{force\_x}, \texttt{force\_z};
   \item moment: \texttt{moment\_xx}, \texttt{moment\_zz}, \texttt{moment\_xz};
@@ -154,9 +164,13 @@ python3 preprocess/prep_station/gen_station.py --output preprocess/station.json
 
 Station traces are written to \texttt{<event>.stations.nc} with dimensions
 \texttt{time} and \texttt{station}; variables include \texttt{time},
-\texttt{station\_name}, \texttt{x}, \texttt{z}, and component traces.  For
-elastic isotropic media, strain components \texttt{Exx}, \texttt{Ezz}, and
-\texttt{Exz} are also written.
+\texttt{station\_name}, \texttt{x}, \texttt{z}, and component traces.
+Component traces are \texttt{Vx}, \texttt{Vz}, \texttt{P} for acoustic media
+and \texttt{Vx}, \texttt{Vz}, \texttt{Txx}, \texttt{Tzz}, \texttt{Txz} for
+elastic media.  For elastic isotropic media, strain components
+\texttt{Exx}, \texttt{Ezz}, and \texttt{Exz} are also written.  Receiver-line
+files use the same component names and contain \texttt{time}, \texttt{seq},
+\texttt{x}, \texttt{z}, and the traces.
 
 \section{Receiver lines and snapshots}
 
@@ -192,9 +206,11 @@ label={lst_snapshot_cfg}]
 
 \begin{itemize}
   \item \texttt{start}, \texttt{count}, \texttt{increment}: spatial index
-        start, number of points, and stride;
-  \item \texttt{time\_start}, \texttt{time\_increment}: first simulation
-        step and interval between saved frames;
+        start, number of points, and stride (increment must be positive);
+  \item \texttt{time\_start}, \texttt{time\_increment}: 0-based time-step
+        index of the first saved frame and positive interval in steps; a
+        frame is saved at step $it$ when $it \ge \texttt{time\_start}$ and
+        $(it-\texttt{time\_start}) \bmod \texttt{time\_increment}=0$;
   \item \texttt{save\_velocity}, \texttt{save\_stress},
         \texttt{save\_strain}: select output fields.  At least one must be
         true.
@@ -202,9 +218,11 @@ label={lst_snapshot_cfg}]
 
 Snapshot fields are saved as \texttt{<name>.nc} with dimensions
 \texttt{(time, k, i)}; acoustic stress uses \texttt{Tii}, elastic stress
-uses \texttt{Txx}, \texttt{Tzz}, \texttt{Txz}.  Snapshot strain is supported
-for elastic isotropic media; VTI/anisotropic snapshot strain and acoustic
-\texttt{Eii} are not populated.
+uses \texttt{Txx}, \texttt{Tzz}, \texttt{Txz}.  Snapshot strain
+\texttt{Exx/Ezz/Exz} is supported for elastic isotropic media.
+\texttt{save\_strain} for VTI/anisotropic media is rejected with an explicit
+error; for acoustic media an \texttt{Eii} variable is created but not
+populated.
 
 \section{Output files and time convention}
 

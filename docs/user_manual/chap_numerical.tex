@@ -51,12 +51,14 @@ kind in the extension.
 \section{Floating-point precision}
 
 The time-stepping path, wavefield storage, snapshots, station/line traces,
-source wavelets, and station strain conversion use FP32 arithmetic.  Geometry
-and metric setup, media conversion/discretization, and PML/ABLEXP profile
-initialization compute analytic intermediate quantities in double precision
-before storing results as FP32 coefficients; those setup routines do not
-run inside the time loop.  Station strain in Python follows the same FP32
-formula and operation order as the CUDA snapshot strain conversion.
+source wavelets, and station strain conversion use FP32 arithmetic.
+Geometry and metric setup, media conversion/discretization, and PML/ABLEXP
+profile initialization evaluate some analytic intermediate quantities (for
+example Jacobian square roots, stiffness conversions, and boundary profile
+functions) in double precision before storing results as FP32 coefficients;
+those setup routines do not run inside the time loop.  Station strain in
+Python follows the same FP32 formula and operation order as the CUDA
+snapshot strain conversion.
 
 The optional FP16 low-memory mode changes only storage: FP16 is used for
 persistent wavefield/metric/medium arrays, while all computations remain
@@ -70,20 +72,22 @@ Time integration uses a four-stage Runge-Kutta scheme with
   a = (0.5, 0.5, 1.0), \qquad
   b = (1/6, 1/3, 1/3, 1/6),
 \]
-and stage times $(0, 0.5, 0.5, 1)\,dt$.  The MacCormack forward/backward
-pairing alternates the sign of the one-sided difference operators across
-stages and pairs (four pairs).  The time loop is orchestrated in Python
+and stage times $(0, 0.5, 0.5, 1)\,dt$.  The four-stage scheme uses four
+MacCormack forward/backward operator pairs selected cyclically by the
+time-step index (\texttt{it \% 4}); within each pair, the forward/backward
+orientation of the one-sided difference operators alternates at successive
+RK stages.  The time loop is orchestrated in Python
 (\texttt{cgfd2d/solver/runner.py}); the CUDA \texttt{Simulation} object
 holds the persistent device state and exposes non-looping per-stage
 operators.  The operator call order is part of the interface contract:
 
 \begin{enumerate}
   \item \texttt{HaloExchange.begin()} calls \texttt{halo\_begin()}, which posts
-        non-blocking CUDA-aware MPI receives for the x faces directly into
-        device receive buffers before the stage kernel;
+        non-blocking CUDA-aware MPI receives for both the x and z faces
+        directly into device receive buffers before the stage kernel;
   \item \texttt{onestage(it, istage, coef\_a, coef\_b, stage\_kind)} computes
         the right-hand side and fused RK updates on the GPU;
-  \item for the middle stage, the temporary level is combined (CUDA
+  \item for the middle stages, the temporary level is combined (CUDA
         \texttt{lowmem\_rk\_combine\_tmp} in FP16 mode, or the PyTorch
         \texttt{rk\_combine\_tmp} path in FP32 mode); on the final stage,
         ABLEXP damping is applied if enabled;
@@ -92,7 +96,8 @@ operators.  The operator call order is part of the interface contract:
         and posts non-blocking CUDA-aware MPI sends;
   \item \texttt{HaloExchange.finish(stage\_kind)} calls
         \texttt{halo\_finish(stage\_kind)}, waits for and unpacks x faces,
-        then posts receives, packs, sends, waits for, and unpacks z faces;
+        then packs and sends z slabs, waits for the z receives/sends, and
+        unpacks z faces;
   \item after the last RK stage, \texttt{sample\_step(it)},
         \texttt{rotate\_levels()}, and \texttt{finish\_chunk()} gather the
         output chunk.
@@ -124,15 +129,16 @@ time-step estimation is not implemented, so an explicit positive
 \subsection{CFSPML}
 
 Each side can be configured independently as \texttt{cfspml}; parameters are
-\texttt{number\_of\_layers} (thickness in grid cells, typically 8--20 layers,
-several times the dominant wavelength), \texttt{ref\_vel} (approximate
-fastest wave speed near the boundary), \texttt{beta\_max} (damping profile
-coefficient, typically starting at 2.0 for a quadratic profile), and
-\texttt{alpha\_max} (frequency-shift coefficient; $\pi\approx 3.14$ is a
-common default).  The reflection coefficient is computed from the number of
-layers with the standard polynomial profile; damping coefficient $D$,
-frequency shift $A$, and scaling $B$ are evaluated at initialization and
-normalized by local geometric length.  $D$ increases with the profile power
+\texttt{number\_of\_layers} (PML thickness in grid cells, typically about
+10--20), \texttt{ref\_vel} (approximate fastest wave speed near the
+boundary), \texttt{beta\_max} (maximum coordinate-stretching scaling,
+$B(l)=1+(\texttt{beta\_max}-1)(l/L)^2$; a common value is 2.0), and
+\texttt{alpha\_max} (maximum frequency-shift coefficient,
+$A(l)=\texttt{alpha\_max}(1-l/L)$; a common value is
+$\pi\approx 3.14$).  The reflection coefficient is computed from the number
+of layers, and the damping profile is
+$D(l)=D_{\max}(l/L)^2$, where $L$ is the local geometric PML length and
+$l$ is distance into the layer.  $D$ increases toward the outer boundary
 while $A$ decreases toward the inner boundary.
 
 \subsection{ABLEXP}
@@ -187,12 +193,13 @@ Preparation and localization are local:
 
 All halo transport is implemented inside the extension with CUDA-aware MPI
 and device buffers; \texttt{solver/distributed.py:HaloExchange} only calls
-\texttt{halo\_begin}, \texttt{halo\_send}, and \texttt{halo\_finish}.  The
-x-face exchange is registered before the stage kernel and full z rows are
-sent after the wavefield update, so stage computation runs while x messages
-are in flight.  The z exchange follows x wait/unpack: full x columns
-(including updated x ghost columns) are packed, exchanged, and unpacked into
-z ghost rows.  This order populates all four diagonal corner ghost blocks,
+\texttt{halo\_begin}, \texttt{halo\_send}, and \texttt{halo\_finish}.  For
+each RK stage, x and z receive requests are registered before the stage
+kernel; x slabs are packed and sent after the wavefield update, so stage
+computation overlaps with the x transfers.  The z exchange follows x
+wait/unpack: full x columns (including updated x ghost columns) are packed,
+sent, and unpacked into z ghost rows.  This order populates all four
+diagonal corner ghost blocks,
 which are read by bilinear station interpolation for stations in an interior
 process corner cell; finite-difference operators themselves are axis-aligned
 and do not use corner ghosts.  PML auxiliary arrays remain local because
@@ -242,14 +249,19 @@ only those vectors, calls kernels with raw tensor addresses and scalar
 integers, and performs no CUDA allocations or per-stage host-to-device
 copies.  Python keeps the buffer dictionary alive for the lifetime of the
 \texttt{Simulation}.  The extension module \texttt{cgfd2d.\_cuda} exposes
-\texttt{build\_medium}, \texttt{Medium.export},
-\texttt{Medium.row\_component}, \texttt{Medium.estimate\_dtmax},
-\texttt{Simulation(inputs, medium, params, device\_buffers)}, stepping
-operators (\texttt{onestage}, \texttt{set\_levels}, \texttt{sample\_step},
-\texttt{finish\_chunk}), \texttt{metadata}, \texttt{lowmem},
-\texttt{lowmem\_rk\_combine\_tmp}, \texttt{all\_finite}, and C++ MPI halo
-methods (\texttt{halo\_plan}, \texttt{halo\_begin}, \texttt{halo\_send},
-\texttt{halo\_finish}).
+\texttt{ABI\_VERSION}, \texttt{build\_medium} (a thin wrapper that calls
+\texttt{cgfd2d.medium.build\_medium}), \texttt{all\_finite}, and
+\texttt{Simulation(inputs, medium, params, device\_buffers,
+abi\_version)}; the constructor checks \texttt{abi\_version} against the
+compiled extension ABI (\texttt{ABI\_VERSION = 3}).  The \texttt{Simulation}
+object provides stepping operators (\texttt{onestage}, \texttt{set\_levels},
+\texttt{sample\_step}, \texttt{finish\_chunk}), \texttt{metadata},
+\texttt{lowmem}, \texttt{lowmem\_rk\_combine\_tmp}, and C++ MPI halo methods
+(\texttt{halo\_plan}, \texttt{halo\_begin}, \texttt{halo\_send},
+\texttt{halo\_finish}).  The Python \texttt{Medium} class
+(\texttt{cgfd2d/medium.py}) provides \texttt{export},
+\texttt{row\_component}, \texttt{estimate\_dtmax}, and related component
+accessors.
 
 Grid-media \texttt{.md2grd} reading, validation, and FP32 x-range selection
 are implemented in Python (\texttt{cgfd2d/io/media.py}), as is imported

@@ -92,14 +92,31 @@ For \texttt{grid} and \texttt{layer} input, \texttt{equivalent\_method}
 selects how elastic parameters are assigned around interfaces:
 \begin{itemize}
   \item \texttt{loc}: local pointwise interpolation (default);
-  \item \texttt{har}: harmonic averaging across interfaces;
-  \item \texttt{ari}: arithmetic averaging across interfaces.
+  \item \texttt{har}: harmonic averaging of elastic parameters across
+        interfaces;
+  \item \texttt{ari}: arithmetic averaging of elastic parameters across
+        interfaces.
 \end{itemize}
-For a single-layer \texttt{.md2grd} model there is no inter-layer interface;
+For \texttt{har}/\texttt{ari}, cells cut by an interface are subdivided into
+a $9\times9$ submesh, the medium is evaluated at all subpoints, and
+non-interface subpoints are averaged; a point on a grid-media interface uses
+the average of the properties immediately above and below it.  For a
+single-layer \texttt{.md2grd} model there is no inter-layer interface;
 \texttt{har}/\texttt{ari} emit a warning and fall back to the same behavior
-as \texttt{loc}.  For \texttt{layer} models, \texttt{har}/\texttt{ari}
-average cells whose corners belong to different interface regions; points
-inside an interface use a submesh average.
+as \texttt{loc}.
+
+The JSON \texttt{medium.type} selects the solver operator family, while the
+first token of a \texttt{.md2grd}/\texttt{.md2lay} file selects the property
+format.  The supported combinations are:
+\begin{itemize}
+  \item \texttt{acoustic\_iso} with \texttt{acoustic\_isotropic};
+  \item \texttt{elastic\_iso} with \texttt{elastic\_isotropic};
+  \item \texttt{elastic\_vti} with \texttt{elastic\_vti\_prem},
+        \texttt{elastic\_vti\_thomsen}, or \texttt{elastic\_vti\_cij};
+  \item \texttt{elastic\_aniso} with \texttt{elastic\_vti\_*} formats,
+        \texttt{elastic\_tti\_thomsen}, \texttt{elastic\_tti\_bond},
+        \texttt{elastic\_aniso\_cij}, or \texttt{elastic\_isotropic}.
+\end{itemize}
 
 Interface/elevation matching and coordinate snapping use the legacy fixed
 tolerance $|a-b|<1.0$ in model length units.  Models using kilometres or
@@ -122,8 +139,8 @@ The property at depth $dz = z_{\mathrm{interface}}-z$ below an interface is
 \[
   p(z) = p_{\mathrm{base}} + dz^{\,p_{\mathrm{pow}}}\,p_{\mathrm{grad}},
 \]
-with base, gradient, and power linearly interpolated along $x$.  Interface
-elevations are ordered from top to bottom; the selected interface's
+with base, gradient, and power linearly interpolated along $x$.  Interfaces
+must be listed from top (shallow) to bottom (deep); the selected interface's
 property curve describes the layer below it until the next interface, and
 points above the top interface use the top interface's base values.
 

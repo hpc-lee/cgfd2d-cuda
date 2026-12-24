@@ -21,10 +21,15 @@ output/
 
 Snapshots have dimensions \texttt{(time, k, i)} and include the requested
 velocity/stress/strain variables.  Station traces have dimensions
-\texttt{time} and \texttt{station}, with station coordinates and names in
-the file.  Receiver-line traces have dimensions \texttt{time} and
-\texttt{record}, with the line coordinate and sequence index.  Output times
-start at $t_0+dt$; no $t=0$ frame is written.
+\texttt{time} and \texttt{station}, with variables \texttt{time},
+\texttt{station\_name}, \texttt{x}, \texttt{z}, and the component traces
+(\texttt{Vx}, \texttt{Vz}, \texttt{P} for acoustic media; \texttt{Vx},
+\texttt{Vz}, \texttt{Txx}, \texttt{Tzz}, \texttt{Txz} for elastic media;
+plus \texttt{Exx}, \texttt{Ezz}, \texttt{Exz} for elastic isotropic media).
+Receiver-line traces have dimensions \texttt{time} and \texttt{record}, with
+variables \texttt{time}, \texttt{seq}, \texttt{x}, \texttt{z}, and the
+component traces.  Output times start at $t_0+dt$; no $t=0$ frame is
+written.
 
 \section{Plotting the bundled example}
 
@@ -76,22 +81,23 @@ from post.draw_metric import draw_metric
 cfg = "preprocess/config.json"
 out = "output"
 
-draw_grid_coord(out, output_path="grid.png")
-draw_media(out, media_type="el_iso", varnm="Vp",
+draw_grid_coord(out, flag_print=1, output_path="grid.png")
+draw_media(out, media_type="el_iso", varnm="Vp", flag_print=1,
            output_path="vp.png")
-draw_metric(out, varnm="jac", output_path="jac.png")
+draw_metric(out, varnm="jac", flag_print=1, output_path="jac.png")
 
-draw_snap(cfg, out, id=1, varnm="Vx", savegif=0,
-          save_dir=out)
-draw_seismo_recv(cfg, out, varnm="Vx", out_dir=out)
-draw_seismo_line(cfg, out, lineid=1, varnm="Vz", out_dir=out)
+draw_snap(cfg, out, id=1, varnm="Vx", savegif=1, save_dir=out)
+draw_seismo_recv(cfg, out, varnm="Vx", flag_print=1, out_dir=out)
+draw_seismo_line(cfg, out, lineid=1, varnm="Vz", flag_print=1, out_dir=out)
 \end{lstlisting}
 
-The plotting functions accept optional subsampling and time-slice
-parameters; their full signatures and defaults are defined in the
-corresponding modules under \texttt{post/}.  The NetCDF readers work for
-both serial and MPI-gathered outputs because MPI output gathering writes the
-same file layout as serial runs.
+The plotting functions return matplotlib figure objects and write files only
+when \texttt{flag\_print=1} (or, for \texttt{draw\_snap}, when
+\texttt{savegif=1} or \texttt{flag\_print=1}); they accept optional
+subsampling and time-slice parameters whose full signatures and defaults are
+defined in the corresponding modules under \texttt{post/}.  The NetCDF
+readers work for both serial and MPI-gathered outputs because MPI output
+gathering writes the same file layout as serial runs.
 
 \section{Notes on output conventions}
 
@@ -107,6 +113,6 @@ same file layout as serial runs.
   \item Near-zero components (for example a horizontal component at a
         symmetry axis) can have very small absolute values; when comparing
         FP32 and FP16 outputs, evaluate errors on strong-signal components
-        or use amplitude-weighted metrics as discussed in the performance
-        notes.
+        or use amplitude-weighted metrics as in the FP16 validation summary
+        in Chapter~\ref{chapter-run}.
 \end{itemize}

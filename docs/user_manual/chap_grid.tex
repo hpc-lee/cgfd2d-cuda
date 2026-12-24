@@ -64,7 +64,7 @@ label={lst_grid_import}]
 
 The \texttt{directory} must contain \texttt{coord\_px0\_pz0.nc} with
 variables \texttt{x} and \texttt{z} of shape \texttt{(nk, ni)} and the
-attribute/variable \texttt{count\_of\_physical\_points = [ni, nk]}.
+NetCDF attribute \texttt{count\_of\_physical\_points = [ni, nk]}.
 Coordinates use a right-handed $x,z$ convention; the $z$ axis is positive
 upward, with the free surface at the top of the model.
 
@@ -88,10 +88,11 @@ label={lst_prep_grid}]
 python3 preprocess/prep_grid/gen_grid.py --output-dir preprocess/prep_grid
 \end{lstlisting}
 
-The script creates \texttt{coord\_px0\_pz0.nc}; grid dimensions ($NX=801$,
-$NZ=401$), domain extent, flat bottom boundary, and a Gaussian mountain
-topography are set at the top of the script.  Use the output directory as
-\texttt{grid.directory} in the simulation configuration.
+The script creates \texttt{coord\_px0\_pz0.nc} and an inspection plot
+\texttt{grid.png}; grid dimensions ($NX=801$, $NZ=401$), domain extent, flat
+bottom boundary, and a Gaussian mountain topography are set at the top of
+the script.  Use the output directory as \texttt{grid.directory} in the
+simulation configuration.
 
 For production curvilinear grids, the companion repository
 \url{https://github.com/hpc-lee/2d_grid_generate_python} is recommended.  It
@@ -120,23 +121,31 @@ label={lst_grid_export}]
 "output": {
   "directory": "output",
   "grid_directory": "output",
+  "medium_directory": "output",
   "export_grid": true,
   "export_metric": true,
   "export_medium": true
 }
 \end{lstlisting}
 
-\texttt{grid\_directory} defaults to \texttt{output.directory}.  Exported
-files use NetCDF3 classic format and can be plotted with the \texttt{post/}
-helpers described in Chapter~\ref{chapter-post}.
+Both \texttt{grid\_directory} and \texttt{medium\_directory} default to
+\texttt{output.directory}.  Exported files use NetCDF3 classic format and can
+be plotted with the \texttt{post/} helpers described in
+Chapter~\ref{chapter-post}.
 
 \section{Preparing point coordinates}
 
 \texttt{preprocess/prepare\_physical\_coordinates.py} is a standalone helper
-for checking/converting point files against a grid.  It reads lines
-\texttt{x z flag}, where \texttt{flag} is \texttt{1} for depth below the
-top surface and \texttt{0} for already physical coordinates, and reports
-out-of-grid points:
+for converting depth points to physical coordinates and checking that
+station/source points lie inside the computation grid.  The point file
+contains one point per line as \texttt{x z flag}, where \texttt{flag=1}
+means \texttt{z} is a depth below the top surface and \texttt{flag=0} means
+\texttt{z} is already an absolute physical coordinate.  The helper converts
+depth points using the same FP32 surface-row interpolation as the solver,
+reports points outside the grid domain, writes the converted depth points as
+\texttt{point\_index x z} to \texttt{--converted-out} (and stdout), and
+writes a complete log including out-of-grid diagnostics to
+\texttt{--log-out} (and stderr):
 
 \begin{lstlisting}[language=bash,
 caption={Check or convert point coordinates against a grid},
@@ -147,6 +156,9 @@ python3 -m preprocess.prepare_physical_coordinates \
   --log-out prepare_physical_coordinates.log
 \end{lstlisting}
 
-The tool handles physical-coordinate point files; source and station JSON
-files support their own \texttt{coordinate\_type} field directly
-(Chapter~\ref{chapter-source}).
+The \texttt{--grid} argument accepts either a full simulation configuration
+JSON or a grid-only JSON object.  The point-file argument may be omitted or
+set to \texttt{-} to read from stdin; blank lines and lines starting with
+\texttt{\#} are ignored.  This tool handles point files only.  Source and
+station JSON files support their own \texttt{coordinate\_type} field
+(\texttt{physical} or \texttt{index}) directly (Chapter~\ref{chapter-source}).

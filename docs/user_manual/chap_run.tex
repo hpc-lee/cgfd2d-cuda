@@ -4,7 +4,9 @@
 
 A simulation is described by one JSON file with the top-level sections
 shown in Table~\ref{tab_top_sections}.  Unknown keys produce a warning that
-lists the recognized keys; JSON comments are not supported.
+lists the recognized keys; unsupported fields inside \texttt{boundaries},
+\texttt{medium}, \texttt{receiver\_lines}, or \texttt{snapshots} are
+rejected as errors.  JSON comments are not supported.
 
 \begin{table}[h!]
 \centering
@@ -41,11 +43,41 @@ label={lst_time_cfg}]
 }
 \end{lstlisting}
 
-If \texttt{dt} is omitted or null, the solver estimates it from the CFL
-stability condition and sets \texttt{steps = round(duration / dt)}.  If
-\texttt{dt} is given, either \texttt{steps} or \texttt{duration} must be
-specified.  When \texttt{check\_stability} is true, a user-supplied
-\texttt{dt} must not exceed the estimated stability limit.
+\texttt{start} is the initial simulation time $t_0$ in seconds (default 0,
+must be $\ge 0$).  If \texttt{dt} is omitted or null, the solver estimates
+it from the CFL stability condition and sets
+\texttt{steps = round(duration / dt)}.  If \texttt{dt} is given, either
+\texttt{steps} or \texttt{duration} must be specified (not both).  When
+\texttt{check\_stability} is true, a user-supplied \texttt{dt} must not
+exceed the estimated stability limit; when it is false, \texttt{dt} must be
+supplied and is used without a CFL check.
+
+\subsection{Output settings}
+
+The \texttt{output} section controls output locations, static exports, and
+the streaming chunk size:
+
+\begin{lstlisting}[caption={Output configuration},
+label={lst_output_cfg}]
+"output": {
+  "directory": "output",
+  "grid_directory": "output",
+  "medium_directory": "output",
+  "export_grid": true,
+  "export_metric": true,
+  "export_medium": true,
+  "chunk_steps": 10
+}
+\end{lstlisting}
+
+\texttt{directory} receives snapshot, station, and receiver-line files;
+\texttt{grid\_directory} receives \texttt{coord\_px0\_pz0.nc} and
+\texttt{metric\_px0\_pz0.nc}; \texttt{medium\_directory} receives
+\texttt{media\_px0\_pz0.nc}.  The two sub-directories default to
+\texttt{directory}.  The three export switches default to true.
+\texttt{chunk\_steps} (default 10, must be $\ge 1$) is the number of time
+steps buffered per output chunk; it affects I/O frequency and staging
+memory, not the numerical results.
 
 \subsection{Boundaries}
 
@@ -199,26 +231,33 @@ at startup:
         \texttt{c11}, \texttt{c13}, \texttt{c15}, \texttt{c33},
         \texttt{c35}, \texttt{c55}); unused slots remain 1.0;
   \item metric and medium scales use one-time full-array maximum absolute
-        values and map each array's maximum to the FP16 target range;
+        values and map each array's maximum to at most $2^{14}$
+        (\texttt{scale\_from\_max});
   \item rank 0 evaluates the global source configuration and estimates
-        velocity and stress scales:
+        velocity and stress scales using the global mean positive density
+        $\rho_{\mathrm{ref}}$, the maximum medium characteristic impedance
+        $Z_{\mathrm{ref}}$, and the global mean positive cell Jacobian
+        $J_{\mathrm{ref}}$:
         \begin{itemize}
           \item force sources (\texttt{Fx}, \texttt{Fz}) estimate velocity
                 amplitude from the source waveform impulse, reference
-                slowness, and mean cell Jacobian;
+                slowness $1/\rho_{\mathrm{ref}}$, and $J_{\mathrm{ref}}$;
           \item moment-tensor sources (\texttt{Mxx}, \texttt{Mzz},
                 \texttt{Mxz}, including isotropic explosion sources)
                 estimate stress amplitude from the source waveform impulse
-                and mean cell Jacobian;
-          \item velocity and stress estimates are coupled by the medium
-                characteristic impedance $Z_{\mathrm{ref}}$ through
-                $\sigma \sim Z_{\mathrm{ref}} v$;
+                and $J_{\mathrm{ref}}$;
+          \item velocity and stress estimates are coupled by
+                $Z_{\mathrm{ref}}$ through $\sigma \sim Z_{\mathrm{ref}} v$;
+                $Z_{\mathrm{ref}}$ is $\max\sqrt{\rho\kappa}$ for acoustic
+                media, $\max\sqrt{\rho(\lambda+2\mu)}$ for isotropic
+                elastic media, and $\max\sqrt{\rho\max(c_{11},c_{33})}$ for
+                VTI/anisotropic media;
           \item multi-source runs take the maximum per source, not a sum
                 of coherent amplitudes;
           \item final scales are powers of two from
-                \texttt{scale\_from\_estimate} with a target stored peak
-                of about $2^8=256$, leaving a wide FP16 overflow and
-                underflow margin.
+                \texttt{scale\_from\_estimate} with a target stored peak in
+                $(2^7, 2^8]$ (about 128--256), leaving a wide FP16 overflow
+                and underflow margin.
         \end{itemize}
   \item in MPI runs rank 0 computes the global source estimate and
         broadcasts the final scales to all ranks.
@@ -241,9 +280,10 @@ value $6.1\times 10^{-5}$.
 \end{figure}
 
 Formal runs keep these fixed scales and check the active wavefield layer
-and PML auxiliary layer for \texttt{NaN}/\texttt{Inf} every 1000 steps (and
-at the final step) with the CUDA \texttt{all\_finite} kernel; any non-finite
-value stops the run with an error.  In low-memory mode, halo pack/unpack
+and PML auxiliary layer for \texttt{NaN}/\texttt{Inf} at chunk boundaries
+approximately every 1000 steps (and always at the final step) with the CUDA
+\texttt{all\_finite} kernel; any non-finite value stops the run with an
+error.  In low-memory mode, halo pack/unpack
 transfers physical FP32 values through FP32 MPI buffers while persistent
 wavefield storage remains FP16; sampling and snapshot kernels currently read
 the FP16 active layer and convert to FP32, adding one FP16 rounding (about
@@ -287,7 +327,8 @@ arithmetic:
         Tensor Core operand type.
 \end{itemize}
 
-The default FP32 path is preserved bitwise unchanged.  On a 5000$\times$3000
+The FP16 mode is strictly opt-in; the default FP32 path is unaffected and
+performs all storage and arithmetic in FP32.  On a 5000$\times$3000
 2000-step case, FP16 low-memory solve time is 20.64 s versus 35.67 s for
 FP32 (about 1.73$\times$ faster), while preprocessing is comparable
 (3.53 s vs 3.61 s) because no pre-scan is required.

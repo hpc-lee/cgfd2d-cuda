@@ -55,10 +55,11 @@ runs use CUDA-aware MPI for device-to-device halo exchange.
   \item Post-processing and plotting tools in \texttt{post/}.
 \end{itemize}
 
-The following features are not supported and fail with explicit errors:
-viscoelastic media (\texttt{elastic\_viscoelastic\_iso}), the \texttt{tti}
-equivalent-medium method, snapshot strain for VTI/anisotropic media, and
-acoustic \texttt{Eii} snapshot strain.
+The following features are not supported: viscoelastic media
+(\texttt{viscoelastic\_iso} with Graves or GMB attenuation), the \texttt{tti}
+equivalent-medium method, and snapshot \texttt{save\_strain} for
+VTI/anisotropic media fail with explicit errors; acoustic \texttt{Eii}
+snapshot strain is not populated.
 
 \section{Requirements and build}
 
@@ -66,8 +67,9 @@ acoustic \texttt{Eii} snapshot strain.
 
 \begin{itemize}
   \item Python $\geq$ 3.8;
-  \item Python packages: \texttt{torch}, \texttt{netCDF4}, \texttt{numpy},
-        and \texttt{pybind11};
+  \item Python packages: \texttt{torch}, \texttt{netCDF4}, and
+        \texttt{numpy}; \texttt{pybind11} is required to build the extension
+        and \texttt{mpi4py} is listed in \texttt{pyproject.toml};
   \item \texttt{matplotlib} and \texttt{Pillow} for post-processing and
         plotting;
   \item CUDA toolkit (tested with CUDA 11.8) and a supported GPU
@@ -144,7 +146,8 @@ src_cuda/
   pybind_module.cpp      cgfd2d._cuda module
 preprocess/              example inputs and preparation tools
 post/                    post-processing and plotting helpers
-docs/                    configuration, numerical methods, user manual
+docs/user_manual/        LaTeX user manual source, figures, build script,
+                         and compiled manual_CGFD2D.pdf
 setup.py, pyproject.toml build configuration
 \end{lstlisting}
 
