@@ -585,6 +585,47 @@ channels, whose own component peaks are negligible) are dominated by the
 FP16 noise floor and reach up to 241.6 in local relative error, so no bounded
 relative accuracy is claimed for them.
 
+### Large-case (5000 x 3000) accuracy
+
+On the 5000 x 3000 benchmark, the relative L2 error on station traces
+against the FP32 run is (5001 steps and an extended 10001-step run with the
+same grid, source, medium, and boundaries; the extended run writes receiver
+traces only):
+
+| Component | Station relative L2, 5001 steps | Station relative L2, 10001 steps |
+|---|---:|---:|
+| Vx | 2.41e-2 | 2.66e-2 |
+| Vz | 1.98e-2 | 2.01e-2 |
+| Txx | 4.55e-2 | 6.35e-2 |
+| Tzz | 4.01e-2 | 4.19e-2 |
+| Txz | 5.45e-2 | 6.04e-2 |
+| Exx | 4.61e-2 | 6.45e-2 |
+| Ezz | 4.03e-2 | 4.22e-2 |
+| Exz | 5.45e-2 | 6.04e-2 |
+
+At 5001 steps Txz and Exz already slightly exceed the 5e-2 budget.  The
+accumulated FP16 rounding error grows approximately as `sqrt(N)` in the
+number of steps (random-walk accumulation; for example Txx and Exx increase
+by about 1.40x when the step count doubles from 5001 to 10001, close to
+`sqrt(2)`), although individual components also depend on how much signal
+energy is present later in the trace.
+
+Using the same strong-trace threshold as above (for station outputs, peak at
+least 50% of the component maximum among station traces; near-zero line_z
+Vx/Txz channels excluded), the main-signal local relative L2 error for
+strong station traces at 5001 steps is 1.6% to 3.9% (Vx 1.6%-2.0%,
+Vz 1.6%-2.0%, Txx 1.9%-2.4%, Tzz 3.2%-3.7%, Txz 3.3%-3.9%), so several
+strong station traces already exceed 2%; strong line_x traces reach 5.3%
+(Vx).  Thus the "main signal segment at most 2%" statement holds only for
+the approximately 800-step b03 run, not for the 5000-step large case.
+
+At 10001 steps, the 5e-2 budget is **not** uniformly met: Txx (6.35e-2),
+Txz (6.04e-2), Exx (6.45e-2), and Exz (6.04e-2) exceed 5e-2, while Vx
+(2.66e-2), Vz (2.01e-2), Tzz (4.19e-2), and Ezz (4.22e-2) remain within it.
+The main-signal local error on the early strong arrivals is essentially
+unchanged between 5001 and 10001 steps because the later tail noise lies
+below the 10%-of-peak main-signal mask.
+
 ### Long-run (10000-step) accuracy check
 
 Extending `b03` to 10000 steps (same grid, source, and boundaries) gives the
