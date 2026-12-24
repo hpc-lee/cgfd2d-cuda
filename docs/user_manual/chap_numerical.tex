@@ -1,0 +1,280 @@
+\chapter{Numerical Methods}\label{chapter-numerical}
+
+\section{Equations and spatial discretization}
+
+The solver advances the first-order velocity-stress system on a 2D
+curvilinear grid $(x(\xi,\zeta), z(\xi,\zeta))$.  For elastic media the
+constitutive update uses the stiffness components
+\begin{itemize}
+  \item \texttt{elastic\_iso}: $\lambda$, $\mu$;
+  \item \texttt{elastic\_vti}: $c_{11}, c_{13}, c_{33}, c_{55}$;
+  \item \texttt{elastic\_aniso}: $c_{11}, c_{13}, c_{15}, c_{33}, c_{35},
+        c_{55}$;
+  \item \texttt{acoustic\_iso}: scalar pressure update with $\kappa$ and
+        slowness.
+\end{itemize}
+
+Grid generation/import, ghost geometry, and metric derivatives
+($\xi_x,\xi_z,\zeta_x,\zeta_z$) and the Jacobian are prepared in Python with
+vectorized FP32 PyTorch operations (or metric coefficients can be imported).
+Finite-difference operator tables are built in Python; fixed coefficient
+values are compiled into CUDA constant memory, while index/shift/length
+metadata is passed through the solver inputs at setup.
+
+The interior spatial derivative uses a five-point DRP
+(dispersion-relation-preserving) stencil in both directions, evaluated in
+the reference coordinates and transformed by the metric terms.  Near the
+top free surface, the vertical operator switches to shorter one-sided
+stencils:
+
+\begin{table}[h!]
+\centering
+\begin{tabular}{ll}
+\toprule
+Vertical layer (from free surface) & Stencil width \\
+\midrule
+Surface row & 2-point one-sided \\
+Second row & 2-point one-sided \\
+Third row & 3-point one-sided \\
+Interior & 5-point DRP \\
+\bottomrule
+\end{tabular}
+\caption{Vertical stencil selection near the top free surface.}
+\label{tab_stencil}
+\end{table}
+
+The maximum supported stencil length is \texttt{kMaxStencil = 5}; the
+scheme constructor checks configured operators against this bound.  The
+interior, boundary, source, and RK update kernels are selected by medium
+kind in the extension.
+
+\section{Floating-point precision}
+
+The time-stepping path, wavefield storage, snapshots, station/line traces,
+source wavelets, and station strain conversion use FP32 arithmetic.  Geometry
+and metric setup, media conversion/discretization, and PML/ABLEXP profile
+initialization compute analytic intermediate quantities in double precision
+before storing results as FP32 coefficients; those setup routines do not
+run inside the time loop.  Station strain in Python follows the same FP32
+formula and operation order as the CUDA snapshot strain conversion.
+
+The optional FP16 low-memory mode changes only storage: FP16 is used for
+persistent wavefield/metric/medium arrays, while all computations remain
+FP32, as described in Chapter~\ref{chapter-run}.  The default path is FP32
+throughout.
+
+\section{Time stepping}
+
+Time integration uses a four-stage Runge-Kutta scheme with
+\[
+  a = (0.5, 0.5, 1.0), \qquad
+  b = (1/6, 1/3, 1/3, 1/6),
+\]
+and stage times $(0, 0.5, 0.5, 1)\,dt$.  The MacCormack forward/backward
+pairing alternates the sign of the one-sided difference operators across
+stages and pairs (four pairs).  The time loop is orchestrated in Python
+(\texttt{cgfd2d/solver/runner.py}); the CUDA \texttt{Simulation} object
+holds the persistent device state and exposes non-looping per-stage
+operators.  The operator call order is part of the interface contract:
+
+\begin{enumerate}
+  \item \texttt{HaloExchange.begin()} calls \texttt{halo\_begin()}, which posts
+        non-blocking CUDA-aware MPI receives for the x faces directly into
+        device receive buffers before the stage kernel;
+  \item \texttt{onestage(it, istage, coef\_a, coef\_b, stage\_kind)} computes
+        the right-hand side and fused RK updates on the GPU;
+  \item for the middle stage, the temporary level is combined (CUDA
+        \texttt{lowmem\_rk\_combine\_tmp} in FP16 mode, or the PyTorch
+        \texttt{rk\_combine\_tmp} path in FP32 mode); on the final stage,
+        ABLEXP damping is applied if enabled;
+  \item \texttt{HaloExchange.send(stage\_kind)} calls
+        \texttt{halo\_send(stage\_kind)}, which packs x slabs on the device
+        and posts non-blocking CUDA-aware MPI sends;
+  \item \texttt{HaloExchange.finish(stage\_kind)} calls
+        \texttt{halo\_finish(stage\_kind)}, waits for and unpacks x faces,
+        then posts receives, packs, sends, waits for, and unpacks z faces;
+  \item after the last RK stage, \texttt{sample\_step(it)},
+        \texttt{rotate\_levels()}, and \texttt{finish\_chunk()} gather the
+        output chunk.
+\end{enumerate}
+
+Receiver, line, and snapshot samples are recorded after the complete step
+and boundary damping, so no $t=0$ state is written.
+
+\section{Stability and time-step selection}
+
+With \texttt{check\_stability = true}, the code estimates the maximum stable
+time step from the local maximum wave speed $V_p$ and the smallest grid
+spacing measured along the two curvilinear coordinate directions, using a
+CFL factor of 1.3:
+\[
+  dt_{\max} = \mathrm{CFL} \cdot d_{\min} / V_p.
+\]
+
+If \texttt{time.dt} is omitted, the solver chooses \texttt{dt} from the
+first three significant digits of $dt_{\max}$ and derives the number of
+steps from \texttt{time.duration}; \texttt{check\_stability} must be true in
+this mode.  If \texttt{time.dt} is positive, it must not exceed
+$dt_{\max}$; otherwise the run stops with an error.  For anisotropic media,
+time-step estimation is not implemented, so an explicit positive
+\texttt{time.dt} is required.
+
+\section{Boundary conditions}
+
+\subsection{CFSPML}
+
+Each side can be configured independently as \texttt{cfspml}; parameters are
+\texttt{number\_of\_layers} (thickness in grid cells, typically 8--20 layers,
+several times the dominant wavelength), \texttt{ref\_vel} (approximate
+fastest wave speed near the boundary), \texttt{beta\_max} (damping profile
+coefficient, typically starting at 2.0 for a quadratic profile), and
+\texttt{alpha\_max} (frequency-shift coefficient; $\pi\approx 3.14$ is a
+common default).  The reflection coefficient is computed from the number of
+layers with the standard polynomial profile; damping coefficient $D$,
+frequency shift $A$, and scaling $B$ are evaluated at initialization and
+normalized by local geometric length.  $D$ increases with the profile power
+while $A$ decreases toward the inner boundary.
+
+\subsection{ABLEXP}
+
+\texttt{ablexp} is a simple exponential damping sponge controlled by
+\texttt{number\_of\_layers} and \texttt{ref\_vel}.  It is cheaper than
+CFSPML and useful as a quick absorbing layer, but CFSPML generally gives
+lower reflections.  The damping mask is applied to the end-of-step
+wavefield.
+
+\subsection{Free surface}
+
+\texttt{boundaries.z\_top} may be configured as \texttt{\{"type":
+"free"\}}.  The free surface is implemented by mirroring/zeroing the normal
+pressure component for acoustic media and by solving the $2\times2$
+face-velocity matrix for elastic media.  For elastic isotropic media, the
+local stiffness at the surface is also evaluated at station locations to
+output \texttt{Exx/Ezz/Exz} strain traces.
+
+\section{MPI parallel execution}
+
+With \texttt{mpirun -np N python3 -m cgfd2d config.json}, each process runs
+on the 2D Cartesian process grid explicitly configured by
+\texttt{parallel.process\_grid = [npx, npz]} in the JSON configuration;
+$npx \times npz$ must equal $N$ and no automatic factorization is performed.
+
+Each axis is partitioned with the reference \texttt{gd\_info\_set} rule: the
+effective count $\mathrm{total}+\mathrm{pml}_{\mathrm{low}}+
+\mathrm{pml}_{\mathrm{high}}$ is divided by the process count, the remainder
+goes to lower process coordinates, physical boundary processes subtract
+their PML layers, and every local block must have at least
+$2\cdot\mathrm{nghosts}=6$ points and at least its PML layer count.  Local
+solver arrays are sized $(\mathrm{local\_ni}+6)\times(
+\mathrm{local\_nk}+6)$, with 3 ghost layers on each side.  Physical outer
+sides use geometric symmetry; split-side ghosts hold neighbor values.
+
+Preparation and localization are local:
+\begin{itemize}
+  \item grid coordinates, metric terms, and media are generated/read and
+        evaluated only on the local block (with a temporary padded margin for
+        metric stencils and metric-split ghosts); temporary padded
+        coordinates are released before time stepping;
+  \item source/station JSON inputs use absolute physical coordinates or
+        absolute grid indices; absolute-coordinate points are located on
+        each local block and claimed once; the containing-cell lower-left
+        rule is shared by source and station claiming;
+  \item boundary profiles (CFSPML/ABLEXP) use geometry sums reduced across
+        the global physical boundary extent, so curvilinear boundary
+        coefficients match serial; only physical boundary processes enable
+        those sides and only top-row processes enable the free surface.
+\end{itemize}
+
+All halo transport is implemented inside the extension with CUDA-aware MPI
+and device buffers; \texttt{solver/distributed.py:HaloExchange} only calls
+\texttt{halo\_begin}, \texttt{halo\_send}, and \texttt{halo\_finish}.  The
+x-face exchange is registered before the stage kernel and full z rows are
+sent after the wavefield update, so stage computation runs while x messages
+are in flight.  The z exchange follows x wait/unpack: full x columns
+(including updated x ghost columns) are packed, exchanged, and unpacked into
+z ghost rows.  This order populates all four diagonal corner ghost blocks,
+which are read by bilinear station interpolation for stations in an interior
+process corner cell; finite-difference operators themselves are axis-aligned
+and do not use corner ghosts.  PML auxiliary arrays remain local because
+they depend only on local point updates.  Without an MPI launcher, the serial
+path creates no MPI context, the extension does not initialize MPI, and no
+MPI or halo calls are made.
+
+Stations, receiver lines, and snapshots are sampled on local owned
+blocks/points.  Receiver stiffness and line coordinates are combined across
+ranks with an \texttt{mpi4py} allgather; each output chunk is gathered to
+rank 0 with \texttt{mpi4py}, using buffer-based \texttt{Gatherv} for snapshot
+fields so large grids avoid Python pickling overhead.  Rank 0 writes output
+files in the same format as serial runs.  Exported coordinates, metrics, and
+media are gathered to rank 0 only for writing files in serial format.  The
+stability time step is reduced as the minimum local $dt_{\max}$ over all
+processes; only rank 0 prints progress logs.  Boundary geometry reductions
+use the communicator created by Python (\texttt{mpi4py}) during one-time
+setup.
+
+\section{Python/C++ data exchange}
+
+Prepared solver inputs live in \texttt{cgfd2d/solver/inputs.py}
+(\texttt{SolverInputs}): CPU torch tensors (\texttt{x}, \texttt{z},
+\texttt{jac}, \texttt{xi\_x}, \texttt{xi\_z}, \texttt{zeta\_x},
+\texttt{zeta\_z}) covering the full grid in serial or the local block
+(including ghosts) under MPI, finite-difference tables
+(\texttt{cgfd2d/fd.py}), source injection arrays
+(\texttt{cgfd2d/source.py}), and MPI partition metadata.  Coordinate and
+metric arrays stay on the CPU until uploaded to device buffers.
+
+All persistent GPU buffers are separate CUDA torch tensors allocated once in
+\texttt{cgfd2d/solver/allocation.py}: the four wavefield levels, metric
+arrays, medium components, source arrays, boundary/PML coefficients and
+auxiliary levels, finite-difference index/shift/length tables (fixed
+coefficients live in CUDA constant memory), MPI halo buffers, compact
+sampling buffers (\texttt{sample\_weights} of shape
+\texttt{[points, ncmp, 4]} and \texttt{sample\_accum} of shape
+\texttt{[chunk\_steps, points, ncmp]}), source footprint masks/combine
+indices, and snapshot staging tensors of shape
+\texttt{[max\_frames, ncomp, frame\_elems]}.
+
+\texttt{solver/interface.py:simulation\_setup(inputs, medium, params,
+device\_buffers)} validates tensor dtypes/shapes and flattens all
+grid/boundary/source/output metadata and device tensor addresses into
+primitive integer, double, address, and name vectors.  The extension receives
+only those vectors, calls kernels with raw tensor addresses and scalar
+integers, and performs no CUDA allocations or per-stage host-to-device
+copies.  Python keeps the buffer dictionary alive for the lifetime of the
+\texttt{Simulation}.  The extension module \texttt{cgfd2d.\_cuda} exposes
+\texttt{build\_medium}, \texttt{Medium.export},
+\texttt{Medium.row\_component}, \texttt{Medium.estimate\_dtmax},
+\texttt{Simulation(inputs, medium, params, device\_buffers)}, stepping
+operators (\texttt{onestage}, \texttt{set\_levels}, \texttt{sample\_step},
+\texttt{finish\_chunk}), \texttt{metadata}, \texttt{lowmem},
+\texttt{lowmem\_rk\_combine\_tmp}, \texttt{all\_finite}, and C++ MPI halo
+methods (\texttt{halo\_plan}, \texttt{halo\_begin}, \texttt{halo\_send},
+\texttt{halo\_finish}).
+
+Grid-media \texttt{.md2grd} reading, validation, and FP32 x-range selection
+are implemented in Python (\texttt{cgfd2d/io/media.py}), as is imported
+medium NetCDF reading (\texttt{cgfd2d/io/netcdf.py}, including MPI local
+slicing and physical ghost symmetry).  Boundary coefficients (CFSPML
+profiles, ABLEXP masks, free-surface matrices) are computed once in
+\texttt{cgfd2d/boundary.py}; the elastic free-surface matrix uses the same
+FP32/FMA operation order as the CUDA kernels.  The medium container,
+\texttt{code}/\texttt{import} construction, export/row access,
+\texttt{rho\_to\_slow}, and \texttt{estimate\_dtmax} are in
+\texttt{cgfd2d/medium.py}; grid-medium equivalent processing
+(\texttt{loc}/\texttt{har}/\texttt{ari} and Thomsen/Bond/CIJ stiffness
+conversion) is in \texttt{medium\_grid.py}, and direct layer input is in
+\texttt{medium\_layer.py}.  These one-time operations run on the CPU before
+selected components are uploaded once to the GPU; \texttt{har}/\texttt{ari}
+subdivide cells crossing an interface into 81 subpoints and average
+non-interface values.  Viscoelastic media are rejected before time stepping
+because no viscoelastic CUDA kernels are implemented.
+
+\section{Adding a new medium}
+
+Medium support combines configuration and setup in Python
+(\texttt{cgfd2d/config/}, \texttt{io/media.py}, \texttt{medium.py},
+\texttt{medium\_grid.py}, \texttt{medium\_layer.py},
+\texttt{boundary.py}) with CUDA kernels in \texttt{src\_cuda/cuda/}.  A new
+medium requires its configuration entry, medium components and pointwise
+conversion in the Python medium modules, and a CUDA time-stepping kernel
+selected by medium kind.

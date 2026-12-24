@@ -226,6 +226,6 @@ your own files elsewhere and reference them in `config.json`).  Update
 `output.directory` to wherever outputs should be written.  For a different
 medium, adapt a script in `prep_medium/` or write a new `.md2lay`/`.md2grd`
 file with `prep_medium.media_io` and reference it from `medium`.  See
-[`../docs/configuration.md`](../docs/configuration.md) for all configuration
-options and [`../docs/numerical_methods.md`](../docs/numerical_methods.md)
+[`../docs/user_manual/manual_CGFD2D.pdf`](../docs/user_manual/manual_CGFD2D.pdf) for all configuration
+options and numerical methods
 for the numerical methods.

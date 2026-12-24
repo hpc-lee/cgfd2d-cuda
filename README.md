@@ -353,7 +353,7 @@ python3 preprocess/prep_medium/gen_eliso_grid.py   # topolay_el_iso.md2grd
 
 Similar `gen_*_lay.py` / `gen_*_grid.py` scripts exist for acoustic, VTI,
 anisotropic, and TTI-Bond models; see `preprocess/README.md` for the full
-list.  The complete media schema is in [`docs/configuration.md`](docs/configuration.md).
+list.  See [`docs/user_manual/manual_CGFD2D.pdf`](docs/user_manual/manual_CGFD2D.pdf) for the complete configuration and input-format reference.
 
 ### 4. Prepare the source
 
@@ -369,7 +369,7 @@ analytic or discrete wavelets, coordinates in `"physical"` or `"index"`
 mode, and one or more source records.  Force sources use `Fx/Fz`; moment
 sources use `Mxx/Mzz/Mxz`, with isotropic explosion sources represented as
 `Mxx = Mzz`, `Mxz = 0`.  The complete source JSON schema is described in
-[`docs/configuration.md`](docs/configuration.md).
+[`docs/user_manual/manual_CGFD2D.pdf`](docs/user_manual/manual_CGFD2D.pdf).
 
 ### 5. Prepare stations and receiver lines
 
@@ -401,8 +401,8 @@ python3 -m cgfd2d preprocess/config.json
 Outputs go to `output.directory` (for example `output/`); the
 `output.export_grid`, `output.export_metric`, and `output.export_medium`
 switches control static-file export.  See
-[`docs/configuration.md`](docs/configuration.md) for all configuration keys
-and output file layouts.
+[`docs/user_manual/manual_CGFD2D.pdf`](docs/user_manual/manual_CGFD2D.pdf) for all
+configuration keys and output file layouts.
 
 ### 7. MPI runs
 
@@ -457,9 +457,10 @@ and work identically for serial and MPI-gathered outputs.
 
 ## Configuration and input/output
 
-The JSON schema, input formats, and output conventions follow
-`cgfd2d-cpu`; see [`docs/configuration.md`](docs/configuration.md) and
-[`docs/numerical_methods.md`](docs/numerical_methods.md) for full details.
+The JSON schema, input formats, output conventions, and numerical methods
+follow `cgfd2d-cpu`; see
+[`docs/user_manual/manual_CGFD2D.pdf`](docs/user_manual/manual_CGFD2D.pdf) for
+full details.
 
 - Media: `acoustic_iso`, `elastic_iso`, `elastic_vti`, `elastic_aniso`;
   input via `code`, `import`, `grid`, or `layer`.
@@ -532,7 +533,7 @@ preprocess/                example inputs and preparation tools
   prep_station/            station JSON generator
   prepare_physical_coordinates.py
 post/                      gather/plot helpers and example plotting script
-docs/                      configuration and numerical_methods documentation
-docs/user_manual/          LaTeX/PDF user manual and build script
+docs/user_manual/          LaTeX/PDF user manual, configuration and numerical
+                           reference, and build script
 setup.py, pyproject.toml   build configuration
 ```
