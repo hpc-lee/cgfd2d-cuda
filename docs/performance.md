@@ -569,11 +569,21 @@ Relative L2 error on physical traces (station and receiver-line components):
 | Exx / Ezz / Exz | 6.7e-3 / 1.39e-2 / 1.74e-2 |
 
 The stress family is in the expected 1.2e-2 to 1.8e-2 range (Txx lower);
-velocity error is a few 1e-3.  On the main signal segment (samples above 10%
-of each strong trace's peak), the local relative L2 error over physical
-traces is at most about 1.2e-2 (e.g. line_x Txx 4.0e-3, Tzz 1.05e-2,
-Txz 1.20e-2, Vx 3.75e-3, Vz 3.10e-3; stations Txx 3.88e-3, Tzz 8.98e-3,
-Txz 1.06e-2).
+velocity error is a few 1e-3.  For a trace, the main-signal local relative L2
+error is `sqrt(sum((fp16-fp32)^2) / sum(fp32^2))` over samples where
+`|fp32| > 10%` of that trace's peak.  For each output file and component, a
+trace is defined as strong when its peak is at least 50% of that component's
+maximum trace peak in the same file.  Under this threshold the strong-trace
+main-signal local relative L2 error is at most 1.23e-2 (about 1.2e-2; e.g.
+line_x Txx 4.0e-3, Tzz 1.05e-2, Txz 1.22e-2, Vx 3.75e-3, Vz 3.10e-3;
+stations Txx 3.88e-3, Tzz 8.98e-3, Txz 1.06e-2).  Traces below the 50%
+threshold but with peak at least 10% of the component maximum have larger
+errors: on line_x, Tzz reaches 2.81e-2 and Txz reaches 3.81e-2 for traces
+whose peaks are 10%-25% of the component maximum.  Traces below 10% of the
+component maximum (including the physically near-zero line_z Vx and Txz
+channels, whose own component peaks are negligible) are dominated by the
+FP16 noise floor and reach up to 241.6 in local relative error, so no bounded
+relative accuracy is claimed for them.
 
 ### Long-run (10000-step) accuracy check
 
