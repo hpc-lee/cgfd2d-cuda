@@ -84,7 +84,6 @@ double-FP16 residuals, BF16, tensor cores, matrix-multiply finite differences,
 and unscaled metric storage are rejected.  The two documents record different
 measurement sets and are kept as cross-references rather than duplicated data.
 
-
 ## FP16 low-memory implementation note
 
 The opt-in `CGFD2D_LOWMEM=fp16` path stores wavefield (four layers), metric

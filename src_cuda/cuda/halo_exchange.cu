@@ -52,13 +52,13 @@ halo_unpack_x_gpu(float* w, int ncmp, int nx, int nz, size_t siz_iz,
     __half* base = reinterpret_cast<__half*>(w) +
         static_cast<size_t>(ic) * siz_icmp +
         static_cast<size_t>(k) * siz_iz;
-    const float sc = scales[ic];
+    const float inv_sc = 1.0f / scales[ic];
     if (has_left) {
-      base[r] = __float2half_rn(left[idx] / sc);
+      base[r] = __float2half_rn(left[idx] * inv_sc);
     }
     if (has_right) {
       base[nx - 3 + static_cast<int>(r)] =
-          __float2half_rn(right[idx] / sc);
+          __float2half_rn(right[idx] * inv_sc);
     }
   } else {
     float* base = w + static_cast<size_t>(ic) * siz_icmp +
@@ -118,14 +118,14 @@ halo_unpack_z_gpu(float* w, int ncmp, int nx, int nz, size_t siz_iz,
   if (quantized) {
     __half* base = reinterpret_cast<__half*>(w) +
         static_cast<size_t>(ic) * siz_icmp;
-    const float sc = scales[ic];
+    const float inv_sc = 1.0f / scales[ic];
     if (has_low) {
       base[static_cast<size_t>(r) * siz_iz + i] =
-          __float2half_rn(low[idx] / sc);
+          __float2half_rn(low[idx] * inv_sc);
     }
     if (has_high) {
       base[static_cast<size_t>(nz - 3 + r) * siz_iz + i] =
-          __float2half_rn(high[idx] / sc);
+          __float2half_rn(high[idx] * inv_sc);
     }
   } else {
     float* base = w + static_cast<size_t>(ic) * siz_icmp;

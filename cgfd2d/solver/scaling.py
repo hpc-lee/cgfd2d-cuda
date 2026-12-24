@@ -14,7 +14,7 @@ MEDIUM_SCALE_ORDER = (
     "rho", "kappa", "lambda", "mu",
     "c11", "c13", "c15", "c33", "c35", "c55",
 )
-WAVE_PEAK_REFERENCE = 14
+WAVE_PEAK_EXPONENT = 14
 
 
 def _to_gpu(value: Any, dtype: torch.dtype, device: torch.device) -> torch.Tensor:
@@ -28,7 +28,7 @@ def scale_from_max(max_abs: float) -> float:
     max_abs = float(max_abs)
     if not math.isfinite(max_abs) or max_abs <= 0.0:
         return 1.0
-    return math.ldexp(1.0, math.ceil(math.log2(max_abs)) - WAVE_PEAK_REFERENCE)
+    return math.ldexp(1.0, math.ceil(math.log2(max_abs)) - WAVE_PEAK_EXPONENT)
 
 
 def tensor_scale(tensor: torch.Tensor) -> float:
@@ -40,8 +40,8 @@ def tensor_scale(tensor: torch.Tensor) -> float:
 
 def quantize_half_cpu(tensor: torch.Tensor, scale: float) -> torch.Tensor:
     cpu = tensor.detach().to(device="cpu", dtype=torch.float32).contiguous()
-    scale_t = torch.tensor(float(scale), dtype=torch.float32)
-    return (cpu / scale_t).to(torch.float16).contiguous()
+    inv_scale = torch.tensor(1.0 / float(scale), dtype=torch.float32)
+    return (cpu * inv_scale).to(torch.float16).contiguous()
 
 
 def wave_scales_from_peaks(peaks: List[float]) -> List[float]:

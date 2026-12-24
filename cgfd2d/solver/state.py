@@ -12,6 +12,9 @@ from typing import Any, Dict, List, Sequence, Tuple
 
 import torch
 
+_LOWMEM_CHUNK_ELEMS = 1 << 22
+_LOWMEM_ABLEXP_ROWS = 32
+
 
 class WaveLevels:
     """Four-layer wave/PML state with Python-side RK and ABLEXP operations."""
@@ -107,6 +110,16 @@ class WaveLevels:
             torch.add(self.aux_end, self.aux_rhs, alpha=float(coef_b),
                       out=self.aux_end)
 
+    def _lowmem_component_chunks(self):
+        comp_size = self.nz * self.nx
+        for c in range(self.ncmp):
+            base = c * comp_size
+            for off in range(0, comp_size, _LOWMEM_CHUNK_ELEMS):
+                yield slice(
+                    base + off,
+                    base + min(off + _LOWMEM_CHUNK_ELEMS, comp_size),
+                )
+
     def rk_combine(self, coef_a: float, coef_b: float, stage_kind: int) -> None:
         if not self._lowmem:
             if stage_kind == 0:
@@ -120,22 +133,33 @@ class WaveLevels:
             else:
                 raise RuntimeError("rk_combine invalid stage_kind")
             return
+        if stage_kind not in (0, 1, 2):
+            raise RuntimeError("rk_combine invalid stage_kind")
         a = float(coef_a)
         b = float(coef_b)
-        pre32 = self.pre.to(torch.float32)
-        rhs32 = self.rhs.to(torch.float32)
-        if stage_kind == 0:
-            self.tmp.copy_(torch.add(pre32, rhs32, alpha=a).to(torch.float16))
-            self.end.copy_(torch.add(pre32, rhs32, alpha=b).to(torch.float16))
-        elif stage_kind == 1:
-            self.tmp.copy_(torch.add(pre32, rhs32, alpha=a).to(torch.float16))
-            end32 = self.end.to(torch.float32)
-            self.end.copy_(torch.add(end32, rhs32, alpha=b).to(torch.float16))
-        elif stage_kind == 2:
-            end32 = self.end.to(torch.float32)
-            self.end.copy_(torch.add(end32, rhs32, alpha=b).to(torch.float16))
-        else:
-            raise RuntimeError("rk_combine invalid stage_kind")
+        for sl in self._lowmem_component_chunks():
+            pre32 = self.pre[sl].to(torch.float32)
+            rhs32 = self.rhs[sl].to(torch.float32)
+            if stage_kind == 0:
+                self.tmp[sl].copy_(
+                    torch.add(pre32, rhs32, alpha=a).to(torch.float16)
+                )
+                self.end[sl].copy_(
+                    torch.add(pre32, rhs32, alpha=b).to(torch.float16)
+                )
+            elif stage_kind == 1:
+                self.tmp[sl].copy_(
+                    torch.add(pre32, rhs32, alpha=a).to(torch.float16)
+                )
+                end32 = self.end[sl].to(torch.float32)
+                self.end[sl].copy_(
+                    torch.add(end32, rhs32, alpha=b).to(torch.float16)
+                )
+            else:
+                end32 = self.end[sl].to(torch.float32)
+                self.end[sl].copy_(
+                    torch.add(end32, rhs32, alpha=b).to(torch.float16)
+                )
         self._aux_combine(coef_a, coef_b, stage_kind)
 
     def rk_combine_tmp(self, coef_a: float) -> None:
@@ -143,9 +167,12 @@ class WaveLevels:
             torch.add(self.pre, self.rhs, alpha=float(coef_a), out=self.tmp)
             return
         a = float(coef_a)
-        pre32 = self.pre.to(torch.float32)
-        rhs32 = self.rhs.to(torch.float32)
-        self.tmp.copy_(torch.add(pre32, rhs32, alpha=a).to(torch.float16))
+        for sl in self._lowmem_component_chunks():
+            pre32 = self.pre[sl].to(torch.float32)
+            rhs32 = self.rhs[sl].to(torch.float32)
+            self.tmp[sl].copy_(
+                torch.add(pre32, rhs32, alpha=a).to(torch.float16)
+            )
         if self.aux is not None:
             torch.add(self.aux_pre, self.aux_rhs, alpha=a, out=self.aux_tmp)
 
@@ -160,9 +187,13 @@ class WaveLevels:
             if not self._lowmem:
                 wave[:, k1:k2 + 1, i1:i2 + 1] *= mask
             else:
-                region = wave[:, k1:k2 + 1, i1:i2 + 1]
-                vals = region.to(torch.float32) * mask
-                region.copy_(vals.to(torch.float16))
+                for c in range(self.ncmp):
+                    for kk in range(k1, k2 + 1, _LOWMEM_ABLEXP_ROWS):
+                        ke = min(kk + _LOWMEM_ABLEXP_ROWS, k2 + 1)
+                        region = wave[c, kk:ke, i1:i2 + 1]
+                        sub_mask = mask[kk - k1:ke - k1, :]
+                        vals = region.to(torch.float32) * sub_mask
+                        region.copy_(vals.to(torch.float16))
 
     def rotate_levels(self) -> None:
         self.pre, self.end = self.end, self.pre

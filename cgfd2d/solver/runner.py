@@ -86,7 +86,7 @@ def run_rk_stage(sim, fd_tables, dt: float, it: int, istage: int,
     else:
         coef_a = 0.0
     fused = bool(sim.fused_rk())
-    lowmem = bool(sim.lowmem()) if hasattr(sim, "lowmem") else False
+    lowmem = bool(sim.lowmem())
     if halo is not None:
         halo.begin()
     if fused:
@@ -120,7 +120,7 @@ def run_time_step(sim, fd_tables, dt: float, it: int,
         run_rk_stage(sim, fd_tables, dt, it, istage, levels, halo=halo)
     sim.sample_step(it)
     levels.rotate_levels()
-    if bool(sim.lowmem()) if hasattr(sim, "lowmem") else False:
+    if sim.lowmem():
         sim.set_levels(
             levels.pre, levels.tmp, levels.rhs, levels.end,
             levels.aux_pre, levels.aux_tmp, levels.aux_rhs, levels.aux_end,

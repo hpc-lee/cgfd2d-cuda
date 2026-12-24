@@ -266,9 +266,10 @@ __global__ void __launch_bounds__(256) rk_tmp_half_kernel(
   if (idx >= n) return;
   const int comp = static_cast<int>(idx / siz_icmp);
   const float scale = scales[comp];
+  const float inv_scale = 1.0f / scale;
   const float pv = __half2float(pre[idx]) * scale;
   const float rv = __half2float(rhs[idx]) * scale;
-  tmp[idx] = __float2half_rn((pv + coef_a * rv) / scale);
+  tmp[idx] = __float2half_rn((pv + coef_a * rv) * inv_scale);
 }
 
 __global__ void __launch_bounds__(256) rk_tmp_aux_kernel(
