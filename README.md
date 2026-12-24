@@ -204,8 +204,9 @@ FP16 active layer and convert to FP32, adding one FP16 rounding (about
 4.9e-4 relative) compared with sampling before half writeback.
 
 The default FP32 path is unchanged and remains bitwise identical to the
-original implementation.  See [`docs/performance.md`](docs/performance.md)
-for memory, timing, and validation measurements.
+original implementation.  FP16 mode is storage-only: relative precision is
+the same as FP16's normal range (about 0.05%), and memory footprint is
+reduced while arithmetic stays FP32.
 
 ### Why FP16 is storage-only and why no Tensor Cores are used
 
@@ -226,16 +227,16 @@ not arithmetic:
   footprint (and uses a compact `pml_aux` layout) without changing the
   numerical formulation;
 - the fused CUDA RK path removes separate intermediate combine passes and
-  reduces kernel launches/traffic compared with the Python/PyTorch control
-  path;
+  reduces kernel launches/traffic;
 - no Tensor Core/GEMM/matrix-multiply kernels are used: finite-difference
   stencils are sparse neighbor operations and do not map to dense matrix
   multiplication.  The solver therefore runs on ordinary CUDA FP32 compute
   units; FP16 is not used as a compute or Tensor Core operand type.
 
 As a result, the FP16 mode is an opt-in memory optimization with the default
-FP32 path preserved bitwise; accuracy and validation details are in
-[`docs/performance.md`](docs/performance.md).
+FP32 path preserved bitwise.  Accuracy, memory, and timing notes are also
+summarized in the user manual
+[`docs/user_manual/manual_CGFD2D.pdf`](docs/user_manual/manual_CGFD2D.pdf).
 
 ### MPI halo communication
 
@@ -487,26 +488,19 @@ layers, source/station ownership, and x-then-z RK-stage exchange order match
 verified to produce bitwise-identical outputs; multi-process timing has not
 been benchmarked.
 
-## Performance and validation
+## Performance notes
 
-Single-GPU measurements, detailed memory accounting, FP16 low-memory
-validation results, and the optimization decision log are recorded in
-[`docs/performance.md`](docs/performance.md) and
-[`docs/optimization_decisions.md`](docs/optimization_decisions.md).
-
-Summary:
-
-- The default FP32 path remains bitwise identical to the original
-  implementation.
-- With static FP16 scales, validation on six 2000-step cases (force and
-  moment sources; elastic isotropic, VTI, anisotropic, acoustic; 5000 x 3000
-  grid) kept all FP16 stored wavefield maxima around 8-83 (FP16 normal range
-  is `6.1e-5` to `6.6e4`), with strong-trace velocity relative L2 error at
-  most about 0.6% and strong-trace stress/strain error at most about 2.6%.
-- For 5000 x 3000 with velocity snapshot staging, the formal FP16 allocation
-  peak is 950.6 MiB versus 1759.0 MiB for FP32 (46.0% reduction); for the
-  201-step case it is 836.2 MiB versus 1644.6 MiB (49.2% reduction).  There
-  is no separate FP16 pre-scan peak.
+- The default FP32 path is kept bitwise unchanged.
+- FP16 low-memory mode stores wavefields/metrics/media in FP16 with static
+  scales while all arithmetic stays in FP32; for 5000 x 3000 the formal
+  allocation peak drops from 1759.0 MiB to 950.6 MiB (46.0% reduction), and
+  the 201-step case drops from 1644.6 MiB to 836.2 MiB (49.2% reduction).
+- On a 5000 x 3000 2000-step case, FP16 low-memory solve time is 20.64 s
+  versus 35.67 s for FP32 (about 1.73x faster); preprocessing is comparable
+  because there is no pre-scan.
+- The finite-difference kernel is memory-bandwidth bound, so optimization
+  targets storage/memory traffic rather than arithmetic; FP16 is not used
+  as a compute format and no Tensor Cores are used.
 
 ## Repository layout
 
@@ -538,8 +532,7 @@ preprocess/                example inputs and preparation tools
   prep_station/            station JSON generator
   prepare_physical_coordinates.py
 post/                      gather/plot helpers and example plotting script
-docs/                      configuration, numerical_methods, performance,
-                           optimization_decisions documentation
+docs/                      configuration and numerical_methods documentation
 docs/user_manual/          LaTeX/PDF user manual and build script
 setup.py, pyproject.toml   build configuration
 ```

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from typing import Any, List
+from typing import Any
 
 import torch
 
@@ -59,7 +59,3 @@ def quantize_half_cpu(tensor: torch.Tensor, scale: float) -> torch.Tensor:
     cpu = tensor.detach().to(device="cpu", dtype=torch.float32).contiguous()
     inv_scale = torch.tensor(1.0 / float(scale), dtype=torch.float32)
     return (cpu * inv_scale).to(torch.float16).contiguous()
-
-
-def wave_scales_from_peaks(peaks: List[float]) -> List[float]:
-    return [scale_from_max(p) for p in peaks]
