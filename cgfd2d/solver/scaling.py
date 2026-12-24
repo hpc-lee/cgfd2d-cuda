@@ -15,6 +15,7 @@ MEDIUM_SCALE_ORDER = (
     "c11", "c13", "c15", "c33", "c35", "c55",
 )
 WAVE_PEAK_EXPONENT = 14
+WAVE_STORAGE_TARGET_EXPONENT = 8
 
 
 def _to_gpu(value: Any, dtype: torch.dtype, device: torch.device) -> torch.Tensor:
@@ -29,6 +30,22 @@ def scale_from_max(max_abs: float) -> float:
     if not math.isfinite(max_abs) or max_abs <= 0.0:
         return 1.0
     return math.ldexp(1.0, math.ceil(math.log2(max_abs)) - WAVE_PEAK_EXPONENT)
+
+
+def scale_from_estimate(estimate: float,
+                        target_exponent: int = WAVE_STORAGE_TARGET_EXPONENT
+                        ) -> float:
+    """Return a power-of-two storage scale mapping an amplitude estimate.
+
+    The estimate is intentionally allowed to be approximate: the target
+    exponent (default 8, i.e. stored peak around 2^7..2^8) leaves a wide
+    overflow/underflow margin in FP16 while keeping full relative precision.
+    """
+    value = float(estimate)
+    if not math.isfinite(value) or value <= 0.0:
+        return 1.0
+    return math.ldexp(1.0,
+                      math.ceil(math.log2(value)) - int(target_exponent))
 
 
 def tensor_scale(tensor: torch.Tensor) -> float:

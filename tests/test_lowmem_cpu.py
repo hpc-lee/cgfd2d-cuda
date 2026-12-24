@@ -12,9 +12,13 @@ from cgfd2d import fd as fd_mod
 from cgfd2d.numeric import f32
 from cgfd2d.source import _ricker_deriv
 from cgfd2d.solver import interface
-from cgfd2d.solver.runner import _source_peak_step
+from cgfd2d.solver.runner import (
+    _source_impulse_from_config,
+    _source_peak_step,
+)
 from cgfd2d.solver.scaling import (
     quantize_half_cpu,
+    scale_from_estimate,
     scale_from_max,
 )
 
@@ -62,6 +66,35 @@ class TestFP16ScalingCPU(unittest.TestCase):
         restored = quant.to(torch.float32) * scale
         rel = (restored - vals).abs() / vals.abs()
         self.assertLessEqual(float(rel.max()), 2.0 ** -11 + 1e-7)
+
+    def test_scale_from_estimate_target_window(self):
+        for est in (1.0, 2.0, 3.0, 100.0, 12345.0, 1e8):
+            scale = scale_from_estimate(est, 8)
+            mant, _ = math.frexp(scale)
+            self.assertAlmostEqual(mant, 0.5, places=12)
+            ratio = est / scale
+            self.assertGreater(ratio, 2.0 ** 7 - 1e-9)
+            self.assertLessEqual(ratio, 2.0 ** 8 + 1e-6)
+        for bad in (0.0, -1.0, float("inf"), float("nan")):
+            self.assertEqual(scale_from_estimate(bad, 8), 1.0)
+
+    def test_source_impulse_from_config_uses_max_per_source(self):
+        zeros = torch.zeros(2, dtype=torch.float32)
+        src_a = {
+            "f1": torch.tensor([1.0, -2.0]), "f3": zeros,
+            "m11": torch.tensor([2.0, -2.0]), "m33": zeros,
+            "m13": zeros,
+        }
+        src_b = {
+            "f1": torch.tensor([4.0, 0.0]), "f3": zeros,
+            "m11": torch.tensor([1.0, 1.0]), "m33": zeros,
+            "m13": zeros,
+        }
+        cfg = SimpleNamespace(stf_given=1, stf_dt=0.5,
+                              sources=[src_a, src_b])
+        force_imp, moment_imp = _source_impulse_from_config(cfg, 0.002)
+        self.assertAlmostEqual(force_imp, 4.0 * 0.5, places=7)
+        self.assertAlmostEqual(moment_imp, 4.0 * 0.5, places=7)
 
     def test_source_peak_step_for_delayed_b03_wavelet(self):
         dt = float(f32(0.0020000000949949026))

@@ -24,7 +24,7 @@ from ..boundary import prepare_boundary
 from .contract import validate_metadata
 from .allocation import allocate_device_buffers
 from .interface import ABI_VERSION
-from .scaling import scale_from_max
+from .scaling import scale_from_estimate
 from .distributed import (
     HaloExchange,
     complete_parallel_metadata,
@@ -388,166 +388,177 @@ def _source_peak_step(inputs) -> int:
     return max(0, peak)
 
 
-_PRESCAN_STORED_LIMIT = float(1 << 12)
-_PRESCAN_RESCALE_CHUNK = 1 << 22
+_WAVE_STORAGE_TARGET_EXPONENT = 8
 
 
-def _source_component_max(src, keys) -> float:
-    best = 0.0
-    for key in keys:
-        arr = src.get(key)
-        if arr is None:
-            continue
-        t = torch.as_tensor(arr).detach()
-        if int(t.numel()) == 0:
-            continue
-        t = t.to(device="cpu", dtype=torch.float32).abs()
-        best = max(best, float(t.max().item()))
-    return best
+def _local_mean_positive(tensor):
+    t = torch.as_tensor(tensor, dtype=torch.float32).reshape(-1)
+    mask = torch.isfinite(t) & (t > 1e-30)
+    if not bool(mask.any()):
+        return 0.0, 0
+    vals = t[mask]
+    return float(vals.sum().item()), int(vals.numel())
 
 
-def _source_initial_scales(inputs, md, parallel=None) -> list[float]:
-    """Conservative initial wave scales from source array magnitudes."""
-    src = getattr(inputs, "source", None) or {}
-    force_max = _source_component_max(src, ("Fx", "Fz"))
-    moment_max = _source_component_max(src, ("Mxx", "Mzz", "Mxz"))
-    if parallel is not None and getattr(parallel, "size", 1) > 1:
-        force_max = parallel.allreduce_max(force_max)
-        moment_max = parallel.allreduce_max(moment_max)
-    vel_scale = scale_from_max(force_max)
-    stress_scale = scale_from_max(moment_max)
-    if int(md.kind) == 1:
-        return [vel_scale, vel_scale, stress_scale]
-    return [vel_scale, vel_scale, stress_scale, stress_scale, stress_scale]
+def _global_mean_positive(tensor, parallel):
+    total, count = _local_mean_positive(tensor)
+    if parallel is not None and int(getattr(parallel, "size", 1)) > 1:
+        parts = parallel.allgather((total, count))
+        total = float(sum(p[0] for p in parts))
+        count = int(sum(p[1] for p in parts))
+    return (total / count) if count > 0 else 0.0
 
 
-def _wave_peaks_prescan(inputs, md, params, boundary_params,
-                        boundary_data, fd_tables, dt: float, steps: int,
-                        parallel, verbose: int):
-    """Estimate per-component wavefield peaks using low-memory buffers.
+def _medium_impedance(md) -> float:
+    rho = torch.as_tensor(md.raw_component("rho"), dtype=torch.float32)
+    kind = int(md.kind)
+    if kind == 1:
+        kappa = torch.as_tensor(md.raw_component("kappa"), dtype=torch.float32)
+        prod = rho * kappa
+    elif kind == 2:
+        lam = torch.as_tensor(md.raw_component("lambda"), dtype=torch.float32)
+        mu = torch.as_tensor(md.raw_component("mu"), dtype=torch.float32)
+        prod = rho * (lam + 2.0 * mu)
+    else:
+        c11 = torch.as_tensor(md.raw_component("c11"), dtype=torch.float32)
+        c33 = torch.as_tensor(md.raw_component("c33"), dtype=torch.float32)
+        c_diag = torch.maximum(c11, c33)
+        prod = rho * c_diag
+    mask = torch.isfinite(prod) & (prod > 0.0)
+    if not bool(mask.any()):
+        return 0.0
+    return float(torch.sqrt(prod[mask]).max().item())
 
-    The calibration run stores the wavefield in scaled FP16 (with per-component
-    dynamic rescaling while the amplitude grows) so that the pre-scan itself
-    never allocates the full FP32 solver buffers.
-    """
-    ncmp = 3 if int(md.kind) == 1 else 5
-    initial_scales = _source_initial_scales(inputs, md, parallel)
-    scan_params = dict(params)
-    scan_params["stations"] = []
-    scan_params["lines"] = []
-    scan_params["snapshots"] = []
-    scan_params["lowmem_fp16"] = True
-    scan_buffers = allocate_device_buffers(
-        inputs, md, scan_params, lowmem_fp16=True,
-        wave_scales=initial_scales,
-    )
-    _check_core_abi()
-    scan_sim = _core.Simulation(
-        inputs, md, scan_params, scan_buffers, ABI_VERSION
-    )
-    meta = scan_sim.metadata()
-    ncmp = int(meta["ncmp"])
-    nz = int(inputs.nz)
-    nx = int(inputs.nx)
-    levels = WaveLevels.from_buffers(
-        scan_buffers, boundary_data, boundary_params, ncmp, nz, nx
-    )
-    scan_sim.set_levels(
-        levels.pre, levels.tmp, levels.rhs, levels.end,
-        levels.aux_pre, levels.aux_tmp, levels.aux_rhs, levels.aux_end,
-    )
-    halo = HaloExchange(scan_sim, parallel)
-    if not halo.active:
-        halo = None
-    nscan_pct = max(1, int(steps * 0.01)) if steps > 0 else 0
-    source_peak = _source_peak_step(inputs)
-    if parallel is not None and getattr(parallel, "size", 1) > 1:
-        source_peak = int(max(parallel.allgather(source_peak)))
-    log_detail(f"lowmem source peak step={source_peak}", verbose)
-    nscan = min(int(steps), max(nscan_pct, source_peak + nscan_pct))
-    if steps <= 0:
-        nscan = 0
-    core_len = ncmp * nz * nx
-    peaks = [0.0] * ncmp
-    cur_scales = list(initial_scales)
-    scales_tensor = scan_buffers["scales"]
-    nstages = int(fd_tables.num_rk_stages)
-    for it in range(nscan):
-        for istage in range(nstages):
-            run_rk_stage(
-                scan_sim, fd_tables, float(dt), it, istage, levels,
-                halo=halo,
-            )
-        wave = levels.wave
-        siz_icmp = int(nz) * int(nx)
-        reductions = []
-        for row in range(4):
-            row_view = wave[row]
-            for c in range(ncmp):
-                comp_slice = row_view[c * siz_icmp:(c + 1) * siz_icmp]
-                reductions.append(comp_slice.max())
-                reductions.append(comp_slice.min())
-        vals = torch.stack(reductions).to("cpu").tolist()
-        if any(not math.isfinite(float(v)) for v in vals):
-            raise RuntimeError(
-                "CGFD2D_LOWMEM=fp16: non-finite value during prescan "
-                f"(step={it})"
-            )
-        local_max = [0.0] * ncmp
-        for row in range(4):
-            for c in range(ncmp):
-                k = (row * ncmp + c) * 2
-                v = max(abs(float(vals[k])), abs(float(vals[k + 1])))
-                if v > local_max[c]:
-                    local_max[c] = v
-        if parallel is not None and getattr(parallel, "size", 1) > 1:
-            global_max = [
-                parallel.allreduce_max(local_max[c]) for c in range(ncmp)
-            ]
+
+def _analytic_wavelet_l1(src_cfg, rec, dt: float) -> float:
+    """Integral of |wavelet(t)| over the source duration (cached)."""
+    cache = getattr(_analytic_wavelet_l1, "_cache", None)
+    if cache is None:
+        cache = {}
+        _analytic_wavelet_l1._cache = cache
+    name = str(rec.get("wavelet_name", ""))
+    coefs = tuple(float(v) for v in rec.get("coefs", []) or [])
+    length = float(src_cfg.stf_length)
+    key = (name, coefs, length)
+    if key in cache:
+        return cache[key]
+    if name == "" or length <= 0.0:
+        cache[key] = 0.0
+        return 0.0
+    n = max(256, min(4001, int(length / max(float(dt), 1e-12) * 4) + 1))
+    wsum = 0.0
+    for i in range(n):
+        t = length * float(i) / float(n - 1)
+        wsum += abs(float(source_mod.cal_wavelet(t, name, coefs)))
+    value = wsum * length / float(n - 1)
+    cache[key] = value
+    return value
+
+
+def _source_impulse_from_config(src_cfg, dt: float):
+    """Estimate max force and moment source impulses from global source config."""
+    force_imp = 0.0
+    moment_imp = 0.0
+    stf_given = int(getattr(src_cfg, "stf_given", 0))
+    stf_dt = float(getattr(src_cfg, "stf_dt", 0.0))
+    for rec in getattr(src_cfg, "sources", []) or []:
+        if stf_given == 1:
+            for key in ("f1", "f3"):
+                arr = rec.get(key)
+                if arr is None:
+                    continue
+                t = torch.as_tensor(arr).detach().to(
+                    device="cpu", dtype=torch.float32
+                )
+                if int(t.numel()) > 0:
+                    force_imp = max(
+                        force_imp, float(t.abs().sum().item()) * stf_dt
+                    )
+            for key in ("m11", "m33", "m13"):
+                arr = rec.get(key)
+                if arr is None:
+                    continue
+                t = torch.as_tensor(arr).detach().to(
+                    device="cpu", dtype=torch.float32
+                )
+                if int(t.numel()) > 0:
+                    moment_imp = max(
+                        moment_imp, float(t.abs().sum().item()) * stf_dt
+                    )
         else:
-            global_max = local_max
-        for c in range(ncmp):
-            true_peak = global_max[c] * cur_scales[c]
-            if true_peak > peaks[c]:
-                peaks[c] = true_peak
-            if global_max[c] > _PRESCAN_STORED_LIMIT:
-                ratio = global_max[c] / _PRESCAN_STORED_LIMIT
-                shift = int(math.ceil(math.log2(ratio)))
-                if shift < 1:
-                    shift = 1
-                factor = 2.0 ** (-shift)
-                base = c * siz_icmp
-                for row in range(4):
-                    row_view = wave[row]
-                    for off in range(0, siz_icmp, _PRESCAN_RESCALE_CHUNK):
-                        end = min(siz_icmp, off + _PRESCAN_RESCALE_CHUNK)
-                        row_view[base + off:base + end].mul_(factor)
-                cur_scales[c] *= float(1 << shift)
-                scales_tensor[c].fill_(float(cur_scales[c]))
-        levels.rotate_levels()
-        scan_sim.set_levels(
-            levels.pre, levels.tmp, levels.rhs, levels.end,
-            levels.aux_pre, levels.aux_tmp, levels.aux_rhs, levels.aux_end,
+            wl1 = _analytic_wavelet_l1(src_cfg, rec, dt)
+            if wl1 <= 0.0:
+                continue
+            fcoef = max(
+                abs(float(rec.get("fx", 0.0) or 0.0)),
+                abs(float(rec.get("fz", 0.0) or 0.0)),
+            )
+            mcoef = max(
+                abs(float(rec.get("mxx", 0.0) or 0.0)),
+                abs(float(rec.get("mzz", 0.0) or 0.0)),
+                abs(float(rec.get("mxz", 0.0) or 0.0)),
+            )
+            force_imp = max(force_imp, fcoef * wl1)
+            moment_imp = max(moment_imp, mcoef * wl1)
+    return force_imp, moment_imp
+
+
+def _static_wave_scales(inputs, md, src_cfg, dt: float, parallel=None,
+                        verbose: int = 1) -> list[float]:
+    """Static FP16 wavefield scales derived from source and medium data.
+
+    Rank 0 evaluates the global source information and broadcasts the final
+    scales.  Velocity and stress are scaled separately; the characteristic
+    impedance couples the two estimates (sigma ~ Z * v).
+    """
+    rho_ref = _global_mean_positive(md.raw_component("rho"), parallel)
+    if not math.isfinite(rho_ref) or rho_ref <= 0.0:
+        rho_ref = 1.0
+    slw_ref = 1.0 / rho_ref
+    z_local = _medium_impedance(md)
+    if parallel is not None and int(getattr(parallel, "size", 1)) > 1:
+        z_ref = float(parallel.allreduce_max(z_local))
+    else:
+        z_ref = float(z_local)
+    if not math.isfinite(z_ref) or z_ref <= 0.0:
+        z_ref = 1.0
+    jac_ref = _global_mean_positive(inputs.jac, parallel)
+    if not math.isfinite(jac_ref) or jac_ref <= 0.0:
+        jac_ref = 1.0
+
+    is_root = parallel is None or int(getattr(parallel, "rank", 0)) == 0
+    scales = None
+    if is_root:
+        force_imp, moment_imp = _source_impulse_from_config(src_cfg, dt)
+        sigma_est_moment = moment_imp / jac_ref
+        v_est_force = force_imp / jac_ref * slw_ref
+        sigma_est_force = z_ref * v_est_force
+        v_est_moment = sigma_est_moment / z_ref
+        sigma_est = max(sigma_est_moment, sigma_est_force)
+        v_est = max(v_est_force, v_est_moment)
+        vel_scale = scale_from_estimate(
+            v_est, _WAVE_STORAGE_TARGET_EXPONENT
         )
-    if parallel is not None and getattr(parallel, "size", 1) > 1:
-        parts = parallel.allgather(peaks)
-        peaks = [max(float(p[c]) for p in parts) for c in range(ncmp)]
-    wave = None
-    reductions = None
-    vals = None
-    row_view = None
-    comp_slice = None
-    local_max = None
-    global_max = None
-    del halo, levels, scan_sim, scan_buffers
-    if torch.cuda.is_available():
-        torch.cuda.empty_cache()
-        torch.cuda.reset_peak_memory_stats()
-    scales = [scale_from_max(p) for p in peaks]
-    log_detail(
-        f"lowmem fp16 prescan: steps={nscan}, peaks={peaks}, scales={scales}",
-        verbose,
-    )
+        stress_scale = scale_from_estimate(
+            sigma_est, _WAVE_STORAGE_TARGET_EXPONENT
+        )
+        ncmp = 3 if int(md.kind) == 1 else 5
+        if ncmp == 3:
+            scales = [vel_scale, vel_scale, stress_scale]
+        else:
+            scales = [vel_scale, vel_scale,
+                      stress_scale, stress_scale, stress_scale]
+        log_detail(
+            "lowmem fp16 static scales: "
+            f"rho_ref={rho_ref:.4g}, Z_ref={z_ref:.4g}, "
+            f"jac_ref={jac_ref:.4g}, force_imp={force_imp:.4g}, "
+            f"moment_imp={moment_imp:.4g}, v_est={v_est:.4g}, "
+            f"sigma_est={sigma_est:.4g}, vel_scale={vel_scale:.4g}, "
+            f"stress_scale={stress_scale:.4g}",
+            verbose,
+        )
+    if parallel is not None and int(getattr(parallel, "size", 1)) > 1:
+        scales = parallel.comm.bcast(scales, root=0)
     return scales
 
 def _run_simulation(cfg: SimulationConfig, verbose: int,
@@ -624,12 +635,13 @@ def _run_simulation(cfg: SimulationConfig, verbose: int,
         verbose,
     )
     log_info("start solver ...", verbose)
+    if lowmem_fp16:
+        wave_scales = _static_wave_scales(
+            inputs, md, src_cfg, float(dt), parallel=parallel,
+            verbose=verbose
+        )
     md.rho_to_slow()
     if lowmem_fp16:
-        wave_scales = _wave_peaks_prescan(
-            inputs, md, params, boundary_params, boundary_data,
-            fd_tables, float(dt), int(steps), parallel, verbose,
-        )
         device_buffers = allocate_device_buffers(
             inputs, md, params, lowmem_fp16=True, wave_scales=wave_scales
         )
