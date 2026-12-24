@@ -19,7 +19,8 @@ from ..io.station import parse_station_file
 from ..parallel import ParallelContext, local_boundary_dict
 from ..boundary import prepare_boundary
 from .contract import validate_metadata
-from .device import ABI_VERSION, allocate_device_buffers
+from .allocation import allocate_device_buffers
+from .interface import ABI_VERSION
 from .distributed import (
     HaloExchange,
     complete_parallel_metadata,
