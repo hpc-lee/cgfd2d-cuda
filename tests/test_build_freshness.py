@@ -24,7 +24,8 @@ class TestBuildFreshness(unittest.TestCase):
         self.assertEqual(
             newer, [],
             "C++ extension is older than src_cuda sources; rebuild with "
-            "`python3 setup.py build_ext --inplace` before validating",
+            "`python3 setup.py build_ext --inplace` before validating; "
+            "拉取代码后出现此错误必须重新编译",
         )
 
 

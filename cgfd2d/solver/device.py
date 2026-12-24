@@ -11,6 +11,8 @@ from typing import Any, Dict
 
 import torch
 
+ABI_VERSION = 2
+
 
 def _to_gpu(value: Any, dtype: torch.dtype, device: torch.device) -> torch.Tensor:
     if isinstance(value, torch.Tensor):

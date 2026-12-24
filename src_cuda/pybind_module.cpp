@@ -190,6 +190,7 @@ float* device_float_ptr(const py::object& tensor, const std::string& name) {
 
 PYBIND11_MODULE(_cuda, m) {
   m.doc() = "CUDA kernels for the cgfd2d curvilinear-grid elastic wave solver";
+  m.attr("ABI_VERSION") = kSimulationAbiVersion;
 
   m.def("build_medium",
         [](const py::object& inputs, const py::dict& params) {
@@ -200,7 +201,16 @@ PYBIND11_MODULE(_cuda, m) {
 
   py::class_<Simulation>(m, "Simulation")
       .def(py::init([](const py::object& inputs, const py::object& medium,
-                       const py::dict& params, const py::object& buffers_in) {
+                       const py::dict& params, const py::object& buffers_in,
+                       int abi_version) {
+             if (abi_version != kSimulationAbiVersion) {
+               throw std::runtime_error(
+                   "Simulation ABI version mismatch: Python abi_version=" +
+                   std::to_string(abi_version) + ", extension expects " +
+                   std::to_string(kSimulationAbiVersion) +
+                   "; rebuild the extension with "
+                   "`python3 setup.py build_ext --inplace`");
+             }
              if (buffers_in.is_none()) {
                throw std::runtime_error(
                    "device_buffers is required; allocate them in Python");
@@ -219,6 +229,7 @@ PYBIND11_MODULE(_cuda, m) {
            }),
            py::arg("inputs"), py::arg("medium"), py::arg("params"),
            py::arg("device_buffers"),
+           py::arg("abi_version") = kSimulationAbiVersion,
            py::keep_alive<1, 2>(), py::keep_alive<1, 3>(),
            py::keep_alive<1, 5>())
       .def("metadata",

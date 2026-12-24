@@ -13,6 +13,8 @@
 
 namespace cgfd2d {
 
+constexpr int kSimulationAbiVersion = 2;
+
 struct ReceiverInfo {
   std::string name;
   bool owned = false;

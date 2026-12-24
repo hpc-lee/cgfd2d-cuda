@@ -19,7 +19,7 @@ from ..io.station import parse_station_file
 from ..parallel import ParallelContext, local_boundary_dict
 from ..boundary import prepare_boundary
 from .contract import validate_metadata
-from .device import allocate_device_buffers
+from .device import ABI_VERSION, allocate_device_buffers
 from .distributed import (
     HaloExchange,
     complete_parallel_metadata,
@@ -372,7 +372,17 @@ def _run_simulation(cfg: SimulationConfig, verbose: int,
     log_info("start solver ...", verbose)
     md.rho_to_slow()
     device_buffers = allocate_device_buffers(inputs, md, params)
-    sim = _core.Simulation(inputs, md, params, device_buffers)
+    core_abi = getattr(_core, "ABI_VERSION", None)
+    if core_abi != ABI_VERSION:
+        raise RuntimeError(
+            "cgfd2d._cuda ABI mismatch (extension ABI " +
+            repr(core_abi) + ", Python ABI " + str(ABI_VERSION) +
+            "); rebuild the extension with "
+            "`python3 setup.py build_ext --inplace`"
+        )
+    sim = _core.Simulation(
+        inputs, md, params, device_buffers, ABI_VERSION
+    )
     meta = sim.metadata()
     levels = WaveLevels.from_buffers(
         device_buffers, boundary_data, boundary_params,
