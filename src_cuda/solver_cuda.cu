@@ -358,7 +358,6 @@ struct Simulation::Impl {
 
   std::vector<uintptr_t> ptrs_;
   int medium_kind_ = 0;
-  bool fused_rk_ = true;
   int top_free_ = 0;
   float* vecVx2Vz_d = nullptr;
   PmlLaunchDesc pml_base{};
@@ -474,7 +473,6 @@ struct Simulation::Impl {
     const int medium_kind_in = next_i();
     nt_total = next_i();
     chunk_steps = next_i();
-    fused_rk_ = next_i() != 0;
     src_total_number = next_i();
     src_max_nt = next_i();
     src_max_stage = next_i();
@@ -1748,9 +1746,6 @@ const Grid& Simulation::grid() const {
 }
 bool Simulation::halo_active() const {
   return impl_->gd_copy.mpi_size > 1;
-}
-bool Simulation::fused_rk() const {
-  return impl_->fused_rk_;
 }
 void Simulation::halo_begin() {
   impl_->halo_begin();

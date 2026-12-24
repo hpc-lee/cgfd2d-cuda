@@ -291,7 +291,7 @@ extension module `cgfd2d._cuda` exposes `build_medium`, `Medium.export`,
 `Medium.row_component`, `Medium.estimate_dtmax`,
 `Simulation(inputs, medium, params, device_buffers)` (device buffers are
 required and owned by Python), its stepping operators (`onestage`,
-`set_levels`, `sample_step`, `finish_chunk`), `metadata`, `fused_rk`, and the
+`set_levels`, `sample_step`, `finish_chunk`), `metadata`, and the
 C++ MPI halo methods (`halo_plan`, `halo_begin`, `halo_send`, `halo_finish`).
 Python reads wavefield level views directly from the `wave` tensor in the
 device buffer dictionary.

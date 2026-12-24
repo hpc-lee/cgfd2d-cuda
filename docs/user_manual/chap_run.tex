@@ -279,8 +279,7 @@ arithmetic:
   \item the FP16 path cuts wavefield/coefficient bytes moved and persistent
         memory footprint without changing the numerical formulation;
   \item the fused CUDA RK path removes separate intermediate combine passes
-        and reduces launches/traffic compared with the Python/PyTorch
-        control path;
+        and reduces launches/traffic;
   \item no Tensor Core, GEMM, or matrix-multiply kernels are used:
         finite-difference stencils are sparse neighbor operations and do not
         map to dense matrix multiplication.  The solver therefore runs on

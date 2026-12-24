@@ -6,7 +6,7 @@ from typing import Any, Dict
 
 import torch
 
-ABI_VERSION = 2
+ABI_VERSION = 3
 
 
 def _scalar_int(value: Any) -> int:
@@ -105,7 +105,6 @@ def simulation_setup(
         int(getattr(inputs, "neigh_z_low", -1)),
         int(getattr(inputs, "neigh_z_high", -1)),
         medium_kind, steps, chunk_steps,
-        1 if bool(params.get("fused_rk", True)) else 0,
         src_total, src_max_nt, src_max_stage, src_max_ext,
         src_force, src_moment, combine_count,
         1 if top_free else 0,

@@ -86,29 +86,17 @@ def run_rk_stage(sim, fd_tables, dt: float, it: int, istage: int,
         coef_a = f32(float(dt32) * float(fd_tables.rk_a[istage]))
     else:
         coef_a = 0.0
-    fused = bool(sim.fused_rk())
     lowmem = bool(sim.lowmem())
     if halo is not None:
         halo.begin()
-    if fused:
-        sim.onestage(it, istage, float(coef_a), float(coef_b), stage_kind)
+    sim.onestage(it, istage, float(coef_a), float(coef_b), stage_kind)
+    if stage_kind == STAGE_MIDDLE:
         if lowmem:
-            if stage_kind == STAGE_MIDDLE:
-                sim.lowmem_rk_combine_tmp(float(coef_a))
-            elif stage_kind == STAGE_FINAL:
-                levels.apply_ablexp()
+            sim.lowmem_rk_combine_tmp(float(coef_a))
         else:
-            if stage_kind == STAGE_MIDDLE:
-                levels.rk_combine_tmp(coef_a)
-            elif stage_kind == STAGE_FINAL:
-                levels.apply_ablexp()
-    else:
-        sim.onestage(it, istage)
-        if stage_kind in (STAGE_FIRST, STAGE_MIDDLE):
-            levels.rk_combine(coef_a, coef_b, stage_kind)
-        else:
-            levels.rk_combine(0.0, coef_b, STAGE_FINAL)
-            levels.apply_ablexp()
+            levels.rk_combine_tmp(coef_a)
+    elif stage_kind == STAGE_FINAL:
+        levels.apply_ablexp()
     if halo is not None:
         halo.send(stage_kind)
         halo.finish(stage_kind)
@@ -627,7 +615,6 @@ def _run_simulation(cfg: SimulationConfig, verbose: int,
         "dt": float(dt),
         "steps": int(steps),
         "t0": float(t0),
-        "fused_rk": os.environ.get("CGFD2D_FUSED_RK", "1") != "0",
         "lowmem_fp16": lowmem_fp16,
         "boundary": boundary_params,
         "boundary_data": boundary_data,

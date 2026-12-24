@@ -101,7 +101,6 @@ Environment variables:
 | `SMCODE` | `sm_86` | CUDA architecture passed to `nvcc` |
 | `CGFD2D_NVCC_EXTRA` | empty | Extra options appended to every `nvcc` command |
 | `CGFD2D_LOWMEM` | off | Set to `fp16` to store wavefield, metric, and active medium arrays in scaled FP16 (FP32 arithmetic and FP32 outputs) |
-| `CGFD2D_FUSED_RK` | `1` | Set to `0` to use the Python/PyTorch RK combine path instead of the fused CUDA RK path |
 
 ## Architecture
 
@@ -120,7 +119,7 @@ for CUDA.
 | Source/station localization, FD tables, source wavelets | Python (CPU torch/scalars) | `locate.py`, `source.py`, `fd.py`, `io/` | JSON/`.md2grd`/`.md2lay` parsing and setup |
 | Time-step / RK-stage / chunk orchestration | Python | `cgfd2d/solver/runner.py` | Calls operators per stage and step, manages output chunks |
 | CUDA operators: inner stencil, boundaries/PML, source injection, fused RK combine, sampling/snapshots | CUDA/C++ | `src_cuda/cuda/*.cu`, `src_cuda/solver_cuda.cu` | Per-stage and per-step hot path |
-| PyTorch-side RK combine/ABLEXP/level rotation (control path) | Python (PyTorch) | `cgfd2d/solver/state.py` (`WaveLevels`) | Used when `CGFD2D_FUSED_RK=0`; also holds level views |
+| PyTorch-side level views and middle-stage/ABLEXP support | Python (PyTorch) | `cgfd2d/solver/state.py` (`WaveLevels`) | Holds level views; non-low-memory middle-stage combine and ABLEXP damping |
 | Buffer allocation and interface setup | Python (PyTorch CUDA tensors) | `cgfd2d/solver/allocation.py`, `solver/interface.py`, `solver/device.py` | Allocates persistent buffers and packs flat `vi`/`vf`/pointer vectors; `device.py` re-exports the compatibility facade |
 | MPI halo pack/unpack | CUDA | `src_cuda/cuda/halo_exchange.cu` | Packs/unpacks ghost slabs between persistent buffers and CUDA-aware MPI buffers |
 | MPI halo transport and simulation driver | C++/CUDA-aware MPI | `src_cuda/solver_cuda.cu` | Non-blocking halos, RK dispatch, sampling and chunk assembly |
@@ -131,7 +130,7 @@ the `Simulation` object.  `solver/interface.py:simulation_setup()` flattens
 grid/boundary/source/output metadata and device tensor addresses into flat
 integer, double, address, and name vectors; the C++ extension receives only
 those vectors and launches kernels with raw tensor pointers.  The extension
-and Python exchange an ABI version (`ABI_VERSION = 2`) checked at
+and Python exchange an ABI version (`ABI_VERSION = 3`) checked at
 construction time.
 
 The `Simulation` extension object exposes:

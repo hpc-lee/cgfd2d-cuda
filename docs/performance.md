@@ -178,7 +178,7 @@ kernels would race with stencil reads of the old state.  Therefore:
 
 All fused writes use the same arithmetic order as the PyTorch operations and
 remain bitwise identical to step 3.  The original PyTorch RK path remains
-available as a control with `CGFD2D_FUSED_RK=0`.
+kept as the Python/PyTorch control path during this study; the control path has since been removed.
 
 ### Validation and timing
 
@@ -239,7 +239,7 @@ reduction.
 
 The 5000 x 3000 elastic-isotropic inner kernel was profiled with NCU before
 and after each single-factor experiment.  The RHS-only measurement uses the
-PyTorch RK control (`CGFD2D_FUSED_RK=0`) so the kernel traffic can be
+PyTorch RK control path so the kernel traffic can be
 compared directly with the 1.02 GB lower bound from the analysis.
 
 | Factor | Status | Kernel time | DRAM bytes | Registers |
@@ -412,8 +412,8 @@ Validation for the interface cleanup:
   references: `b01`, `b02`, `p2_acoustic`, `p2_vti`, `p2_aniso`, the
   multi-frame snapshot case (velocity + stress + strain), and the 1001-step
   5000 x 3000 case.
-- `CGFD2D_FUSED_RK=0` (torch RK control) on `b01` is bitwise identical to the
-  default fused path.
+- The former torch RK control path on `b01` was bitwise identical to the
+  default fused path before its removal.
 - Multi-GPU halo validation: two physical GPUs (`CUDA_VISIBLE_DEVICES=0,3`,
   two MPI ranks) were run with process grids `[2,1]` (x halos) and `[1,2]`
   (z halos) on a 61 x 41 elastic-isotropic case with PML sides, free top,

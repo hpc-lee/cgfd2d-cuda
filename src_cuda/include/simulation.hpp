@@ -13,7 +13,7 @@
 
 namespace cgfd2d {
 
-constexpr int kSimulationAbiVersion = 2;
+constexpr int kSimulationAbiVersion = 3;
 
 struct ReceiverInfo {
   std::string name;
@@ -104,7 +104,6 @@ class Simulation {
   const std::vector<std::vector<LocalLineSample>>& local_line_samples() const;
   const std::vector<LocalSnapBlock>& local_snap_blocks() const;
   bool halo_active() const;
-  bool fused_rk() const;
 
   void halo_begin();
   void halo_send(int stage_kind);

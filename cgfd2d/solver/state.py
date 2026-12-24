@@ -92,24 +92,6 @@ class WaveLevels:
             aux=aux,
         )
 
-    def _aux_combine(self, coef_a: float, coef_b: float,
-                     stage_kind: int) -> None:
-        if self.aux is None:
-            return
-        if stage_kind == 0:
-            torch.add(self.aux_pre, self.aux_rhs, alpha=float(coef_a),
-                      out=self.aux_tmp)
-            torch.add(self.aux_pre, self.aux_rhs, alpha=float(coef_b),
-                      out=self.aux_end)
-        elif stage_kind == 1:
-            torch.add(self.aux_pre, self.aux_rhs, alpha=float(coef_a),
-                      out=self.aux_tmp)
-            torch.add(self.aux_end, self.aux_rhs, alpha=float(coef_b),
-                      out=self.aux_end)
-        elif stage_kind == 2:
-            torch.add(self.aux_end, self.aux_rhs, alpha=float(coef_b),
-                      out=self.aux_end)
-
     def _lowmem_component_chunks(self):
         comp_size = self.nz * self.nx
         for c in range(self.ncmp):

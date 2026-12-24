@@ -275,7 +275,6 @@ PYBIND11_MODULE(_cuda, m) {
            [](const Simulation& s) {
              return simulation_metadata_to_dict(s);
            })
-      .def("fused_rk", &Simulation::fused_rk)
       .def("halo_plan",
            [](const Simulation& s) {
              const Grid& g = s.grid();
