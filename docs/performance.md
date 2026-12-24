@@ -120,3 +120,38 @@ The four representative medium cases (elastic-isotropic acoustic VTI and
 anisotropic) and the large case all remained bitwise identical to the
 baseline; the step 2 solve-time difference is within run-to-run measurement
 variation of the memory-bound RK combination.
+
+## Step 3: shared boundary kernels and merged PML launch
+
+The boundary, free-surface, source, and CFS-PML kernels are now shared by
+all four media through compile-time constitutive policies. The four PML
+faces are launched in a single kernel with face descriptors passed in kernel
+parameter memory; overlapping PML corners are evaluated in the original
+x-then-z order by a single owning thread. Free-surface and source work share
+one post-inner boundary kernel, and medium values are loaded before the
+derivative stencils to preserve the original floating-point evaluation order.
+
+### Code size
+
+| Source group | Step 2 | Step 3 |
+|---|---:|---:|
+| Per-media `.cu` files | 2,360 lines | 630 lines |
+| Per-media `.h` files | 465 lines | 181 lines |
+| Shared elastic `.cu/.h` + boundary `.cu/.cuh/.cuh` | 252 lines | 830 lines |
+| Total | 3,301 lines | 1,641 lines |
+
+The combined boundary source is `src_cuda/cuda/sv_curv_col_boundary_gpu.cu`
+(814 lines) and its header (16 lines); the duplicated per-media boundary
+kernels (about 1,500 lines) were removed. The acoustic pre-inner traction
+image kernel remains separate because it must update pressure ghost cells
+before the inner solve.
+
+### Validation and timing
+
+- Unit tests: 97 passed, 1 MPI-corner skipped.
+- Bitwise comparison against step 2: `b01_cart_cfspml_analytic_code`,
+  `b02_cart_ablexp_analytic_code`, `p2_acoustic_code_loc_ablexp_analytic`,
+  `p2_vti_code_loc_cfspml_analytic`, and
+  `p2_aniso_code_loc_cfspml_analytic` all have zero differing values.
+- `b01` solve time improved from 0.839 s (step 2) to 0.751 s (step 3).
+- `b02` solve time is 0.710 s.
