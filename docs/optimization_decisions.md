@@ -50,7 +50,7 @@ H800 single-GPU baseline: 5000 x 3000 curvilinear elastic-isotropic grid,
 | Parallel nvcc build | Keep | `setup.py` compiles the CUDA sources with a ThreadPoolExecutor and appends `CGFD2D_NVCC_EXTRA` options to nvcc. |
 | CUDA error checking | Keep | All solver CUDA memory transfers, stream/event calls, device selection, and kernel launches are covered by `CUDACHECK`. |
 | Sampling batch transfer | Keep as implemented | Each chunk accumulates on device without per-step host synchronization; `finish_chunk` copies back once and unpacks on the host.  No redesign is required. |
-| Multi-GPU execution | Keep C++ MPI halo | H800 dual-GPU parallel efficiency is 92.1%; the repository's physical multi-GPU regression remains pending while GPUs 0-2 are occupied by other jobs. |
+| Multi-GPU execution | Keep C++ MPI halo | H800 dual-GPU parallel efficiency is 92.1%; two-rank physical multi-GPU runs on this repository (`[2,1]` and `[1,2]` process grids) are bitwise identical to serial, including stations, receiver lines, and multi-frame snapshots. |
 
 ## ADR-1: One curvilinear governing equation
 

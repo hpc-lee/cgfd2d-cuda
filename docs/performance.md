@@ -418,8 +418,11 @@ Validation for the interface cleanup:
   5000 x 3000 case.
 - `CGFD2D_FUSED_RK=0` (torch RK control) on `b01` is bitwise identical to the
   default fused path.
-- Multi-GPU physical test remains pending while GPUs 0-2 are occupied by
-  other jobs; only GPU 3 is idle on this machine.
+- Multi-GPU halo validation: two physical GPUs (`CUDA_VISIBLE_DEVICES=0,3`,
+  two MPI ranks) were run with process grids `[2,1]` (x halos) and `[1,2]`
+  (z halos) on a 61 x 41 elastic-isotropic case with PML sides, free top,
+  stations, receiver lines, and a multi-frame velocity/stress/strain
+  snapshot.  Both MPI outputs are bitwise identical to the serial output.
 
 
 ## ADR-2: unified curvilinear kernel for Cartesian grids
@@ -507,3 +510,17 @@ The best candidate was step 33 at 1.938880 ms (1.015x vs seed).
 No candidate was committed: all 40 steps produced slower or
 within-noise kernels relative to V0, and the seed kernel remains in
 `src_cuda`.
+
+
+## Final validation summary
+
+- Unit tests: 97 passed, 1 MPI-corner test skipped (serial run).
+- All 96 runnable Cartesian benchmark configurations remain bitwise
+  identical to the pre-ADR-2 outputs after the final changes, including the
+  5001-step `large_cart_5000x3000` case.
+- Two-rank physical multi-GPU tests (`[2,1]` and `[1,2]` process grids) are
+  bitwise identical to serial.
+- The RK stage-kind kernel template experiment was reverted (measured 3.622 s
+  vs 3.614 s on the 201-step large case, below the 2% adoption threshold).
+- The kernel-agent 40-step run produced no candidate at the 1.05x commit
+  gate; the seed kernel remains in `src_cuda`.
