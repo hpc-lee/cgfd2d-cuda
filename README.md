@@ -305,7 +305,7 @@ measurements (`CUDA_VISIBLE_DEVICES=3`):
 | Large 5001-step solve | 90.067 s (18.01 ms/step, 6.00 ms/RK stage); peak host RSS 1458 MiB |
 | `b01` (801 steps) solve | 0.724 s |
 | `b02` (801 steps) solve | 0.662 s |
-| Output agreement | all 96 runnable Cartesian benchmark cases bitwise identical to the reference; unit tests 97 passed, 1 MPI-corner skipped |
+| Output agreement | all 96 runnable Cartesian benchmark cases bitwise identical to the reference; unit tests 101 passed, 1 MPI-corner skipped |
 
 The large-case output was also compared numerically against the standalone
 C++ program's output with the same FP32 criteria as the 102-case benchmark:
@@ -344,7 +344,7 @@ Run the unit tests serially:
 MPLBACKEND=Agg python3 -m unittest discover -s tests -p 'test_*.py' -v
 ```
 
-The suite has 97 tests (1 skipped: the MPI corner test is enabled only with
+The suite has 101 tests (1 skipped: the MPI corner test is enabled only with
 `CGFD2D_RUN_MPI_TESTS=1`) covering configuration, grid/metric localization,
 CSR/stencil operators, the Python time loop, Python preprocessing, media
 evaluation, output contracts, and post-processing.
