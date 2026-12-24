@@ -687,18 +687,18 @@ Paired 5000 x 3000, 201-step measurement (no snapshot staging):
 | FP32 | 1644.6 MiB | 3.35 s | 3.58 s | 6.92 s |
 | FP16 low-memory | 836.2 MiB | 3.36 s | 2.07 s | 5.43 s |
 
-The peak is reduced by 49.2%.  On the full 5000 x 3000, 5001-step case with
-its velocity snapshot staging:
+The peak is reduced by 49.2%.  On the full 5000 x 3000, 5001-step allocation layout with
+velocity snapshot staging:
 
-| Mode | Pre-scan peak | Formal peak | Preprocess | Solve | Total |
-|---|---:|---:|---:|---:|---:|
-| FP32 | n/a | 1759.0 MiB | 3.55 s | 89.05 s (17.81 ms/step) | 92.60 s |
-| FP16 low-memory | n/a | 950.6 MiB | 3.36 s | 2.07 s / 201 steps | 5.43 s / 201 steps |
+| Mode | Formal peak |
+|---|---:|
+| FP32 | 1759.0 MiB |
+| FP16 low-memory | 950.6 MiB |
 
-The overall process peak `max(836.2, 950.6) = 950.6 MiB` is reduced by 46.0%
-relative to the 1759.0 MiB FP32 peak.  Low-memory solve time is 1.73x faster
-on the full case (1.71x on the 201-step case); the extra preprocess time is
-the low-memory pre-scan and coefficient quantization.
+The FP16 process peak is reduced by 46.0% relative to the FP32 peak.  The
+2000-step large case in the table below gives the static-path timing
+comparison (FP32 solve 35.67 s vs FP16 solve 20.64 s; preprocess 3.61 s vs
+3.53 s).
 
 ### Static-scale validation (2000 steps, six cases)
 
