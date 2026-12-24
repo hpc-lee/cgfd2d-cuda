@@ -306,19 +306,28 @@ def _prepare_boundary_data(cfg: SimulationConfig, inputs, md, dt: float,
     return boundary_params, boundary_data
 
 
+_LOWMEM_CHECK_CHUNK_ELEMS = 1 << 24
+
+
+def _all_finite_chunked(tensor) -> bool:
+    flat = tensor.reshape(-1)
+    n = int(flat.numel())
+    for start in range(0, n, _LOWMEM_CHECK_CHUNK_ELEMS):
+        end = min(n, start + _LOWMEM_CHECK_CHUNK_ELEMS)
+        if not bool(torch.isfinite(flat[start:end]).all().item()):
+            return False
+    return True
+
+
 def _check_lowmem_finite(levels: WaveLevels, completed_steps: int) -> None:
     active = levels.pre
-    if int(active.numel()) > 0 and not bool(
-        torch.isfinite(active).all().item()
-    ):
+    if int(active.numel()) > 0 and not _all_finite_chunked(active):
         raise RuntimeError(
             "CGFD2D_LOWMEM=fp16: non-finite value in active wavefield layer "
             f"at chunk end (completed steps={completed_steps})"
         )
     aux = getattr(levels, "aux_pre", None)
-    if aux is not None and int(aux.numel()) > 0 and not bool(
-        torch.isfinite(aux).all().item()
-    ):
+    if aux is not None and int(aux.numel()) > 0 and not _all_finite_chunked(aux):
         raise RuntimeError(
             "CGFD2D_LOWMEM=fp16: non-finite value in active PML auxiliary "
             f"layer at chunk end (completed steps={completed_steps})"
