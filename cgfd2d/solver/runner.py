@@ -306,7 +306,7 @@ def _prepare_boundary_data(cfg: SimulationConfig, inputs, md, dt: float,
     return boundary_params, boundary_data
 
 
-_LOWMEM_CHECK_CHUNK_ELEMS = 1 << 24
+_LOWMEM_CHECK_CHUNK_ELEMS = 1 << 20
 
 
 def _all_finite_chunked(tensor) -> bool:
