@@ -243,11 +243,8 @@ struct Simulation::Impl {
   float* w_end_d = nullptr;
   int source_combine_count = 0;
   int metric_cart = 0;
-  float cart_xix = 0.0f;
-  float cart_ztz = 0.0f;
   std::vector<int> sample_raw_index;
   int* sample_index_d = nullptr;
-  float* sample_raw_d = nullptr;
   size_t recv_slots = 0;
   size_t line_slots = 0;
   size_t total_slots = 0;
@@ -464,10 +461,9 @@ struct Simulation::Impl {
           "device sample buffer capacity is smaller than the sample count");
     }
     sample_index_d = dev.sample_index;
-    sample_raw_d = dev.sample_raw;
     if (!sample_raw_index.empty()) {
-      if (sample_index_d == nullptr || sample_raw_d == nullptr) {
-        throw std::runtime_error("device sample buffers are missing");
+      if (sample_index_d == nullptr) {
+        throw std::runtime_error("device sample buffer is missing");
       }
       CUDACHECK(cudaMemcpy(sample_index_d, sample_raw_index.data(),
                            sample_raw_index.size() * sizeof(int),
@@ -633,8 +629,6 @@ struct Simulation::Impl {
       cudaMemcpy(cart_host, dev.metric_cart, 3 * sizeof(float),
                  cudaMemcpyDeviceToHost);
       metric_cart = (cart_host[0] > 0.5f) ? 1 : 0;
-      cart_xix = cart_host[1];
-      cart_ztz = cart_host[2];
     }
 
     md_t md_host_struct;
@@ -1274,8 +1268,6 @@ struct Simulation::Impl {
     fd_ops.comb.cart_z_xi = dev.metric_cart_z_xi;
     fd_ops.comb.cart_z_zt = dev.metric_cart_z_zt;
     fd_ops.metric_cart = metric_cart;
-    fd_ops.cart_xix = cart_xix;
-    fd_ops.cart_ztz = cart_ztz;
     const int top_free = (bdry_d.is_sides_free[CONST_NDIM - 1][1] == 1) ? 1 : 0;
     fd_ops.comb.top_free = top_free;
     fd_ops.comb.vel_fs_min =
@@ -1342,22 +1334,6 @@ void Simulation::sample_step(int it) {
 
 const SimulationChunk& Simulation::finish_chunk() {
   return impl_->finish_chunk();
-}
-std::vector<float> Simulation::debug_wavefield(int level) const {
-  float* p = nullptr;
-  switch (level) {
-    case 0: p = impl_->w_pre_d; break;
-    case 1: p = impl_->w_tmp_d; break;
-    case 2: p = impl_->w_rhs_d; break;
-    case 3: p = impl_->w_end_d; break;
-    default: throw std::runtime_error("debug_wavefield invalid level");
-  }
-  std::vector<float> host(impl_->siz_ilevel);
-  if (!host.empty()) {
-    CUDACHECK(cudaMemcpy(host.data(), p, host.size() * sizeof(float),
-                         cudaMemcpyDeviceToHost));
-  }
-  return host;
 }
 
 int Simulation::steps() const { return impl_->nt_total; }

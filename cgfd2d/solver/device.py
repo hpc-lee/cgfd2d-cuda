@@ -152,9 +152,7 @@ def allocate_device_buffers(inputs, md, params: Dict[str, Any]) -> Dict[str, tor
     buffers["metric_cart_z_xi"] = _to_gpu(z_xi_1d, torch.float32, device)
     buffers["metric_cart_z_zt"] = _to_gpu(z_zt_1d, torch.float32, device)
 
-    # Medium components: convert rho to slowness once in the shared host
-    # container, then upload the full local grid including ghosts.
-    md.rho_to_slow()
+    # Medium components are already prepared by the solver setup stage.
     for name in md.component_names():
         buffers[f"medium_{name}"] = _to_gpu(
             md.raw_component(name), torch.float32, device
@@ -251,9 +249,6 @@ def allocate_device_buffers(inputs, md, params: Dict[str, Any]) -> Dict[str, tor
     cap = (nsta * 4 + nline) * ncmp
     buffers["sample_index"] = torch.empty(
         (cap,), dtype=torch.int32, device=device
-    )
-    buffers["sample_raw"] = torch.empty(
-        (cap,), dtype=torch.float32, device=device
     )
 
     # Point mask used by fused RK: bit 0 = source, bit 1 = PML.

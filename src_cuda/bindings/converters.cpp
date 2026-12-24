@@ -381,11 +381,9 @@ DeviceBuffers parse_device_buffers(const py::dict& d, const Grid& g,
 
   {
     DeviceTensorInfo idx = device_tensor_info(d, "sample_index", "int32");
-    DeviceTensorInfo raw = device_tensor_info(d, "sample_raw", "float32");
-    const int64_t cap = std::min(idx.numel, raw.numel);
+    const int64_t cap = idx.numel;
     b.sample_capacity = static_cast<size_t>(cap);
     b.sample_index = cap > 0 ? reinterpret_cast<int*>(idx.addr) : nullptr;
-    b.sample_raw = cap > 0 ? reinterpret_cast<float*>(raw.addr) : nullptr;
   }
   return b;
 }

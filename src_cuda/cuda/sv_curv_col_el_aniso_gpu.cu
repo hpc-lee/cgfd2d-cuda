@@ -69,8 +69,7 @@ sv_curv_col_el_aniso_onestage(
                      xi_x, xi_z, zt_x, zt_z,
                      c11, c13, c15, c33, c35, c55, slw3d,
                      ni1, ni, nk1, nk, siz_iz,
-                     fd_ops.comb, gd_d.siz_icmp,
-                     fd_ops.cart_xix, fd_ops.cart_ztz);
+                     fd_ops.comb, gd_d.siz_icmp);
   } else {
     LAUNCH_INNER_DRP(sv_curv_col_el_aniso_rhs_inner_kernel, grid, block, dir,
                      Vx, Vz, Txx, Tzz, Txz,
@@ -78,8 +77,7 @@ sv_curv_col_el_aniso_onestage(
                      xi_x, xi_z, zt_x, zt_z,
                      c11, c13, c15, c33, c35, c55, slw3d,
                      ni1, ni, nk1, nk, siz_iz,
-                     fd_ops.comb, gd_d.siz_icmp,
-                     fd_ops.cart_xix, fd_ops.cart_ztz);
+                     fd_ops.comb, gd_d.siz_icmp);
   }
 
   sv_curv_col_boundary_post_inner(
@@ -117,8 +115,7 @@ sv_curv_col_el_aniso_rhs_inner_kernel(
                 const float * __restrict__ c55d,
                 const float * __restrict__ slw3d,
                 int ni1, int ni, int nk1, int nk, size_t siz_iz,
-                rk_combine_t comb, size_t siz_icmp,
-                float cart_xix, float cart_ztz)
+                rk_combine_t comb, size_t siz_icmp)
 {
   constexpr int TILE_X = INNER_BLOCK_X * INNER_PTS;
   const int x0 = blockIdx.x * TILE_X;

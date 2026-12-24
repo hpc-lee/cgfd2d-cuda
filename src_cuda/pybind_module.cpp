@@ -11,6 +11,13 @@
 using namespace cgfd2d;
 using namespace cgfd2d::bindings;
 
+namespace {
+std::unordered_map<const Simulation*, py::object>& debug_wave_views() {
+  static auto* views = new std::unordered_map<const Simulation*, py::object>();
+  return *views;
+}
+}
+
 PYBIND11_MODULE(_cuda, m) {
   m.doc() = "CUDA kernels for the cgfd2d curvilinear-grid elastic wave solver";
 
@@ -30,7 +37,6 @@ PYBIND11_MODULE(_cuda, m) {
              SimulationParams p = parse_params(params);
              p.fd = parse_fd_scheme(py::getattr(inputs, "fd"));
              const int medium_kind = py::getattr(medium, "kind").cast<int>();
-             medium.attr("rho_to_slow")();
              if (buffers_in.is_none()) {
                throw std::runtime_error(
                    "device_buffers is required; allocate them in Python");
@@ -38,7 +44,10 @@ PYBIND11_MODULE(_cuda, m) {
              py::dict buffers = buffers_in.cast<py::dict>();
              DeviceBuffers dev =
                  parse_device_buffers(buffers, g, medium_kind, src, p);
-             return std::make_unique<Simulation>(g, medium_kind, src, p, dev);
+             auto sim = std::make_unique<Simulation>(
+                 g, medium_kind, src, p, dev);
+             debug_wave_views()[sim.get()] = buffers["wave"];
+             return sim;
            }),
            py::arg("inputs"), py::arg("medium"), py::arg("params"),
            py::arg("device_buffers"),
@@ -87,10 +96,19 @@ PYBIND11_MODULE(_cuda, m) {
              return simulation_chunk_to_dict(s, chunk);
            })
       .def("_debug_wavefield",
-           [](const Simulation& s, int level) {
-             std::vector<float> v = s.debug_wavefield(level);
-             return vec_to_tensor(
-                 v, {static_cast<py::ssize_t>(v.size())});
+           [](const Simulation& s, int level) -> py::object {
+             auto it = debug_wave_views().find(&s);
+             if (it == debug_wave_views().end()) {
+               throw std::runtime_error("missing debug wave view");
+             }
+             if (level < 0 || level >= 4) {
+               throw std::runtime_error("debug_wavefield invalid level");
+             }
+             const int64_t comp_elems = static_cast<int64_t>(
+                 s.grid().siz_icmp) * s.ncmp();
+             py::object row = it->second[py::int_(level)];
+             return row.attr("narrow")(
+                 py::int_(0), py::int_(0), py::int_(comp_elems));
            },
            py::arg("level") = 0);
 }

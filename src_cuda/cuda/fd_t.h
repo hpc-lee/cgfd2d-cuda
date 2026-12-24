@@ -70,8 +70,6 @@ typedef struct
 
   rk_combine_t comb;
   int metric_cart;
-  float cart_xix;
-  float cart_ztz;
 } fd_stage_ops_t;
 
 #endif

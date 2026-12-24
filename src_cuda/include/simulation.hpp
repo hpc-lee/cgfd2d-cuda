@@ -131,7 +131,6 @@ struct DeviceBuffers {
   float* halo_recv_z = nullptr;
 
   int* sample_index = nullptr;
-  float* sample_raw = nullptr;
   size_t sample_capacity = 0;
 
   unsigned char* source_mask = nullptr;
@@ -171,7 +170,6 @@ class Simulation {
   void set_levels(float* pre, float* tmp, float* rhs, float* end);
   void sample_step(int it);
   const SimulationChunk& finish_chunk();
-  std::vector<float> debug_wavefield(int level) const;
 
  private:
   struct Impl;

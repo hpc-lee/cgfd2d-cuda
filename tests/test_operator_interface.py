@@ -98,6 +98,7 @@ def _make_simulation(steps=2, chunk_steps=2, outputs=False,
         "stations": stations, "lines": lines, "snapshots": snapshots,
         "chunk_steps": chunk_steps,
     }
+    md.rho_to_slow()
     buffers = allocate_device_buffers(inputs, md, params)
     sim = _core.Simulation(inputs, md, params, buffers)
     levels = WaveLevels.from_buffers(

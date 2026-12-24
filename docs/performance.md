@@ -301,3 +301,15 @@ scatter, and host lambda/mu copies for strain were removed.
 |---|---:|---:|---:|
 | `b01` (801 steps) | 0.738 s | 0.701 s | -5.0% |
 | `b02` (801 steps) | 0.706 s | 0.632 s | -10.4% |
+
+## Step 5: interface cleanup
+
+Medium conversion to slowness now happens once in the preparation stage of the
+run before device allocation; `allocate_device_buffers` and the extension
+constructor no longer modify the host medium.  `debug_wavefield` returns a
+PyTorch view of the stored wavefield level instead of copying the layer into a
+host vector.  Unused sampling staging buffers and unused Cartesian metric
+scalar kernel arguments were removed.
+
+Validation: 97 unit tests passed (1 MPI-corner skipped); `b01` output remains
+bitwise identical to the reference.

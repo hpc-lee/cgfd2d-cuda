@@ -369,6 +369,7 @@ def _run_simulation(cfg: SimulationConfig, verbose: int,
         verbose,
     )
     log_info("start solver ...", verbose)
+    md.rho_to_slow()
     device_buffers = allocate_device_buffers(inputs, md, params)
     sim = _core.Simulation(inputs, md, params, device_buffers)
     meta = sim.metadata()
