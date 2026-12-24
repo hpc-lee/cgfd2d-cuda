@@ -450,3 +450,60 @@ Performance re-measurement (known cost of removing the specialization):
 | `large_cart_5000x3000` (5001 steps) | Solve / step | 17.03 ms | 18.01 ms | +0.98 ms |
 | `large_cart_5000x3000` (5001 steps) | Solve / RK stage | 5.68 ms | 6.00 ms | +0.32 ms |
 | `large_cart_5000x3000` (5001 steps) | Peak host RSS | 1452 MiB | 1458 MiB | +6 MiB |
+
+## Kernel-agent 40-step optimization log
+
+The elastic-isotropic inner kernel operator was optimized for 40
+iterations on one A40 (`CUDA_VISIBLE_DEVICES=3`, fixed 5000 x 3000
+shape).  The seed version V0 measured **1.968128 ms** end-to-end and was
+the only committed version (`commit gate = 1.05x`); no candidate
+reached the gate, so the existing kernel is retained and not replaced.
+The best candidate was step 33 at 1.938880 ms (1.015x vs seed).
+
+| Step | Diagnosis | Technique | Candidate e2e (ms) | Speedup vs seed | Conclusion |
+|---:|---|---|---:|---:|---|
+| 0 | seed | - | 1.968128 | 1.000x | committed seed V0 |
+| 1 | memory_bandwidth_saturated | vectorized_memory_access | 2.041840 | 0.964x | passed numerics; below 1.05x gate; not committed |
+| 2 | memory_bandwidth_saturated | vectorized_memory_access | 2.002432 | 0.983x | passed numerics; below 1.05x gate; not committed |
+| 3 | memory_bandwidth_saturated | vectorized_memory_access | 1.996160 | 0.986x | passed numerics; below 1.05x gate; not committed |
+| 4 | memory_bandwidth_saturated | vectorized_memory_access | 1.949120 | 1.010x | passed numerics; below 1.05x gate; not committed |
+| 5 | high_level_inefficiency | dead_work_elimination | 2.017280 | 0.976x | passed numerics; below 1.05x gate; not committed |
+| 6 | high_level_inefficiency | dead_work_elimination | 2.351248 | 0.837x | passed numerics; below 1.05x gate; not committed |
+| 7 | high_level_inefficiency | algorithmic_changes | 2.070016 | 0.951x | passed numerics; below 1.05x gate; not committed |
+| 8 | high_level_inefficiency | dead_work_elimination | 2.175472 | 0.905x | passed numerics; below 1.05x gate; not committed |
+| 9 | memory_latency_bound | shared_memory_blocking | 2.465792 | 0.798x | passed numerics; below 1.05x gate; not committed |
+| 10 | memory_latency_bound | latency_hiding_upgrade_path | 2.084960 | 0.944x | passed numerics; below 1.05x gate; not committed |
+| 11 | memory_latency_bound | latency_hiding_upgrade_path | 2.172416 | 0.906x | passed numerics; below 1.05x gate; not committed |
+| 12 | memory_latency_bound | shared_memory_blocking | 2.101760 | 0.936x | passed numerics; below 1.05x gate; not committed |
+| 13 | lsu_wavefront_bound | vectorized_memory_access | 2.108544 | 0.933x | passed numerics; below 1.05x gate; not committed |
+| 14 | lsu_wavefront_bound | vectorized_memory_access | 1.954704 | 1.007x | passed numerics; below 1.05x gate; not committed |
+| 15 | lsu_wavefront_bound | memory_coalescing_optimization | 2.001408 | 0.983x | passed numerics; below 1.05x gate; not committed |
+| 16 | lsu_wavefront_bound | vectorized_memory_access | 1.986048 | 0.991x | passed numerics; below 1.05x gate; not committed |
+| 17 | memory_bank_conflicts | bank_conflict_padding | 1.961472 | 1.003x | passed numerics; below 1.05x gate; not committed (2 attempts; initial attempt failed validation) |
+| 18 | memory_bank_conflicts | shared_memory_tiled_swizzle | 2.082352 | 0.945x | passed numerics; below 1.05x gate; not committed |
+| 19 | memory_bank_conflicts | bank_conflict_padding | 2.114608 | 0.931x | passed numerics; below 1.05x gate; not committed |
+| 20 | memory_bank_conflicts | bank_conflict_padding | 2.023424 | 0.973x | passed numerics; below 1.05x gate; not committed |
+| 21 | cache_inefficient | cache_blocking_algorithms | 2.159616 | 0.911x | passed numerics; below 1.05x gate; not committed |
+| 22 | cache_inefficient | cache_blocking_algorithms | 2.033648 | 0.968x | passed numerics; below 1.05x gate; not committed |
+| 23 | cache_inefficient | cache_blocking_algorithms | 2.078720 | 0.947x | passed numerics; below 1.05x gate; not committed |
+| 24 | cache_inefficient | cache_blocking_algorithms | 2.244608 | 0.877x | passed numerics; below 1.05x gate; not committed |
+| 25 | compute_throughput_saturated | tensor_core_utilization | 2.720256 | 0.724x | passed numerics; below 1.05x gate; not committed (2 attempts; initial attempt failed validation) |
+| 26 | compute_throughput_saturated | ampere_3xtf32_gemm | 2.542496 | 0.774x | passed numerics; below 1.05x gate; not committed |
+| 27 | compute_throughput_saturated | tensor_core_utilization | 2.556928 | 0.770x | passed numerics; below 1.05x gate; not committed (2 attempts; initial attempt failed validation) |
+| 28 | compute_throughput_saturated | tensor_core_utilization | 2.738048 | 0.719x | passed numerics; below 1.05x gate; not committed (2 attempts; initial attempt failed validation) |
+| 29 | instruction_mix_suboptimal | instruction_scheduling_optimization | 1.967104 | 1.001x | passed numerics; below 1.05x gate; not committed |
+| 30 | instruction_mix_suboptimal | instruction_scheduling_optimization | 3.024352 | 0.651x | passed numerics; below 1.05x gate; not committed |
+| 31 | instruction_mix_suboptimal | instruction_scheduling_optimization | 1.984480 | 0.992x | passed numerics; below 1.05x gate; not committed |
+| 32 | instruction_mix_suboptimal | instruction_scheduling_optimization | 2.060288 | 0.955x | passed numerics; below 1.05x gate; not committed |
+| 33 | instruction_cache_bound | instruction_footprint_trim | 1.938880 | 1.015x | passed numerics; below 1.05x gate; not committed |
+| 34 | instruction_cache_bound | instruction_footprint_trim | 2.009088 | 0.980x | passed numerics; below 1.05x gate; not committed |
+| 35 | instruction_cache_bound | loop_fusion_optimization | 3.333632 | 0.590x | passed numerics; below 1.05x gate; not committed |
+| 36 | instruction_cache_bound | instruction_footprint_trim | 2.108928 | 0.933x | passed numerics; below 1.05x gate; not committed |
+| 37 | thread_divergence_high | predicated_execution | 1.977232 | 0.995x | passed numerics; below 1.05x gate; not committed |
+| 38 | thread_divergence_high | divergence_instruction_balance | 1.960960 | 1.004x | passed numerics; below 1.05x gate; not committed |
+| 39 | thread_divergence_high | predicated_execution | 1.971056 | 0.999x | passed numerics; below 1.05x gate; not committed |
+| 40 | thread_divergence_high | divergence_instruction_balance | 2.004928 | 0.982x | passed numerics; below 1.05x gate; not committed |
+
+No candidate was committed: all 40 steps produced slower or
+within-noise kernels relative to V0, and the seed kernel remains in
+`src_cuda`.
