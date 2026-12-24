@@ -610,20 +610,16 @@ A limitation of this scheme is that a full-grid FP32 pre-scan is infeasible in
 must either use a smaller calibration grid or a tiled/streamed pre-scan rather
 than the full-grid FP32 buffers used in 2D.
 
-Paired 5000 x 3000, 201-step measurement (no snapshot staging, same GPU
-conditions):
+Paired 5000 x 3000, 201-step memory measurement (no snapshot staging):
 
-| Mode | Peak torch allocated | Solve time |
-|---|---:|---:|
-| FP32 | 1644.6 MiB | 6.03 s |
-| FP16 low-memory | 836.2 MiB | 3.53 s |
+| Mode | Peak torch allocated |
+|---|---:|
+| FP32 | 1644.6 MiB |
+| FP16 low-memory | 836.2 MiB |
 
 The persistent-state peak is reduced by 49.2% (about half).  On the full
 5000 x 3000, 5001-step case with its velocity snapshot staging:
 FP16 low-memory peak torch allocated is 950.6 MiB, versus the recorded
 1976 MiB baseline process GPU memory (the extra ~114 MiB is the FP32
-snapshot staging buffer).  Full-case solve time measured in this session was
-86.50 s (17.30 ms/step); GPU 3 was shared with another user's job during the
-measurement, so the same-load paired 201-step comparison above (1.71x faster
-for FP16) is the more reliable timing comparison; the uncontended FP32
-reference solve time remains 90.067 s (18.01 ms/step).
+snapshot staging buffer).  The uncontended FP32 reference solve time for the
+full case is 90.067 s (18.01 ms/step).
