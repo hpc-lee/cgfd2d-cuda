@@ -60,7 +60,8 @@ sv_curv_col_el_vti_onestage(
                    hVx, hVz, hTxx, hTzz, hTxz,
                    xi_x, xi_z, zt_x, zt_z,
                    c11, c13, c33, c55, slw3d,
-                   ni1, ni, nk1, nk, siz_iz);
+                   ni1, ni, nk1, nk, siz_iz,
+                   fd_ops.comb, gd_d.siz_icmp);
 
   sv_curv_col_boundary_post_inner(
       CONST_MEDIUM_ELASTIC_VTI, w_cur_d, w_rhs_d, wav_d, fd_ops, gd_d,
@@ -94,7 +95,8 @@ sv_curv_col_el_vti_rhs_inner_kernel(
                 const float * __restrict__ c33d,
                 const float * __restrict__ c55d,
                 const float * __restrict__ slw3d,
-                int ni1, int ni, int nk1, int nk, size_t siz_iz)
+                int ni1, int ni, int nk1, int nk, size_t siz_iz,
+                rk_combine_t comb, size_t siz_icmp)
 {
   constexpr int TILE_X = INNER_BLOCK_X * INNER_PTS;
   const int x0 = blockIdx.x * TILE_X;
@@ -145,20 +147,27 @@ sv_curv_col_el_vti_rhs_inner_kernel(
       const float c55 = c55d[iptr];
 
       // moment equation
-      hVx[iptr] = slw*( xix*DxTxx + xiz*DxTxz
+      const float outVx = slw*( xix*DxTxx + xiz*DxTxz
                        +ztx*DzTxx + ztz*DzTxz );
-      hVz[iptr] = slw*( xix*DxTxz + xiz*DxTzz
+      hVx[iptr] = outVx;
+      const float outVz = slw*( xix*DxTxz + xiz*DxTzz
                        +ztx*DzTxz + ztz*DzTzz );
+      hVz[iptr] = outVz;
 
       // Hooke's equatoin
-      hTxx[iptr] = (c11*xix) * DxVx + (c13*xiz) * DxVz
+      const float outTxx = (c11*xix) * DxVx + (c13*xiz) * DxVz
                  + (c11*ztx) * DzVx + (c13*ztz) * DzVz;
+      hTxx[iptr] = outTxx;
 
-      hTzz[iptr] = (c13*xix) * DxVx + (c33*xiz) * DxVz
+      const float outTzz = (c13*xix) * DxVx + (c33*xiz) * DxVz
                  + (c13*ztx) * DzVx + (c33*ztz) * DzVz;
+      hTzz[iptr] = outTzz;
 
-      hTxz[iptr] = (c55*xiz) * DxVx + (c55*xix) * DxVz
+      const float outTxz = (c55*xiz) * DxVx + (c55*xix) * DxVz
                  + (c55*ztz) * DzVx + (c55*ztx) * DzVz;
+      hTxz[iptr] = outTxz;
+      rk_combine_five(comb, siz_icmp, iptr, iz + nk1, outVx, outVz,
+                      outTxx, outTzz, outTxz);
     }
   }
 }

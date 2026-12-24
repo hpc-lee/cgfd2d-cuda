@@ -117,6 +117,7 @@ struct Simulation::Impl {
   float* w_tmp_d = nullptr;
   float* w_rhs_d = nullptr;
   float* w_end_d = nullptr;
+  int source_combine_count = 0;
   std::vector<float> w_end_host;
   std::vector<int> sample_raw_index;
   std::vector<float> sample_raw_host;
@@ -482,6 +483,37 @@ struct Simulation::Impl {
     src_host.Mzz = dev.src_Mzz;
     src_host.Mxz = dev.src_Mxz;
     src_d = src_host;
+
+    source_combine_count = 0;
+    if (dev.source_combine_index != nullptr && src.total_number > 0 &&
+        src.max_ext > 0) {
+      const size_t n = static_cast<size_t>(src.total_number) *
+                       static_cast<size_t>(src.max_ext);
+      std::vector<int> hidx(n);
+      std::vector<int> hnum(static_cast<size_t>(src.total_number));
+      cudaMemcpy(hidx.data(), dev.src_ext_indx, n * sizeof(int),
+                 cudaMemcpyDeviceToHost);
+      cudaMemcpy(hnum.data(), dev.src_ext_num,
+                 hnum.size() * sizeof(int), cudaMemcpyDeviceToHost);
+      std::vector<int> uniq;
+      uniq.reserve(n);
+      for (int s = 0; s < src.total_number; s++) {
+        int cnt = std::max(0, std::min(hnum[static_cast<size_t>(s)],
+                                       src.max_ext));
+        for (int j = 0; j < cnt; j++) {
+          uniq.push_back(hidx[static_cast<size_t>(s) *
+                                 static_cast<size_t>(src.max_ext) +
+                             static_cast<size_t>(j)]);
+        }
+      }
+      std::sort(uniq.begin(), uniq.end());
+      uniq.erase(std::unique(uniq.begin(), uniq.end()), uniq.end());
+      if (!uniq.empty()) {
+        cudaMemcpy(dev.source_combine_index, uniq.data(),
+                   uniq.size() * sizeof(int), cudaMemcpyHostToDevice);
+      }
+      source_combine_count = static_cast<int>(uniq.size());
+    }
 
     bdry_t bdry_host;
     std::memset(&bdry_host, 0, sizeof(bdry_host));
@@ -1016,7 +1048,8 @@ struct Simulation::Impl {
     return chunk;
   }
 
-  void onestage(int it, int istage) {
+  void onestage(int it, int istage, float coef_a, float coef_b,
+                int stage_kind) {
     if (it < 0 || it >= nt_total) {
       throw std::runtime_error("onestage step index out of range");
     }
@@ -1068,6 +1101,23 @@ struct Simulation::Impl {
         dev.fd_fdz_len + stage_idx * fd.num_of_fdz_op;
     fd_ops.fdz_shift_all =
         reinterpret_cast<size_t*>(dev.fd_fdz_shift + fdz_off);
+    fd_ops.comb.pre = w_pre_d;
+    fd_ops.comb.tmp = w_tmp_d;
+    fd_ops.comb.end = w_end_d;
+    fd_ops.comb.source_mask = dev.source_mask;
+    fd_ops.comb.coef_a = coef_a;
+    fd_ops.comb.coef_b = coef_b;
+    fd_ops.comb.stage_kind = stage_kind;
+    fd_ops.comb.source_combine_index = dev.source_combine_index;
+    fd_ops.comb.source_combine_count = source_combine_count;
+    const int top_free = (bdry_d.is_sides_free[CONST_NDIM - 1][1] == 1) ? 1 : 0;
+    fd_ops.comb.top_free = top_free;
+    fd_ops.comb.vel_fs_min =
+        (top_free && !is_acoustic)
+            ? gd_d.nk2 - fdz_op.last_indx
+            : gd_d.nk2 + 1;
+    fd_ops.comb.stress_fs_min =
+        top_free ? gd_d.nk2 - (fd_ops.num_of_fdz_op - 2) : gd_d.nk2 + 1;
 
     switch (md_d.medium_type) {
       case CONST_MEDIUM_ELASTIC_ISO: {
@@ -1107,8 +1157,9 @@ Simulation::Simulation(Grid gd, int medium_kind, Source src,
 
 Simulation::~Simulation() = default;
 
-void Simulation::onestage(int it, int istage) {
-  impl_->onestage(it, istage);
+void Simulation::onestage(int it, int istage, float coef_a, float coef_b,
+                          int stage_kind) {
+  impl_->onestage(it, istage, coef_a, coef_b, stage_kind);
 }
 
 void Simulation::set_levels(float* pre, float* tmp, float* rhs, float* end) {

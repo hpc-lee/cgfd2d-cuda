@@ -58,7 +58,8 @@ sv_curv_col_el_iso_onestage(
                    hVx, hVz, hTxx, hTzz, hTxz,
                    xi_x, xi_z, zt_x, zt_z,
                    lam3d, mu3d, slw3d,
-                   ni1, ni, nk1, nk, siz_iz);
+                   ni1, ni, nk1, nk, siz_iz,
+                   fd_ops.comb, gd_d.siz_icmp);
 
   sv_curv_col_boundary_post_inner(
       CONST_MEDIUM_ELASTIC_ISO, w_cur_d, w_rhs_d, wav_d, fd_ops, gd_d,
@@ -90,7 +91,8 @@ sv_curv_col_el_iso_rhs_inner_kernel(
                 const float * __restrict__ lam3d,
                 const float * __restrict__ mu3d,
                 const float * __restrict__ slw3d,
-                int ni1, int ni, int nk1, int nk, size_t siz_iz)
+                int ni1, int ni, int nk1, int nk, size_t siz_iz,
+                rk_combine_t comb, size_t siz_icmp)
 {
   constexpr int TILE_X = INNER_BLOCK_X * INNER_PTS;
   const int x0 = blockIdx.x * TILE_X;
@@ -140,21 +142,28 @@ sv_curv_col_el_iso_rhs_inner_kernel(
       const float lam2mu = lam + 2.0 * mu;
 
       // moment equation
-      hVx[iptr] = slw*( xix*DxTxx + xiz*DxTxz
+      const float outVx = slw*( xix*DxTxx + xiz*DxTxz
                        +ztx*DzTxx + ztz*DzTxz );
-      hVz[iptr] = slw*( xix*DxTxz + xiz*DxTzz
+      hVx[iptr] = outVx;
+      const float outVz = slw*( xix*DxTxz + xiz*DxTzz
                        +ztx*DzTxz + ztz*DzTzz );
+      hVz[iptr] = outVz;
 
       // Hooke's equatoin
-      hTxx[iptr] =  lam2mu * ( xix*DxVx + ztx*DzVx)
+      const float outTxx =  lam2mu * ( xix*DxVx + ztx*DzVx)
                   + lam    * ( xiz*DxVz + ztz*DzVz);
+      hTxx[iptr] = outTxx;
 
-      hTzz[iptr] = lam2mu * ( xiz*DxVz  + ztz*DzVz)
+      const float outTzz = lam2mu * ( xiz*DxVz  + ztz*DzVz)
                   +lam    * ( xix*DxVx  + ztx*DzVx);
+      hTzz[iptr] = outTzz;
 
-      hTxz[iptr] = mu *(
+      const float outTxz = mu *(
                         xiz*DxVx + xix*DxVz
                        +ztz*DzVx + ztx*DzVz);
+      hTxz[iptr] = outTxz;
+      rk_combine_five(comb, siz_icmp, iptr, iz + nk1, outVx, outVz,
+                      outTxx, outTzz, outTxz);
     }
   }
 }

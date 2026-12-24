@@ -155,3 +155,46 @@ before the inner solve.
   `p2_aniso_code_loc_cfspml_analytic` all have zero differing values.
 - `b01` solve time improved from 0.839 s (step 2) to 0.751 s (step 3).
 - `b02` solve time is 0.710 s.
+
+## Step 3b: fused RK combine in RHS and boundary kernels
+
+The RK combination formula `tmp = pre + a*rhs` and `end += b*rhs` is
+evaluated inside the inner, free-surface, source, and PML kernels at the
+point where the final right-hand side for each element is produced.  Each
+point/component has a single final writer: interior points are finalized by
+the inner kernel, free-surface rows by the timg/vlow kernels, PML points and
+auxiliary blocks by the PML kernel, and source footprint points by a small
+post-PML source combine kernel.  Disjoint point masks prevent double
+updates.
+
+The four-layer state layout imposes one constraint: at the middle RK stages
+the current state is the `tmp` layer, so overwriting `tmp` inside the RHS
+kernels would race with stencil reads of the old state.  Therefore:
+
+- stage 0 (`cur = pre`): both `tmp` and `end` are updated in the kernels;
+- middle stages (`cur = tmp`): `end` is updated in the kernels and `tmp` is
+  updated by the PyTorch temporary update;
+- final stage: `end` is updated in the kernels followed by ABLEXP.
+
+All fused writes use the same arithmetic order as the PyTorch operations and
+remain bitwise identical to step 3.  The original PyTorch RK path remains
+available as a control with `CGFD2D_FUSED_RK=0`.
+
+### Validation and timing
+
+- Unit tests: 97 passed, 1 MPI-corner skipped.
+- Bitwise comparison against the step 0/step 3 reference: `b01` (elastic
+  isotropic PML + free surface), `b02` (ABLEXP), `p2_acoustic`,
+  `p2_vti`, `p2_aniso`, and the small free/PML/source debug variants all have
+  zero differing values.
+- Fused vs PyTorch control on the large 5000 x 3000 grid, 201 steps
+  (three runs each):
+
+| Mode | Solve time | Solve / step |
+|---|---:|---:|
+| PyTorch RK (`CGFD2D_FUSED_RK=0`) | 4.100 s | 20.40 ms |
+| Fused RK | 3.623 s | 18.03 ms |
+
+The fused path saves 0.477 s over 201 steps (2.37 ms/step, 11.6% of solve
+time; about 0.59 ms per RK stage on average).  On the small `b01` grid the
+difference is below run-to-run noise (fused 0.735 s, control 0.727 s).

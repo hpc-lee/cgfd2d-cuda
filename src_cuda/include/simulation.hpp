@@ -129,6 +129,9 @@ struct DeviceBuffers {
   float* sample_raw = nullptr;
   size_t sample_capacity = 0;
 
+  unsigned char* source_mask = nullptr;
+  int* source_combine_index = nullptr;
+
 };
 
 class Simulation {
@@ -158,7 +161,8 @@ class Simulation {
   void halo_begin();
   void halo_send(int stage_kind);
   void halo_finish(int stage_kind);
-  void onestage(int it, int istage);
+  void onestage(int it, int istage, float coef_a = 0.0f,
+                float coef_b = 0.0f, int stage_kind = -1);
   void set_levels(float* pre, float* tmp, float* rhs, float* end);
   void sample_step(int it);
   const SimulationChunk& finish_chunk();

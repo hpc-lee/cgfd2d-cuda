@@ -35,6 +35,7 @@ sv_curv_col_ac_iso_rhs_inner_kernel(
               const float * __restrict__ zt_z,
               const float * __restrict__ kappa3d,
               const float * __restrict__ slw3d,
-              int ni1, int ni, int nk1, int nk, size_t siz_iz);
+              int ni1, int ni, int nk1, int nk, size_t siz_iz,
+              rk_combine_t comb, size_t siz_icmp);
 
 #endif

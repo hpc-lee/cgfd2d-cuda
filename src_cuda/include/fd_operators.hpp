@@ -12,6 +12,7 @@ constexpr int kMaxStencil = 5;
 struct FdOp {
   int total_len = 0;
   int dir = 0;
+  int last_indx = 0;
 };
 
 // All operators of the collocated DRP/MacCormack scheme.

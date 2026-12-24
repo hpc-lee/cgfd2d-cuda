@@ -28,6 +28,22 @@
 
 typedef struct
 {
+  const float *pre;
+  float *tmp;
+  float *end;
+  const unsigned char *source_mask;
+  float coef_a;
+  float coef_b;
+  int stage_kind;
+  const int *source_combine_index;
+  int source_combine_count;
+  int top_free;
+  int vel_fs_min;
+  int stress_fs_min;
+} rk_combine_t;
+
+typedef struct
+{
   int fdx_len;
   int fdz_len;
   int num_of_fdz_op;
@@ -47,6 +63,8 @@ typedef struct
 
   int *fdz_len_all;
   size_t *fdz_shift_all;
+
+  rk_combine_t comb;
 } fd_stage_ops_t;
 
 #endif

@@ -3,6 +3,61 @@
 #include <stddef.h>
 
 #include "fd_const.cuh"
+#include "fd_t.h"
+
+__device__ __forceinline__ void rk_combine_elem(
+    const rk_combine_t& c, const float* pre, float* tmp, float* end,
+    size_t iptr, float rhs) {
+  if (c.stage_kind < 0) return;
+  if (c.stage_kind == 0) {
+    tmp[iptr] = pre[iptr] + c.coef_a * rhs;
+    end[iptr] = pre[iptr] + c.coef_b * rhs;
+  } else if (c.stage_kind == 1 || c.stage_kind == 2) {
+    end[iptr] = end[iptr] + c.coef_b * rhs;
+  }
+}
+
+__device__ __forceinline__ void rk_combine_masked(
+    const rk_combine_t& c, const float* pre, float* tmp, float* end,
+    size_t iptr, float rhs) {
+  if (c.stage_kind < 0) return;
+  if (c.source_mask[iptr]) return;
+  rk_combine_elem(c, pre, tmp, end, iptr, rhs);
+}
+
+__device__ __forceinline__ void rk_combine_five(
+    const rk_combine_t& c, size_t siz_icmp, size_t iptr, int ak,
+    float vx, float vz, float txx, float tzz, float txz) {
+  if (c.stage_kind < 0) return;
+  if (c.source_mask[iptr] & 3) return;
+  if (!(c.top_free && ak >= c.vel_fs_min)) {
+    rk_combine_elem(c, c.pre, c.tmp, c.end, iptr, vx);
+    rk_combine_elem(c, c.pre + siz_icmp, c.tmp + siz_icmp, c.end + siz_icmp,
+                    iptr, vz);
+  }
+  if (!(c.top_free && ak >= c.stress_fs_min)) {
+    rk_combine_elem(c, c.pre + 2 * siz_icmp, c.tmp + 2 * siz_icmp,
+                    c.end + 2 * siz_icmp, iptr, txx);
+    rk_combine_elem(c, c.pre + 3 * siz_icmp, c.tmp + 3 * siz_icmp,
+                    c.end + 3 * siz_icmp, iptr, tzz);
+    rk_combine_elem(c, c.pre + 4 * siz_icmp, c.tmp + 4 * siz_icmp,
+                    c.end + 4 * siz_icmp, iptr, txz);
+  }
+}
+
+__device__ __forceinline__ void rk_combine_three(
+    const rk_combine_t& c, size_t siz_icmp, size_t iptr, int ak,
+    float vx, float vz, float p) {
+  if (c.stage_kind < 0) return;
+  if (c.source_mask[iptr] & 3) return;
+  rk_combine_elem(c, c.pre, c.tmp, c.end, iptr, vx);
+  rk_combine_elem(c, c.pre + siz_icmp, c.tmp + siz_icmp, c.end + siz_icmp,
+                  iptr, vz);
+  if (!(c.top_free && ak >= c.stress_fs_min)) {
+    rk_combine_elem(c, c.pre + 2 * siz_icmp, c.tmp + 2 * siz_icmp,
+                    c.end + 2 * siz_icmp, iptr, p);
+  }
+}
 
 // Inner-region finite-difference configuration.
 // The selected configuration after benchmarking is 64 x 4 threads processing

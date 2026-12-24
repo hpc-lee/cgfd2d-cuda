@@ -67,7 +67,9 @@ PYBIND11_MODULE(_cuda, m) {
       .def("halo_send", &Simulation::halo_send, py::arg("stage_kind"))
       .def("halo_finish", &Simulation::halo_finish, py::arg("stage_kind"))
       .def("onestage", &Simulation::onestage,
-           py::arg("it"), py::arg("istage"))
+           py::arg("it"), py::arg("istage"),
+           py::arg("coef_a") = 0.0f, py::arg("coef_b") = 0.0f,
+           py::arg("stage_kind") = -1)
       .def("set_levels",
            [](Simulation& s, const py::object& pre, const py::object& tmp,
               const py::object& rhs, const py::object& end) {

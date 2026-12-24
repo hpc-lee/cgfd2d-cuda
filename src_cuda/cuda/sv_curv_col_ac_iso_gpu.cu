@@ -56,7 +56,8 @@ sv_curv_col_ac_iso_onestage(
                    hVx, hVz, hP,
                    xi_x, xi_z, zt_x, zt_z,
                    kappa3d, slw3d,
-                   ni1, ni, nk1, nk, siz_iz);
+                   ni1, ni, nk1, nk, siz_iz,
+                   fd_ops.comb, gd_d.siz_icmp);
 
   sv_curv_col_boundary_post_inner(
       CONST_MEDIUM_ACOUSTIC_ISO, w_cur_d, w_rhs_d, wav_d, fd_ops, gd_d,
@@ -83,7 +84,8 @@ sv_curv_col_ac_iso_rhs_inner_kernel(
               const float * __restrict__ zt_z,
               const float * __restrict__ kappa3d,
               const float * __restrict__ slw3d,
-              int ni1, int ni, int nk1, int nk, size_t siz_iz)
+              int ni1, int ni, int nk1, int nk, size_t siz_iz,
+              rk_combine_t comb, size_t siz_icmp)
 {
   constexpr int TILE_X = INNER_BLOCK_X * INNER_PTS;
   const int x0 = blockIdx.x * TILE_X;
@@ -123,14 +125,18 @@ sv_curv_col_ac_iso_rhs_inner_kernel(
       const float slw = slw3d[iptr];
 
       // moment equation
-      hVx[iptr] = - slw*( xix*DxP
+      const float outVx = - slw*( xix*DxP
                          +ztx*DzP );
-      hVz[iptr] = - slw*( xiz*DxP
+      hVx[iptr] = outVx;
+      const float outVz = - slw*( xiz*DxP
                          +ztz*DzP );
+      hVz[iptr] = outVz;
 
       // Hooke's equatoin
-      hP[iptr] = -kappa *  ( xix*DxVx + ztx*DzVx
+      const float outP = -kappa *  ( xix*DxVx + ztx*DzVx
                             +xiz*DxVz + ztz*DzVz);
+      hP[iptr] = outP;
+      rk_combine_three(comb, siz_icmp, iptr, iz + nk1, outVx, outVz, outP);
     }
   }
 }

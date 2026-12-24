@@ -85,6 +85,9 @@ class WaveLevels:
         else:
             raise RuntimeError("rk_combine invalid stage_kind")
 
+    def rk_combine_tmp(self, coef_a: float) -> None:
+        torch.add(self.pre, self.rhs, alpha=float(coef_a), out=self.tmp)
+
     def apply_ablexp(self) -> None:
         if not self._ablexp_blocks:
             return

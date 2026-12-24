@@ -173,7 +173,10 @@ FdScheme parse_fd_scheme(const py::handle& obj) {
       const int kdir =
           stencil_dir(fdz_ip[(stage * 4 + 3) * kMaxStencil]);
       for (int ilay = 0; ilay < 4; ilay++) {
-        fd.pair_fdz_op[ipair][istage][ilay].dir = kdir;
+        FdOp& op = fd.pair_fdz_op[ipair][istage][ilay];
+        op.dir = kdir;
+        op.last_indx = fdz_ip[(stage * 4 + ilay) * kMaxStencil +
+                              op.total_len - 1];
       }
     }
   }
@@ -295,8 +298,12 @@ DeviceBuffers parse_device_buffers(const py::dict& d, const Grid& g,
     else if (name == "c55") b.md_c55 = p;
   }
 
+  b.source_mask = device_ptr<unsigned char>(
+      d, "source_mask", "uint8", siz_icmp);
   const int64_t nsrc = src.total_number;
   const int64_t next = nsrc * src.max_ext;
+  b.source_combine_index = device_ptr<int>(
+      d, "source_combine_index", "int32", next);
   const int64_t ntime = nsrc * src.max_nt * src.max_stage;
   b.src_it_begin = device_ptr<int>(d, "source_it_begin", "int32", nsrc);
   b.src_it_end = device_ptr<int>(d, "source_it_end", "int32", nsrc);

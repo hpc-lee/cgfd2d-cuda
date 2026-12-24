@@ -176,4 +176,37 @@ def allocate_device_buffers(inputs, md, params: Dict[str, Any]) -> Dict[str, tor
         (cap,), dtype=torch.float32, device=device
     )
 
+    # Point mask used by fused RK: bit 0 = source, bit 1 = PML.
+    mask_cpu = torch.zeros(nz * nx, dtype=torch.uint8)
+    mask_view = mask_cpu.view(nz, nx)
+    for idim in range(2):
+        for iside in range(2):
+            pd = pml_rows[idim][iside]
+            if int(pd["is_pml"]) != 1:
+                continue
+            mask_view[
+                int(pd["nk1"]):int(pd["nk2"]) + 1,
+                int(pd["ni1"]):int(pd["ni2"]) + 1,
+            ] |= 2
+    ext_indx = source.get("ext_indx")
+    ext_num = source.get("ext_num")
+    max_ext = int(source.get("max_ext", 0))
+    total_ext = 0
+    if ext_indx is not None and ext_num is not None and max_ext > 0:
+        ei = torch.as_tensor(ext_indx).reshape(-1).to(dtype=torch.int64)
+        en = torch.as_tensor(ext_num).reshape(-1).to(dtype=torch.int64)
+        total_ext = int(en.numel()) * max_ext
+        if en.numel() > 0 and ei.numel() > 0:
+            valid = torch.zeros(total_ext, dtype=torch.bool)
+            for i, num in enumerate(en.tolist()):
+                if num > 0:
+                    valid[i * max_ext:i * max_ext + int(num)] = True
+            idx = ei[:total_ext][valid]
+            if idx.numel() > 0:
+                mask_cpu[idx] |= 1
+    buffers["source_mask"] = _to_gpu(mask_cpu, torch.uint8, device)
+    buffers["source_combine_index"] = torch.empty(
+        (total_ext,), dtype=torch.int32, device=device
+    )
+
     return buffers

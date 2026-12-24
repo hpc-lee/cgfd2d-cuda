@@ -14,6 +14,7 @@
 #include "bdry_t.h"
 #include "sv_curv_col_boundary_gpu.cuh"
 #include "fd_const.cuh"
+#include "inner_drp.cuh"
 
 namespace {
 
@@ -213,7 +214,14 @@ __device__ __forceinline__ void run_timg_elastic(
       }
       M_FD_NOINDX(DxTx, vecxi, fdx_len, lfdx_coef, n_fd);
       M_FD_NOINDX(DzTz, veczt, fdz_len, lfdz_coef, n_fd);
-      hVx[iptr] = ( DxTx + DzTz ) * slwjac;
+      const float outVx = ( DxTx + DzTz ) * slwjac;
+      hVx[iptr] = outVx;
+      if (fd_ops.comb.stage_kind >= 0 &&
+          (fd_ops.comb.source_mask[iptr] & 3) == 0) {
+        rk_combine_elem(fd_ops.comb, fd_ops.comb.pre + wav_d.Vx_pos,
+                        fd_ops.comb.tmp + wav_d.Vx_pos,
+                        fd_ops.comb.end + wav_d.Vx_pos, iptr, outVx);
+      }
 
       for (n = 0; n < fdx_len; n++) {
         iptr4vec = iptr + lfdx_indx[n];
@@ -234,7 +242,14 @@ __device__ __forceinline__ void run_timg_elastic(
       }
       M_FD_NOINDX(DxTx, vecxi, fdx_len, lfdx_coef, n_fd);
       M_FD_NOINDX(DzTz, veczt, fdz_len, lfdz_coef, n_fd);
-      hVz[iptr] = ( DxTx + DzTz ) * slwjac;
+      const float outVz = ( DxTx + DzTz ) * slwjac;
+      hVz[iptr] = outVz;
+      if (fd_ops.comb.stage_kind >= 0 &&
+          (fd_ops.comb.source_mask[iptr] & 3) == 0) {
+        rk_combine_elem(fd_ops.comb, fd_ops.comb.pre + wav_d.Vz_pos,
+                        fd_ops.comb.tmp + wav_d.Vz_pos,
+                        fd_ops.comb.end + wav_d.Vz_pos, iptr, outVz);
+      }
     }
   }
 }
@@ -296,15 +311,23 @@ __device__ __forceinline__ void run_vlow(
       M_FD_SHIFT(DxVx, Vx, iptr, fdx_len, lfdx_shift, lfdx_coef, n_fd);
       M_FD_SHIFT(DxVz, Vz, iptr, fdx_len, lfdx_shift, lfdx_coef, n_fd);
       if constexpr (acoustic) {
+        float outTxx;
         if (k == nk2) {
-          hTxx[iptr] = 0.0;
+          outTxx = 0.0;
         } else {
           M_FD_SHIFT(DzVx, Vx, iptr, lfdz_len, lfdz_shift, lfdz_coef, n_fd);
           M_FD_SHIFT(DzVz, Vz, iptr, lfdz_len, lfdz_shift, lfdz_coef, n_fd);
           float hxx, hzz, hxz;
           Policy<MEDIUM>::hooke_full(mv, xix, xiz, ztx, ztz,
                                      DxVx, DxVz, DzVx, DzVz, hxx, hzz, hxz);
-          hTxx[iptr] = hxx;
+          outTxx = hxx;
+        }
+        hTxx[iptr] = outTxx;
+        if (fd_ops.comb.stage_kind >= 0 &&
+          (fd_ops.comb.source_mask[iptr] & 3) == 0) {
+          rk_combine_elem(fd_ops.comb, fd_ops.comb.pre + wav_d.Txx_pos,
+                          fd_ops.comb.tmp + wav_d.Txx_pos,
+                          fd_ops.comb.end + wav_d.Txx_pos, iptr, outTxx);
         }
       } else {
         if (k == nk2) {
@@ -323,6 +346,18 @@ __device__ __forceinline__ void run_vlow(
         hTxx[iptr] = hxx;
         hTzz[iptr] = hzz;
         hTxz[iptr] = hxz;
+        if (fd_ops.comb.stage_kind >= 0 &&
+          (fd_ops.comb.source_mask[iptr] & 3) == 0) {
+          rk_combine_elem(fd_ops.comb, fd_ops.comb.pre + wav_d.Txx_pos,
+                          fd_ops.comb.tmp + wav_d.Txx_pos,
+                          fd_ops.comb.end + wav_d.Txx_pos, iptr, hxx);
+          rk_combine_elem(fd_ops.comb, fd_ops.comb.pre + wav_d.Tzz_pos,
+                          fd_ops.comb.tmp + wav_d.Tzz_pos,
+                          fd_ops.comb.end + wav_d.Tzz_pos, iptr, hzz);
+          rk_combine_elem(fd_ops.comb, fd_ops.comb.pre + wav_d.Txz_pos,
+                          fd_ops.comb.tmp + wav_d.Txz_pos,
+                          fd_ops.comb.end + wav_d.Txz_pos, iptr, hxz);
+        }
       }
     }
   }
@@ -455,6 +490,7 @@ struct PmlFaceDesc {
   size_t Txx_pos;
   size_t Tzz_pos;
   size_t Txz_pos;
+  size_t layer_offset;
 };
 
 struct PmlLaunchDesc {
@@ -630,6 +666,25 @@ __device__ __forceinline__ void apply_pml_face_point(
       pml_hTxz[iptr_a] = coef_D * hTxz_rhs - coef_A * pml_Txz[iptr_a];
     }
   }
+
+  if (fd_ops.comb.stage_kind >= 0) {
+    const rk_combine_t& comb = fd_ops.comb;
+    const float* pre_aux = comb.pre + fd.layer_offset;
+    float* tmp_aux = comb.tmp + fd.layer_offset;
+    float* end_aux = comb.end + fd.layer_offset;
+    rk_combine_elem(comb, pre_aux + fd.Vx_pos, tmp_aux + fd.Vx_pos,
+                    end_aux + fd.Vx_pos, iptr_a, pml_hVx[iptr_a]);
+    rk_combine_elem(comb, pre_aux + fd.Vz_pos, tmp_aux + fd.Vz_pos,
+                    end_aux + fd.Vz_pos, iptr_a, pml_hVz[iptr_a]);
+    rk_combine_elem(comb, pre_aux + fd.Txx_pos, tmp_aux + fd.Txx_pos,
+                    end_aux + fd.Txx_pos, iptr_a, pml_hTxx[iptr_a]);
+    if constexpr (!acoustic) {
+      rk_combine_elem(comb, pre_aux + fd.Tzz_pos, tmp_aux + fd.Tzz_pos,
+                      end_aux + fd.Tzz_pos, iptr_a, pml_hTzz[iptr_a]);
+      rk_combine_elem(comb, pre_aux + fd.Txz_pos, tmp_aux + fd.Txz_pos,
+                      end_aux + fd.Txz_pos, iptr_a, pml_hTxz[iptr_a]);
+    }
+  }
 }
 
 template <int MEDIUM>
@@ -678,6 +733,65 @@ __global__ void boundary_pml_kernel(
           e, lx, lz, w_cur_d, w_rhs_d, wav_d, metric_d, md_d, fd_ops,
           siz_iz, vecVx2Vz, top_free, nk2);
     }
+  }
+  const rk_combine_t& comb = fd_ops.comb;
+  if (comb.stage_kind >= 0) {
+    size_t iptr = static_cast<size_t>(ai) +
+                  static_cast<size_t>(ak) * siz_iz;
+    if ((comb.source_mask[iptr] & 1) == 0) {
+      const float* hVx = w_rhs_d + wav_d.Vx_pos;
+      const float* hVz = w_rhs_d + wav_d.Vz_pos;
+      const float* hTxx = w_rhs_d + wav_d.Txx_pos;
+      rk_combine_elem(comb, comb.pre + wav_d.Vx_pos,
+                      comb.tmp + wav_d.Vx_pos, comb.end + wav_d.Vx_pos,
+                      iptr, hVx[iptr]);
+      rk_combine_elem(comb, comb.pre + wav_d.Vz_pos,
+                      comb.tmp + wav_d.Vz_pos, comb.end + wav_d.Vz_pos,
+                      iptr, hVz[iptr]);
+      rk_combine_elem(comb, comb.pre + wav_d.Txx_pos,
+                      comb.tmp + wav_d.Txx_pos, comb.end + wav_d.Txx_pos,
+                      iptr, hTxx[iptr]);
+      if constexpr (!Policy<MEDIUM>::acoustic) {
+        const float* hTzz = w_rhs_d + wav_d.Tzz_pos;
+        const float* hTxz = w_rhs_d + wav_d.Txz_pos;
+        rk_combine_elem(comb, comb.pre + wav_d.Tzz_pos,
+                        comb.tmp + wav_d.Tzz_pos, comb.end + wav_d.Tzz_pos,
+                        iptr, hTzz[iptr]);
+        rk_combine_elem(comb, comb.pre + wav_d.Txz_pos,
+                        comb.tmp + wav_d.Txz_pos, comb.end + wav_d.Txz_pos,
+                        iptr, hTxz[iptr]);
+      }
+    }
+  }
+}
+
+template <int MEDIUM>
+__global__ void boundary_source_combine_kernel(
+    float* w_rhs_d, wav_t wav_d, rk_combine_t comb) {
+  int idx = blockIdx.x * blockDim.x + threadIdx.x;
+  if (idx >= comb.source_combine_count) return;
+  size_t iptr = static_cast<size_t>(comb.source_combine_index[idx]);
+  const float* hVx = w_rhs_d + wav_d.Vx_pos;
+  const float* hVz = w_rhs_d + wav_d.Vz_pos;
+  const float* hTxx = w_rhs_d + wav_d.Txx_pos;
+  rk_combine_elem(comb, comb.pre + wav_d.Vx_pos,
+                  comb.tmp + wav_d.Vx_pos, comb.end + wav_d.Vx_pos,
+                  iptr, hVx[iptr]);
+  rk_combine_elem(comb, comb.pre + wav_d.Vz_pos,
+                  comb.tmp + wav_d.Vz_pos, comb.end + wav_d.Vz_pos,
+                  iptr, hVz[iptr]);
+  rk_combine_elem(comb, comb.pre + wav_d.Txx_pos,
+                  comb.tmp + wav_d.Txx_pos, comb.end + wav_d.Txx_pos,
+                  iptr, hTxx[iptr]);
+  if constexpr (!Policy<MEDIUM>::acoustic) {
+    const float* hTzz = w_rhs_d + wav_d.Tzz_pos;
+    const float* hTxz = w_rhs_d + wav_d.Txz_pos;
+    rk_combine_elem(comb, comb.pre + wav_d.Tzz_pos,
+                    comb.tmp + wav_d.Tzz_pos, comb.end + wav_d.Tzz_pos,
+                    iptr, hTzz[iptr]);
+    rk_combine_elem(comb, comb.pre + wav_d.Txz_pos,
+                    comb.tmp + wav_d.Txz_pos, comb.end + wav_d.Txz_pos,
+                    iptr, hTxz[iptr]);
   }
 }
 
@@ -748,6 +862,7 @@ void launch_post_inner(float* w_cur_d, float* w_rhs_d, wav_t wav_d,
         f.Txx_pos = av.Txx_pos;
         f.Tzz_pos = av.Tzz_pos;
         f.Txz_pos = av.Txz_pos;
+        f.layer_offset = av.layer_offset;
       }
     }
     if (pml.total_blocks > 0) {
@@ -757,6 +872,16 @@ void launch_post_inner(float* w_cur_d, float* w_rhs_d, wav_t wav_d,
           w_cur_d, w_rhs_d, wav_d, metric_d, md_d, fd_ops, gd_d, pml,
           bdry_d.vecVx2Vz2, top_free, gd_d.nk2);
     }
+  }
+
+  if (fd_ops.comb.stage_kind >= 0 &&
+      fd_ops.comb.source_combine_count > 0 &&
+      fd_ops.comb.source_combine_index != nullptr) {
+    dim3 sblock(256);
+    int n = fd_ops.comb.source_combine_count;
+    dim3 sgrid((n + sblock.x - 1) / sblock.x);
+    boundary_source_combine_kernel<MEDIUM><<<sgrid, sblock>>>(
+        w_rhs_d, wav_d, fd_ops.comb);
   }
 }
 

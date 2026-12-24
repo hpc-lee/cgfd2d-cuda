@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import time
 from typing import Any, Dict, Optional
 import warnings
@@ -65,15 +66,26 @@ def run_rk_stage(sim, fd_tables, dt: float, it: int, istage: int,
     stage_kind = _stage_kind(istage, nstages)
     dt32 = f32(float(dt))
     coef_b = f32(float(dt32) * float(fd_tables.rk_b[istage]))
-    if halo is not None:
-        halo.begin()
-    sim.onestage(it, istage)
     if stage_kind in (STAGE_FIRST, STAGE_MIDDLE):
         coef_a = f32(float(dt32) * float(fd_tables.rk_a[istage]))
-        levels.rk_combine(coef_a, coef_b, stage_kind)
     else:
-        levels.rk_combine(0.0, coef_b, STAGE_FINAL)
-        levels.apply_ablexp()
+        coef_a = 0.0
+    fused = os.environ.get("CGFD2D_FUSED_RK", "1") != "0"
+    if halo is not None:
+        halo.begin()
+    if fused:
+        sim.onestage(it, istage, float(coef_a), float(coef_b), stage_kind)
+        if stage_kind == STAGE_MIDDLE:
+            levels.rk_combine_tmp(coef_a)
+        elif stage_kind == STAGE_FINAL:
+            levels.apply_ablexp()
+    else:
+        sim.onestage(it, istage)
+        if stage_kind in (STAGE_FIRST, STAGE_MIDDLE):
+            levels.rk_combine(coef_a, coef_b, stage_kind)
+        else:
+            levels.rk_combine(0.0, coef_b, STAGE_FINAL)
+            levels.apply_ablexp()
     if halo is not None:
         halo.send(stage_kind)
         halo.finish(stage_kind)
