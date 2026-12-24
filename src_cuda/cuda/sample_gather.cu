@@ -4,7 +4,7 @@
 
 #include "sample_gather.cuh"
 
-__global__ void
+__global__ void __launch_bounds__(256)
 gather_sample_gpu(const float* w, const int* idx, float* out, size_t total) {
   size_t i = static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
   if (i >= total) return;

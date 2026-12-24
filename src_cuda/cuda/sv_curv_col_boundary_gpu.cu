@@ -433,7 +433,7 @@ __device__ __forceinline__ void run_source(
 }
 
 template <int MEDIUM>
-__global__ void boundary_post_kernel(
+__global__ void __launch_bounds__(64) boundary_post_kernel(
     float* w_cur_d, float* w_rhs_d,
     size_t siz_icmp, size_t siz_iz,
     int ni1, int ni, int nk2,
@@ -480,7 +480,7 @@ __global__ void boundary_post_kernel(
   }
 }
 
-__global__ void boundary_acoustic_timg_kernel(
+__global__ void __launch_bounds__(64) boundary_acoustic_timg_kernel(
     float* w_cur_d, size_t siz_icmp,
     int ni1, int ni, int nk2, int nz, size_t siz_iz) {
   float* P = w_cur_d + 2 * siz_icmp;
@@ -687,7 +687,7 @@ __device__ __forceinline__ void apply_pml_face_point(
 }
 
 template <int MEDIUM>
-__global__ void boundary_pml_kernel(
+__global__ void __launch_bounds__(256) boundary_pml_kernel(
     float* w_cur_d, float* w_rhs_d,
     size_t siz_icmp, size_t siz_iz,
     const float* xi_x, const float* xi_z,
@@ -771,7 +771,7 @@ __global__ void boundary_pml_kernel(
 }
 
 template <int MEDIUM>
-__global__ void boundary_source_combine_kernel(
+__global__ void __launch_bounds__(256) boundary_source_combine_kernel(
     float* w_rhs_d, size_t siz_icmp, rk_combine_t comb) {
   int idx = blockIdx.x * blockDim.x + threadIdx.x;
   if (idx >= comb.source_combine_count) return;

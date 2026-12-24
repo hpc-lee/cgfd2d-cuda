@@ -94,7 +94,7 @@ LocalSnapBlock compute_local_snap_block(const SnapshotInfo& snap,
   return lb;
 }
 
-__global__ void sample_accum_kernel(
+__global__ void __launch_bounds__(256) sample_accum_kernel(
     const float* __restrict__ w_end,
     const int* __restrict__ raw_idx,
     const float* __restrict__ recv_w,
@@ -127,7 +127,7 @@ __global__ void sample_accum_kernel(
         static_cast<size_t>(slot)] = val;
 }
 
-__global__ void snapshot_frame_kernel(
+__global__ void __launch_bounds__(256) snapshot_frame_kernel(
     const float* __restrict__ w_end,
     const float* __restrict__ lam3d,
     const float* __restrict__ mu3d,

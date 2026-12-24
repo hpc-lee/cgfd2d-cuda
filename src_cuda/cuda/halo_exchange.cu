@@ -4,7 +4,7 @@
 
 #include "halo_exchange.cuh"
 
-__global__ void
+__global__ void __launch_bounds__(256)
 halo_pack_x_gpu(const float* w, int ncmp, int nz, size_t siz_iz,
                 size_t siz_icmp, int ni1, int ni2, float* left, float* right,
                 int has_left, int has_right) {
@@ -21,7 +21,7 @@ halo_pack_x_gpu(const float* w, int ncmp, int nz, size_t siz_iz,
   if (has_right) right[idx] = base[ni2 - 2 + static_cast<int>(r)];
 }
 
-__global__ void
+__global__ void __launch_bounds__(256)
 halo_unpack_x_gpu(float* w, int ncmp, int nx, int nz, size_t siz_iz,
                   size_t siz_icmp, const float* left, const float* right,
                   int has_left, int has_right) {
@@ -38,7 +38,7 @@ halo_unpack_x_gpu(float* w, int ncmp, int nx, int nz, size_t siz_iz,
   if (has_right) base[nx - 3 + static_cast<int>(r)] = right[idx];
 }
 
-__global__ void
+__global__ void __launch_bounds__(256)
 halo_pack_z_gpu(const float* w, int ncmp, int nx, size_t siz_iz,
                 size_t siz_icmp, int nk1, int nk2, float* low, float* high,
                 int has_low, int has_high) {
@@ -58,7 +58,7 @@ halo_pack_z_gpu(const float* w, int ncmp, int nx, size_t siz_iz,
   }
 }
 
-__global__ void
+__global__ void __launch_bounds__(256)
 halo_unpack_z_gpu(float* w, int ncmp, int nx, int nz, size_t siz_iz,
                   size_t siz_icmp, const float* low, const float* high,
                   int has_low, int has_high) {
