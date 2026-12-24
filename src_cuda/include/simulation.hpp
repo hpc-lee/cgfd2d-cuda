@@ -109,7 +109,11 @@ class Simulation {
   void halo_finish(int stage_kind);
   void onestage(int it, int istage, float coef_a = 0.0f,
                 float coef_b = 0.0f, int stage_kind = -1);
-  void set_levels(float* pre, float* tmp, float* rhs, float* end);
+  void set_levels(float* pre, float* tmp, float* rhs, float* end,
+                  float* aux_pre = nullptr, float* aux_tmp = nullptr,
+                  float* aux_rhs = nullptr, float* aux_end = nullptr);
+  void lowmem_rk_combine_tmp(float coef_a);
+  bool lowmem() const;
   void sample_step(int it);
   const SimulationChunk& finish_chunk();
 

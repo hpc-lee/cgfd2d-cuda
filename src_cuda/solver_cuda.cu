@@ -20,6 +20,8 @@
 #include "constants.h"
 #include "fd_t.h"
 #include "cuda_common.h"
+#include <cuda_fp16.h>
+#include "lowmem.cuh"
 
 #include "sv_curv_col_el_iso_gpu.h"
 #include "sv_curv_col_el_vti_gpu.h"
@@ -58,7 +60,9 @@ enum BufferIndex : int {
   kBufSampleIndex = 52,
   kBufSampleWeights = 53,
   kBufSampleAccum = 54,
-  kBufSnapshotBase = 55,
+  kBufPmlAux = 55,
+  kBufScales = 56,
+  kBufSnapshotBase = 57,
 };
 
 LocalSnapBlock compute_local_snap_block(const SnapshotInfo& snap,
@@ -94,12 +98,29 @@ LocalSnapBlock compute_local_snap_block(const SnapshotInfo& snap,
   return lb;
 }
 
-__global__ void __launch_bounds__(256) sample_accum_kernel(
+template <bool LM>
+__device__ __forceinline__ float sample_load_index(
+    const float* w_end, size_t idx, size_t siz_icmp,
+    const float* scales) {
+  if constexpr (LM) {
+    const int comp = static_cast<int>(idx / siz_icmp);
+    const __half* wh = reinterpret_cast<const __half*>(w_end);
+    return __half2float(wh[idx]) * scales[comp];
+  } else {
+    (void)siz_icmp;
+    (void)scales;
+    return w_end[idx];
+  }
+}
+
+template <bool LM>
+__device__ __forceinline__ void sample_accum_body(
     const float* __restrict__ w_end,
     const int* __restrict__ raw_idx,
     const float* __restrict__ recv_w,
     float* __restrict__ accum,
-    int recv_slots, int line_slots, int stride, int local) {
+    int recv_slots, int line_slots, int stride, int local,
+    size_t siz_icmp, const float* scales) {
   const int slot = blockIdx.x * blockDim.x + threadIdx.x;
   if (slot >= recv_slots + line_slots) return;
   float val;
@@ -107,10 +128,10 @@ __global__ void __launch_bounds__(256) sample_accum_kernel(
     const int ib = slot * 4;
     const int* p = raw_idx + ib;
     const float* w = recv_w + ib;
-    const float s0 = w_end[p[0]];
-    const float s1 = w_end[p[1]];
-    const float s2 = w_end[p[2]];
-    const float s3 = w_end[p[3]];
+    const float s0 = sample_load_index<LM>(w_end, p[0], siz_icmp, scales);
+    const float s1 = sample_load_index<LM>(w_end, p[1], siz_icmp, scales);
+    const float s2 = sample_load_index<LM>(w_end, p[2], siz_icmp, scales);
+    const float s3 = sample_load_index<LM>(w_end, p[3], siz_icmp, scales);
     const float lx1 = w[0], lx2 = w[1];
     const float lz1 = w[2], lz2 = w[3];
     const float t0 = __fmul_rn(__fmul_rn(s0, lx1), lz1);
@@ -121,22 +142,42 @@ __global__ void __launch_bounds__(256) sample_accum_kernel(
   } else {
     const int ls = slot - recv_slots;
     const int idx = raw_idx[recv_slots * 4 + ls];
-    val = w_end[idx];
+    val = sample_load_index<LM>(
+        w_end, static_cast<size_t>(idx), siz_icmp, scales);
   }
   accum[static_cast<size_t>(local) * static_cast<size_t>(stride) +
         static_cast<size_t>(slot)] = val;
 }
 
-__global__ void __launch_bounds__(256) snapshot_frame_kernel(
+__global__ void __launch_bounds__(256) sample_accum_kernel(
     const float* __restrict__ w_end,
-    const float* __restrict__ lam3d,
-    const float* __restrict__ mu3d,
+    const int* __restrict__ raw_idx,
+    const float* __restrict__ recv_w,
+    float* __restrict__ accum,
+    int recv_slots, int line_slots, int stride, int local,
+    int quantized, const float* scales, size_t siz_icmp) {
+  if (quantized) {
+    sample_accum_body<true>(
+        w_end, raw_idx, recv_w, accum, recv_slots, line_slots,
+        stride, local, siz_icmp, scales);
+  } else {
+    sample_accum_body<false>(
+        w_end, raw_idx, recv_w, accum, recv_slots, line_slots,
+        stride, local, siz_icmp, scales);
+  }
+}
+
+template <bool LM>
+__device__ __forceinline__ void snapshot_frame_body(
+    const float* __restrict__ w_end,
+    const float* __restrict__ lam3d_raw,
+    const float* __restrict__ mu3d_raw,
     float* __restrict__ out_buf,
     int frame_idx, int frame_elems, int lni, int lnk,
     int i1, int k1, int di, int dk,
     size_t siz_iz, size_t siz_icmp,
     int is_acoustic, int out_vel, int out_stress, int out_strain,
-    int ncomp) {
+    int ncomp, const float* scales) {
   const int idx = blockIdx.x * blockDim.x + threadIdx.x;
   if (idx >= frame_elems) return;
   const int n3 = idx / lni;
@@ -149,30 +190,31 @@ __global__ void __launch_bounds__(256) snapshot_frame_kernel(
   const size_t base =
       static_cast<size_t>(frame_idx) * static_cast<size_t>(ncomp) * fe +
       static_cast<size_t>(idx);
+  auto Vx = wave_cview<LM>(w_end, 0, siz_icmp, scales);
+  auto Vz = wave_cview<LM>(w_end, 1, siz_icmp, scales);
+  auto Txx = wave_cview<LM>(w_end, 2, siz_icmp, scales);
+  auto Tzz = wave_cview<LM>(w_end, 3, siz_icmp, scales);
+  auto Txz = wave_cview<LM>(w_end, 4, siz_icmp, scales);
+  auto lam3d = make_cview<LM>(lam3d_raw, scales_medium(scales, 2));
+  auto mu3d = make_cview<LM>(mu3d_raw, scales_medium(scales, 3));
   int c = 0;
   if (out_vel) {
-    out_buf[base + static_cast<size_t>(c++) * fe] =
-        w_end[0 * siz_icmp + iptr];
-    out_buf[base + static_cast<size_t>(c++) * fe] =
-        w_end[1 * siz_icmp + iptr];
+    out_buf[base + static_cast<size_t>(c++) * fe] = Vx[iptr];
+    out_buf[base + static_cast<size_t>(c++) * fe] = Vz[iptr];
   }
   if (out_stress) {
     if (is_acoustic) {
-      out_buf[base + static_cast<size_t>(c++) * fe] =
-          w_end[2 * siz_icmp + iptr];
+      out_buf[base + static_cast<size_t>(c++) * fe] = Txx[iptr];
     } else {
-      out_buf[base + static_cast<size_t>(c++) * fe] =
-          w_end[2 * siz_icmp + iptr];
-      out_buf[base + static_cast<size_t>(c++) * fe] =
-          w_end[3 * siz_icmp + iptr];
-      out_buf[base + static_cast<size_t>(c++) * fe] =
-          w_end[4 * siz_icmp + iptr];
+      out_buf[base + static_cast<size_t>(c++) * fe] = Txx[iptr];
+      out_buf[base + static_cast<size_t>(c++) * fe] = Tzz[iptr];
+      out_buf[base + static_cast<size_t>(c++) * fe] = Txz[iptr];
     }
   }
   if (out_strain && !is_acoustic) {
-    const float Txx = w_end[2 * siz_icmp + iptr];
-    const float Tzz = w_end[3 * siz_icmp + iptr];
-    const float Txz = w_end[4 * siz_icmp + iptr];
+    const float Txxv = Txx[iptr];
+    const float Tzzv = Tzz[iptr];
+    const float Txzv = Txz[iptr];
     const float lam_l = lam3d[iptr];
     const float mu_l = mu3d[iptr];
     const float term = __fadd_rn(__fmul_rn(3.0f, lam_l),
@@ -182,15 +224,59 @@ __global__ void __launch_bounds__(256) snapshot_frame_kernel(
     const float E2 = __fdiv_rn(-lam_l,
                                __fmul_rn(__fmul_rn(2.0f, mu_l), term));
     const float E3 = __fdiv_rn(1.0f, mu_l);
-    const float E0 = __fmul_rn(E2, __fadd_rn(Txx, Tzz));
+    const float E0 = __fmul_rn(E2, __fadd_rn(Txxv, Tzzv));
     const float E2mE1 = __fsub_rn(E2, E1);
     out_buf[base + static_cast<size_t>(c++) * fe] =
-        __fsub_rn(E0, __fmul_rn(E2mE1, Txx));
+        __fsub_rn(E0, __fmul_rn(E2mE1, Txxv));
     out_buf[base + static_cast<size_t>(c++) * fe] =
-        __fsub_rn(E0, __fmul_rn(E2mE1, Tzz));
+        __fsub_rn(E0, __fmul_rn(E2mE1, Tzzv));
     out_buf[base + static_cast<size_t>(c++) * fe] =
-        __fmul_rn(__fmul_rn(0.5f, E3), Txz);
+        __fmul_rn(__fmul_rn(0.5f, E3), Txzv);
   }
+}
+
+__global__ void __launch_bounds__(256) snapshot_frame_kernel(
+    const float* __restrict__ w_end,
+    const float* __restrict__ lam3d,
+    const float* __restrict__ mu3d,
+    float* __restrict__ out_buf,
+    int frame_idx, int frame_elems, int lni, int lnk,
+    int i1, int k1, int di, int dk,
+    size_t siz_iz, size_t siz_icmp,
+    int is_acoustic, int out_vel, int out_stress, int out_strain,
+    int ncomp, int quantized, const float* scales) {
+  if (quantized) {
+    snapshot_frame_body<true>(
+        w_end, lam3d, mu3d, out_buf, frame_idx, frame_elems,
+        lni, lnk, i1, k1, di, dk, siz_iz, siz_icmp,
+        is_acoustic, out_vel, out_stress, out_strain, ncomp, scales);
+  } else {
+    snapshot_frame_body<false>(
+        w_end, lam3d, mu3d, out_buf, frame_idx, frame_elems,
+        lni, lnk, i1, k1, di, dk, siz_iz, siz_icmp,
+        is_acoustic, out_vel, out_stress, out_strain, ncomp, scales);
+  }
+}
+
+__global__ void __launch_bounds__(256) rk_tmp_half_kernel(
+    const __half* __restrict__ pre, const __half* __restrict__ rhs,
+    __half* __restrict__ tmp, size_t n, size_t siz_icmp,
+    const float* __restrict__ scales, float coef_a) {
+  size_t idx = static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+  if (idx >= n) return;
+  const int comp = static_cast<int>(idx / siz_icmp);
+  const float scale = scales[comp];
+  const float pv = __half2float(pre[idx]) * scale;
+  const float rv = __half2float(rhs[idx]) * scale;
+  tmp[idx] = __float2half_rn((pv + coef_a * rv) / scale);
+}
+
+__global__ void __launch_bounds__(256) rk_tmp_aux_kernel(
+    const float* __restrict__ pre, const float* __restrict__ rhs,
+    float* __restrict__ tmp, size_t n, float coef_a) {
+  size_t idx = static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+  if (idx >= n) return;
+  tmp[idx] = pre[idx] + coef_a * rhs[idx];
 }
 
 int compute_snap_max_frames(const SnapshotInfo& snap, int nt_total,
@@ -223,6 +309,7 @@ struct Simulation::Impl {
   size_t siz_icmp = 0;
   size_t siz_ilevel = 0;
   bool is_acoustic = false;
+  bool lowmem_ = false;
   int chunk_steps = 10;
   int step_cursor = 0;
   bool chunk_open = false;
@@ -270,6 +357,12 @@ struct Simulation::Impl {
   float* w_tmp_d = nullptr;
   float* w_rhs_d = nullptr;
   float* w_end_d = nullptr;
+  float* w_pre_aux_d = nullptr;
+  float* w_tmp_aux_d = nullptr;
+  float* w_rhs_aux_d = nullptr;
+  float* w_end_aux_d = nullptr;
+  size_t core_layer_len_ = 0;
+  size_t aux_layer_len_ = 0;
   int source_combine_count = 0;
   int sample_accum_stride = 0;
   size_t sample_capacity = 0;
@@ -376,6 +469,7 @@ struct Simulation::Impl {
     top_free_ = next_i();
     sample_capacity = static_cast<size_t>(next_i());
     sample_accum_stride = next_i();
+    lowmem_ = next_i() != 0;
     dt = next_f();
     t0 = next_f();
 
@@ -530,6 +624,15 @@ struct Simulation::Impl {
     //----------------------------------------------------------------------
     // Receiver setup (coordinates resolved in Python)
     //----------------------------------------------------------------------
+    const float* qscales = lowmem_ ? ptr<float>(kBufScales) : nullptr;
+    float qscale_lambda = 1.0f;
+    float qscale_mu = 1.0f;
+    if (lowmem_) {
+      CUDACHECK(cudaMemcpy(&qscale_lambda, qscales + 12,
+                           sizeof(float), cudaMemcpyDeviceToHost));
+      CUDACHECK(cudaMemcpy(&qscale_mu, qscales + 13,
+                           sizeof(float), cudaMemcpyDeviceToHost));
+    }
     const size_t nsta = static_cast<size_t>(next_i());
     for (size_t gi_st = 0; gi_st < nsta; gi_st++) {
       ReceiverInfo one;
@@ -562,12 +665,25 @@ struct Simulation::Impl {
             throw std::runtime_error(
                 "missing device elastic medium component for receiver setup");
           }
-          CUDACHECK(cudaMemcpy(&one.lam0,
-                               md_lambda + one.indx1d[0],
-                               sizeof(float), cudaMemcpyDeviceToHost));
-          CUDACHECK(cudaMemcpy(&one.mu0,
-                               md_mu + one.indx1d[0],
-                               sizeof(float), cudaMemcpyDeviceToHost));
+          if (lowmem_) {
+            __half hl = __float2half(0.0f);
+            __half hm = __float2half(0.0f);
+            const __half* hp_lam = reinterpret_cast<const __half*>(md_lambda);
+            const __half* hp_mu = reinterpret_cast<const __half*>(md_mu);
+            CUDACHECK(cudaMemcpy(&hl, hp_lam + one.indx1d[0],
+                                 sizeof(__half), cudaMemcpyDeviceToHost));
+            CUDACHECK(cudaMemcpy(&hm, hp_mu + one.indx1d[0],
+                                 sizeof(__half), cudaMemcpyDeviceToHost));
+            one.lam0 = __half2float(hl) * qscale_lambda;
+            one.mu0 = __half2float(hm) * qscale_mu;
+          } else {
+            CUDACHECK(cudaMemcpy(&one.lam0,
+                                 md_lambda + one.indx1d[0],
+                                 sizeof(float), cudaMemcpyDeviceToHost));
+            CUDACHECK(cudaMemcpy(&one.mu0,
+                                 md_mu + one.indx1d[0],
+                                 sizeof(float), cudaMemcpyDeviceToHost));
+          }
         } else {
           one.lam0 = 0.0f;
           one.mu0 = 0.0f;
@@ -854,14 +970,36 @@ struct Simulation::Impl {
     if (wave == nullptr) {
       throw std::runtime_error("missing wavefield device buffer");
     }
-    const size_t wave_layer_len = aux_layer_off;
+    core_layer_len_ = static_cast<size_t>(ncmp) * siz_icmp;
+    aux_layer_len_ = aux_layer_off - core_layer_len_;
+    const size_t wave_layer_len = lowmem_ ? core_layer_len_ : aux_layer_off;
     if (wave_layer_len == 0) {
       throw std::runtime_error("missing unified wavefield layer length");
     }
-    w_pre_d = wave + wave_layer_len * 0;
-    w_tmp_d = wave + wave_layer_len * 1;
-    w_rhs_d = wave + wave_layer_len * 2;
-    w_end_d = wave + wave_layer_len * 3;
+    if (lowmem_) {
+      char* base = reinterpret_cast<char*>(wave);
+      const size_t row_bytes = wave_layer_len * sizeof(__half);
+      w_pre_d = reinterpret_cast<float*>(base + 0 * row_bytes);
+      w_tmp_d = reinterpret_cast<float*>(base + 1 * row_bytes);
+      w_rhs_d = reinterpret_cast<float*>(base + 2 * row_bytes);
+      w_end_d = reinterpret_cast<float*>(base + 3 * row_bytes);
+      float* aux = ptr<float>(kBufPmlAux);
+      if (aux_layer_len_ > 0) {
+        if (aux == nullptr) {
+          throw std::runtime_error("missing PML auxiliary buffer");
+        }
+        const size_t arow = aux_layer_len_;
+        w_pre_aux_d = aux + 0 * arow;
+        w_tmp_aux_d = aux + 1 * arow;
+        w_rhs_aux_d = aux + 2 * arow;
+        w_end_aux_d = aux + 3 * arow;
+      }
+    } else {
+      w_pre_d = wave + wave_layer_len * 0;
+      w_tmp_d = wave + wave_layer_len * 1;
+      w_rhs_d = wave + wave_layer_len * 2;
+      w_end_d = wave + wave_layer_len * 3;
+    }
 
     if (halo_active_mpi) {
       halo_xcount = static_cast<size_t>(ncmp) *
@@ -968,7 +1106,8 @@ struct Simulation::Impl {
     halo_pack_x_apply_device(
         w, ncmp, g.nz, g.siz_iz, g.siz_icmp, g.ni1, g.ni2, halo_send_x[0],
         halo_send_x[1], g.neigh_x_low >= 0, g.neigh_x_high >= 0,
-        halo_stream);
+        halo_stream, lowmem_ ? 1 : 0,
+        lowmem_ ? ptr<float>(kBufScales) : nullptr);
     CUDACHECK(cudaEventRecord(halo_pack_done, halo_stream));
     CUDACHECK(cudaEventSynchronize(halo_pack_done));
     if (g.neigh_x_low >= 0) MPI_Start(&halo_x_sreq[0]);
@@ -990,11 +1129,13 @@ struct Simulation::Impl {
     halo_unpack_x_apply_device(
         w, ncmp, g.nx, g.nz, g.siz_iz, g.siz_icmp, halo_recv_x[0],
         halo_recv_x[1], g.neigh_x_low >= 0, g.neigh_x_high >= 0,
-        halo_stream);
+        halo_stream, lowmem_ ? 1 : 0,
+        lowmem_ ? ptr<float>(kBufScales) : nullptr);
     halo_pack_z_apply_device(
         w, ncmp, g.nx, g.siz_iz, g.siz_icmp, g.nk1, g.nk2, halo_send_z[0],
         halo_send_z[1], g.neigh_z_low >= 0, g.neigh_z_high >= 0,
-        halo_stream);
+        halo_stream, lowmem_ ? 1 : 0,
+        lowmem_ ? ptr<float>(kBufScales) : nullptr);
     CUDACHECK(cudaEventRecord(halo_pack_done, halo_stream));
     CUDACHECK(cudaEventSynchronize(halo_pack_done));
     if (g.neigh_z_low >= 0) MPI_Start(&halo_z_sreq[0]);
@@ -1010,7 +1151,8 @@ struct Simulation::Impl {
     halo_unpack_z_apply_device(
         w, ncmp, g.nx, g.nz, g.siz_iz, g.siz_icmp, halo_recv_z[0],
         halo_recv_z[1], g.neigh_z_low >= 0, g.neigh_z_high >= 0,
-        halo_stream);
+        halo_stream, lowmem_ ? 1 : 0,
+        lowmem_ ? ptr<float>(kBufScales) : nullptr);
     CUDACHECK(cudaEventRecord(halo_unpack_done, halo_stream));
     CUDACHECK(cudaStreamWaitEvent(0, halo_unpack_done, 0));
     halo_unpack_pending = true;
@@ -1105,7 +1247,9 @@ struct Simulation::Impl {
       sample_accum_kernel<<<grid, block>>>(
           w_end_d, sample_index_d, sample_weights_d, sample_accum_d,
           static_cast<int>(recv_slots), static_cast<int>(line_slots),
-          sample_accum_stride, local);
+          sample_accum_stride, local, lowmem_ ? 1 : 0,
+          lowmem_ ? ptr<float>(kBufScales) : nullptr,
+          static_cast<size_t>(siz_icmp));
       CUDACHECK(cudaGetLastError());
     }
 
@@ -1138,7 +1282,8 @@ struct Simulation::Impl {
             lb.i1, lb.k1, lb.di, lb.dk,
             static_cast<size_t>(siz_iz), siz_icmp,
             is_acoustic ? 1 : 0, snap.out_vel, snap.out_stress,
-            snap.out_strain, sg.ncomp);
+            snap.out_strain, sg.ncomp, lowmem_ ? 1 : 0,
+            lowmem_ ? ptr<float>(kBufScales) : nullptr);
         CUDACHECK(cudaGetLastError());
         sg.frames_used++;
       }
@@ -1316,6 +1461,31 @@ struct Simulation::Impl {
     return chunk;
   }
 
+  void lowmem_combine_tmp(float coef_a) {
+    if (!lowmem_) {
+      throw std::runtime_error("lowmem_combine_tmp requires LOWMEM=fp16");
+    }
+    if (core_layer_len_ > 0) {
+      size_t n = core_layer_len_;
+      dim3 block(256);
+      dim3 grid(static_cast<unsigned>((n + block.x - 1) / block.x));
+      rk_tmp_half_kernel<<<grid, block>>>(
+          reinterpret_cast<const __half*>(w_pre_d),
+          reinterpret_cast<const __half*>(w_rhs_d),
+          reinterpret_cast<__half*>(w_tmp_d), n,
+          siz_icmp, ptr<float>(kBufScales), coef_a);
+      CUDACHECK(cudaGetLastError());
+    }
+    if (aux_layer_len_ > 0 && w_pre_aux_d != nullptr) {
+      size_t n = aux_layer_len_;
+      dim3 block(256);
+      dim3 grid(static_cast<unsigned>((n + block.x - 1) / block.x));
+      rk_tmp_aux_kernel<<<grid, block>>>(
+          w_pre_aux_d, w_rhs_aux_d, w_tmp_aux_d, n, coef_a);
+      CUDACHECK(cudaGetLastError());
+    }
+  }
+
   void onestage(int it, int istage, float coef_a, float coef_b,
                 int stage_kind) {
     if (it < 0 || it >= nt_total) {
@@ -1325,11 +1495,18 @@ struct Simulation::Impl {
       throw std::runtime_error("onestage RK stage index out of range");
     }
     float* w_cur_d = (istage == 0) ? w_pre_d : w_tmp_d;
+    float* w_aux_cur_d = (istage == 0) ? w_pre_aux_d : w_tmp_aux_d;
     PmlLaunchDesc pml = pml_base;
     for (int fi = 0; fi < pml.nfaces; fi++) {
       PmlFaceDesc& f = pml.faces[fi];
-      f.aux_cur = w_cur_d + f.layer_offset;
-      f.aux_rhs = w_rhs_d + f.layer_offset;
+      if (lowmem_) {
+        const size_t rel = f.layer_offset - core_layer_len_;
+        f.aux_cur = w_aux_cur_d + rel;
+        f.aux_rhs = w_rhs_aux_d + rel;
+      } else {
+        f.aux_cur = w_cur_d + f.layer_offset;
+        f.aux_rhs = w_rhs_d + f.layer_offset;
+      }
     }
 
     const int ipair = it % fd.num_of_pairs;
@@ -1371,6 +1548,20 @@ struct Simulation::Impl {
     comb.stage_kind = stage_kind;
     comb.source_combine_index = ptr<int>(kBufSourceCombine);
     comb.source_combine_count = source_combine_count;
+    const int quantized = lowmem_ ? 1 : 0;
+    const float* qscales = lowmem_ ? ptr<float>(kBufScales) : nullptr;
+    comb.scales = qscales;
+    if (lowmem_) {
+      comb.aux_pre = w_pre_aux_d;
+      comb.aux_tmp = w_tmp_aux_d;
+      comb.aux_end = w_end_aux_d;
+      comb.aux_base_offset = core_layer_len_;
+    } else {
+      comb.aux_pre = comb.pre;
+      comb.aux_tmp = comb.tmp;
+      comb.aux_end = comb.end;
+      comb.aux_base_offset = 0;
+    }
 
     const int top_free = top_free_;
     const int vel_fs_min =
@@ -1386,7 +1577,7 @@ struct Simulation::Impl {
       sv_curv_col_boundary_pre_inner(
           CONST_MEDIUM_ACOUSTIC_ISO, w_cur_d, siz_icmp,
           gd_copy.ni1, gd_copy.ni, gd_copy.nk2, gd_copy.nz, siz_iz,
-          top_free);
+          top_free, quantized, qscales);
     }
 
     switch (medium_kind_) {
@@ -1397,7 +1588,7 @@ struct Simulation::Impl {
             ptr<float>(kBufMetricXiX), ptr<float>(kBufMetricXiZ),
             ptr<float>(kBufMetricZetaX), ptr<float>(kBufMetricZetaZ),
             ptr<float>(kBufMdLambda), ptr<float>(kBufMdMu), ptr<float>(kBufMdRho),
-            fd_ops, comb, top_free, vel_fs_min, stress_fs_min);
+            fd_ops, comb, top_free, vel_fs_min, stress_fs_min, quantized, qscales);
         break;
       case CONST_MEDIUM_ELASTIC_VTI:
         sv_curv_col_el_vti_rhs_inner(
@@ -1406,7 +1597,7 @@ struct Simulation::Impl {
             ptr<float>(kBufMetricXiX), ptr<float>(kBufMetricXiZ),
             ptr<float>(kBufMetricZetaX), ptr<float>(kBufMetricZetaZ),
             ptr<float>(kBufMdC11), ptr<float>(kBufMdC13), ptr<float>(kBufMdC33), ptr<float>(kBufMdC55), ptr<float>(kBufMdRho),
-            fd_ops, comb, top_free, vel_fs_min, stress_fs_min);
+            fd_ops, comb, top_free, vel_fs_min, stress_fs_min, quantized, qscales);
         break;
       case CONST_MEDIUM_ELASTIC_ANISO:
         sv_curv_col_el_aniso_rhs_inner(
@@ -1416,7 +1607,7 @@ struct Simulation::Impl {
             ptr<float>(kBufMetricZetaX), ptr<float>(kBufMetricZetaZ),
             ptr<float>(kBufMdC11), ptr<float>(kBufMdC13), ptr<float>(kBufMdC15),
             ptr<float>(kBufMdC33), ptr<float>(kBufMdC35), ptr<float>(kBufMdC55), ptr<float>(kBufMdRho),
-            fd_ops, comb, top_free, vel_fs_min, stress_fs_min);
+            fd_ops, comb, top_free, vel_fs_min, stress_fs_min, quantized, qscales);
         break;
       case CONST_MEDIUM_ACOUSTIC_ISO:
         sv_curv_col_ac_iso_rhs_inner(
@@ -1425,7 +1616,7 @@ struct Simulation::Impl {
             ptr<float>(kBufMetricXiX), ptr<float>(kBufMetricXiZ),
             ptr<float>(kBufMetricZetaX), ptr<float>(kBufMetricZetaZ),
             ptr<float>(kBufMdKappa), ptr<float>(kBufMdRho),
-            fd_ops, comb, top_free, vel_fs_min, stress_fs_min);
+            fd_ops, comb, top_free, vel_fs_min, stress_fs_min, quantized, qscales);
         break;
       default:
         throw std::runtime_error("Unsupported medium type in CUDA driver");
@@ -1468,7 +1659,8 @@ struct Simulation::Impl {
         src_force_actived, src_moment_actived,
         ptr<int>(kBufSrcItBegin), ptr<int>(kBufSrcItEnd), ptr<int>(kBufSrcExtNum),
         ptr<int>(kBufSrcExtIndx), ptr<float>(kBufSrcExtCoef),
-        ptr<float>(kBufSrcFx), ptr<float>(kBufSrcFz), ptr<float>(kBufSrcMxx), ptr<float>(kBufSrcMzz), ptr<float>(kBufSrcMxz));
+        ptr<float>(kBufSrcFx), ptr<float>(kBufSrcFz), ptr<float>(kBufSrcMxx), ptr<float>(kBufSrcMzz), ptr<float>(kBufSrcMxz),
+        quantized, qscales);
   }
 
 };
@@ -1486,11 +1678,28 @@ void Simulation::onestage(int it, int istage, float coef_a, float coef_b,
   impl_->onestage(it, istage, coef_a, coef_b, stage_kind);
 }
 
-void Simulation::set_levels(float* pre, float* tmp, float* rhs, float* end) {
+void Simulation::set_levels(float* pre, float* tmp, float* rhs, float* end,
+                            float* aux_pre, float* aux_tmp,
+                            float* aux_rhs, float* aux_end) {
   impl_->w_pre_d = pre;
   impl_->w_tmp_d = tmp;
   impl_->w_rhs_d = rhs;
   impl_->w_end_d = end;
+  if (aux_pre != nullptr || aux_tmp != nullptr ||
+      aux_rhs != nullptr || aux_end != nullptr) {
+    impl_->w_pre_aux_d = aux_pre;
+    impl_->w_tmp_aux_d = aux_tmp;
+    impl_->w_rhs_aux_d = aux_rhs;
+    impl_->w_end_aux_d = aux_end;
+  }
+}
+
+void Simulation::lowmem_rk_combine_tmp(float coef_a) {
+  impl_->lowmem_combine_tmp(coef_a);
+}
+
+bool Simulation::lowmem() const {
+  return impl_->lowmem_;
 }
 
 void Simulation::sample_step(int it) {

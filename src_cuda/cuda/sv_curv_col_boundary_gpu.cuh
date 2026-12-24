@@ -31,7 +31,8 @@ struct PmlLaunchDesc {
 
 void sv_curv_col_boundary_pre_inner(
     int medium_type, float* w_cur_d, size_t siz_icmp,
-    int ni1, int ni, int nk2, int nz, size_t siz_iz, int top_free);
+    int ni1, int ni, int nk2, int nz, size_t siz_iz, int top_free,
+    int quantized, const float* scales);
 
 void sv_curv_col_boundary_post_inner(
     int medium_type, float* w_cur_d, float* w_rhs_d,
@@ -53,4 +54,5 @@ void sv_curv_col_boundary_post_inner(
     const int* src_ext_num, const int* src_ext_indx,
     const float* src_ext_coef,
     const float* src_Fx, const float* src_Fz, const float* src_Mxx,
-    const float* src_Mzz, const float* src_Mxz);
+    const float* src_Mzz, const float* src_Mxz,
+    int quantized, const float* scales);

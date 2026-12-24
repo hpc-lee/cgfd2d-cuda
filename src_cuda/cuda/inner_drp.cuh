@@ -4,6 +4,7 @@
 
 #include "fd_const.cuh"
 #include "fd_t.h"
+#include "lowmem.cuh"
 
 __device__ __forceinline__ void rk_combine_elem(
     const rk_combine_t& c, const float* pre, float* tmp, float* end,
@@ -62,6 +63,56 @@ __device__ __forceinline__ void rk_combine_three(
   }
 }
 
+template <bool LM>
+__device__ __forceinline__ void rk_combine_elem_wave(
+    const rk_combine_t& c, const float* scales, int comp,
+    size_t siz_icmp, size_t iptr, float rhs) {
+  if (c.stage_kind < 0) return;
+  auto pre = wave_cview<LM>(c.pre, comp, siz_icmp, scales);
+  auto tmp = wave_view<LM>(c.tmp, comp, siz_icmp, scales);
+  auto end = wave_view<LM>(c.end, comp, siz_icmp, scales);
+  if (c.stage_kind == 0) {
+    const float pv = pre[iptr];
+    tmp[iptr] = pv + c.coef_a * rhs;
+    end[iptr] = pv + c.coef_b * rhs;
+  } else if (c.stage_kind == 1 || c.stage_kind == 2) {
+    end[iptr] = end[iptr] + c.coef_b * rhs;
+  }
+}
+
+template <bool LM>
+__device__ __forceinline__ void rk_combine_five_wave(
+    const rk_combine_t& c, const float* scales, size_t siz_icmp,
+    size_t iptr, int ak, int top_free, int vel_fs_min,
+    int stress_fs_min, float vx, float vz, float txx, float tzz,
+    float txz) {
+  if (c.stage_kind < 0) return;
+  if (c.source_mask[iptr] & 3) return;
+  if (!(top_free && ak >= vel_fs_min)) {
+    rk_combine_elem_wave<LM>(c, scales, 0, siz_icmp, iptr, vx);
+    rk_combine_elem_wave<LM>(c, scales, 1, siz_icmp, iptr, vz);
+  }
+  if (!(top_free && ak >= stress_fs_min)) {
+    rk_combine_elem_wave<LM>(c, scales, 2, siz_icmp, iptr, txx);
+    rk_combine_elem_wave<LM>(c, scales, 3, siz_icmp, iptr, tzz);
+    rk_combine_elem_wave<LM>(c, scales, 4, siz_icmp, iptr, txz);
+  }
+}
+
+template <bool LM>
+__device__ __forceinline__ void rk_combine_three_wave(
+    const rk_combine_t& c, const float* scales, size_t siz_icmp,
+    size_t iptr, int ak, int top_free, int vel_fs_min,
+    int stress_fs_min, float vx, float vz, float p) {
+  if (c.stage_kind < 0) return;
+  if (c.source_mask[iptr] & 3) return;
+  rk_combine_elem_wave<LM>(c, scales, 0, siz_icmp, iptr, vx);
+  rk_combine_elem_wave<LM>(c, scales, 1, siz_icmp, iptr, vz);
+  if (!(top_free && ak >= stress_fs_min)) {
+    rk_combine_elem_wave<LM>(c, scales, 2, siz_icmp, iptr, p);
+  }
+}
+
 // Inner-region finite-difference configuration.
 // The selected configuration after benchmarking is 64 x 4 threads processing
 // one x point per thread; INNER_PTS keeps the multi-x loop available.
@@ -77,9 +128,9 @@ __device__ __forceinline__ void rk_combine_three(
 
 // Fixed 5-point DRP derivative along x. DIR=0 uses indices [-1,0,1,2,3],
 // DIR=1 uses [-3,-2,-1,0,1]. The coefficient blocks match c_fdx_coef.
-template <int DIR>
+template <int DIR, typename Arr>
 __device__ __forceinline__ float fd_drp_dx(
-    const float* __restrict__ f, size_t iptr) {
+    const Arr& f, size_t iptr) {
   const float* c = c_fdx_coef + DIR * 5;
   if constexpr (DIR == 0) {
     return c[0] * f[iptr - 1] + c[1] * f[iptr]
@@ -94,9 +145,9 @@ __device__ __forceinline__ float fd_drp_dx(
 
 // Fixed 5-point DRP derivative along z. DIR selects the same two
 // orientations; c_fdz_coef blocks 3 and 4 hold the DRP coefficients.
-template <int DIR>
+template <int DIR, typename Arr>
 __device__ __forceinline__ float fd_drp_dz(
-    const float* __restrict__ f, size_t iptr, size_t siz_iz) {
+    const Arr& f, size_t iptr, size_t siz_iz) {
   const float* c = c_fdz_coef + (3 + DIR) * 5;
   if constexpr (DIR == 0) {
     return c[0] * f[iptr - siz_iz] + c[1] * f[iptr]
@@ -116,7 +167,8 @@ __device__ __forceinline__ float fd_drp_dz(
 template <int ZDIR, int ZR>
 struct InnerZWindow {
   float v[ZR + 4];
-  __device__ __forceinline__ void load(const float* __restrict__ f,
+  template <typename Arr>
+  __device__ __forceinline__ void load(const Arr& f,
                                        size_t iptr, size_t siz_iz,
                                        int active) {
     constexpr int start = (ZDIR == 0) ? -1 : -3;

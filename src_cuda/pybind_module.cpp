@@ -175,15 +175,26 @@ float* device_float_ptr(const py::object& tensor, const std::string& name) {
   }
   const std::string dtype =
       py::str(tensor.attr("dtype")).cast<std::string>();
-  if (dtype.find("float32") == std::string::npos) {
+  if (dtype.find("float32") == std::string::npos &&
+      dtype.find("float16") == std::string::npos) {
     throw std::runtime_error(name + " has dtype " + dtype +
-                             ", expected torch.float32");
+                             ", expected torch.float32 or torch.float16");
   }
   if (tensor.attr("numel")().cast<int64_t>() <= 0) {
     throw std::runtime_error(name + " is empty");
   }
   return reinterpret_cast<float*>(
       tensor.attr("data_ptr")().cast<uintptr_t>());
+}
+
+float* optional_device_float_ptr(const py::object& tensor,
+                                 const std::string& name) {
+  if (tensor.is_none()) return nullptr;
+  if (!py::hasattr(tensor, "data_ptr") || !py::hasattr(tensor, "is_cuda")) {
+    throw std::runtime_error(name + " is not a torch tensor");
+  }
+  if (tensor.attr("numel")().cast<int64_t>() <= 0) return nullptr;
+  return device_float_ptr(tensor, name);
 }
 
 } // namespace
@@ -261,14 +272,27 @@ PYBIND11_MODULE(_cuda, m) {
            py::arg("stage_kind") = -1)
       .def("set_levels",
            [](Simulation& s, const py::object& pre, const py::object& tmp,
-              const py::object& rhs, const py::object& end) {
+              const py::object& rhs, const py::object& end,
+              const py::object& aux_pre, const py::object& aux_tmp,
+              const py::object& aux_rhs, const py::object& aux_end) {
              s.set_levels(
                  device_float_ptr(pre, "level.pre"),
                  device_float_ptr(tmp, "level.tmp"),
                  device_float_ptr(rhs, "level.rhs"),
-                 device_float_ptr(end, "level.end"));
+                 device_float_ptr(end, "level.end"),
+                 optional_device_float_ptr(aux_pre, "level.aux_pre"),
+                 optional_device_float_ptr(aux_tmp, "level.aux_tmp"),
+                 optional_device_float_ptr(aux_rhs, "level.aux_rhs"),
+                 optional_device_float_ptr(aux_end, "level.aux_end"));
            },
-           py::arg("pre"), py::arg("tmp"), py::arg("rhs"), py::arg("end"))
+           py::arg("pre"), py::arg("tmp"), py::arg("rhs"), py::arg("end"),
+           py::arg("aux_pre") = py::none(),
+           py::arg("aux_tmp") = py::none(),
+           py::arg("aux_rhs") = py::none(),
+           py::arg("aux_end") = py::none())
+      .def("lowmem", &Simulation::lowmem)
+      .def("lowmem_rk_combine_tmp", &Simulation::lowmem_rk_combine_tmp,
+           py::arg("coef_a"))
       .def("sample_step", &Simulation::sample_step, py::arg("it"))
       .def("finish_chunk",
            [](Simulation& s) {

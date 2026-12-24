@@ -24,9 +24,15 @@ template <int MEDIUM>
 struct Policy {
   static constexpr bool acoustic = (MEDIUM == CONST_MEDIUM_ACOUSTIC_ISO);
 
+  template <bool LM>
   __device__ __forceinline__ static void load_medium(
-      const float* rho, const float* a, const float* b, const float* c,
-      const float* d, const float* e, const float* f,
+      const ScaledArray<LM, true>& rho,
+      const ScaledArray<LM, true>& a,
+      const ScaledArray<LM, true>& b,
+      const ScaledArray<LM, true>& c,
+      const ScaledArray<LM, true>& d,
+      const ScaledArray<LM, true>& e,
+      const ScaledArray<LM, true>& f,
       size_t iptr, MedVals& v) {
     if constexpr (MEDIUM == CONST_MEDIUM_ACOUSTIC_ISO) {
       v.kappa = a[iptr];
@@ -144,20 +150,74 @@ struct Policy {
 };
 
 template <int MEDIUM>
+__device__ __forceinline__ int med_scale_slot(int role) {
+  if constexpr (MEDIUM == CONST_MEDIUM_ACOUSTIC_ISO) {
+    return role == 0 ? 0 : 1;
+  } else if constexpr (MEDIUM == CONST_MEDIUM_ELASTIC_ISO) {
+    if (role == 0) return 0;
+    if (role == 1) return 2;
+    return 3;
+  } else if constexpr (MEDIUM == CONST_MEDIUM_ELASTIC_VTI) {
+    if (role == 0) return 0;
+    if (role == 1) return 4;
+    if (role == 2) return 5;
+    if (role == 3) return 7;
+    return 9;
+  } else {
+    if (role == 0) return 0;
+    if (role == 1) return 4;
+    if (role == 2) return 5;
+    if (role == 3) return 6;
+    if (role == 4) return 7;
+    if (role == 5) return 8;
+    return 9;
+  }
+}
+
+template <int MEDIUM, bool LM>
+struct MedView {
+  ScaledArray<LM, true> rho, a, b, c, d, e, f;
+  __device__ __forceinline__ MedView(
+      const float* rho_raw, const float* a_raw, const float* b_raw,
+      const float* c_raw, const float* d_raw, const float* e_raw,
+      const float* f_raw, const float* scales) :
+      rho(make_cview<LM>(rho_raw, scales_medium(
+          scales, med_scale_slot<MEDIUM>(0)))),
+      a(make_cview<LM>(a_raw, scales_medium(
+          scales, med_scale_slot<MEDIUM>(1)))),
+      b(make_cview<LM>(b_raw, scales_medium(
+          scales, med_scale_slot<MEDIUM>(2)))),
+      c(make_cview<LM>(c_raw, scales_medium(
+          scales, med_scale_slot<MEDIUM>(3)))),
+      d(make_cview<LM>(d_raw, scales_medium(
+          scales, med_scale_slot<MEDIUM>(4)))),
+      e(make_cview<LM>(e_raw, scales_medium(
+          scales, med_scale_slot<MEDIUM>(5)))),
+      f(make_cview<LM>(f_raw, scales_medium(
+          scales, med_scale_slot<MEDIUM>(6)))) {}
+};
+
+template <int MEDIUM, bool LM>
 __device__ __forceinline__ void run_timg_elastic(
     size_t siz_icmp, size_t siz_iz,
     int ni1, int ni, int nk2,
-    const float* xi_x, const float* xi_z,
-    const float* zt_x, const float* zt_z,
-    const float* jac3d, const float* rho,
+    const float* xi_x_raw, const float* xi_z_raw,
+    const float* zt_x_raw, const float* zt_z_raw,
+    const float* jac3d_raw, const float* rho_raw,
     const fd_stage_ops_t& fd_ops, const rk_combine_t& comb,
-    float* w_cur_d, float* w_rhs_d) {
-  float* Txx = w_cur_d + 2 * siz_icmp;
-  float* Tzz = w_cur_d + 3 * siz_icmp;
-  float* Txz = w_cur_d + 4 * siz_icmp;
-  float* hVx = w_rhs_d + 0 * siz_icmp;
-  float* hVz = w_rhs_d + 1 * siz_icmp;
-  const float* slw3d = rho;
+    float* w_cur_d, float* w_rhs_d, const float* scales) {
+  auto Txx = wave_cview<LM>(w_cur_d, 2, siz_icmp, scales);
+  auto Tzz = wave_cview<LM>(w_cur_d, 3, siz_icmp, scales);
+  auto Txz = wave_cview<LM>(w_cur_d, 4, siz_icmp, scales);
+  auto hVx = wave_view<LM>(w_rhs_d, 0, siz_icmp, scales);
+  auto hVz = wave_view<LM>(w_rhs_d, 1, siz_icmp, scales);
+  auto xi_x = make_cview<LM>(xi_x_raw, scales_metric(scales, 0));
+  auto xi_z = make_cview<LM>(xi_z_raw, scales_metric(scales, 1));
+  auto zt_x = make_cview<LM>(zt_x_raw, scales_metric(scales, 2));
+  auto zt_z = make_cview<LM>(zt_z_raw, scales_metric(scales, 3));
+  auto jac3d = make_cview<LM>(jac3d_raw, scales_metric(scales, 4));
+  auto slw3d = make_cview<LM>(rho_raw, scales_medium(
+      scales, med_scale_slot<MEDIUM>(0)));
 
   const float* lfdx_coef = c_fdx_coef + fd_ops.fdx_coef_off;
   const float* lfdz_coef = c_fdz_coef + fd_ops.fdz_coef_off;
@@ -210,9 +270,7 @@ __device__ __forceinline__ void run_timg_elastic(
       hVx[iptr] = outVx;
       if (comb.stage_kind >= 0 &&
           (comb.source_mask[iptr] & 3) == 0) {
-        rk_combine_elem(comb, comb.pre + 0 * siz_icmp,
-                        comb.tmp + 0 * siz_icmp,
-                        comb.end + 0 * siz_icmp, iptr, outVx);
+        rk_combine_elem_wave<LM>(comb, scales, 0, siz_icmp, iptr, outVx);
       }
 
       for (n = 0; n < fdx_len; n++) {
@@ -238,35 +296,36 @@ __device__ __forceinline__ void run_timg_elastic(
       hVz[iptr] = outVz;
       if (comb.stage_kind >= 0 &&
           (comb.source_mask[iptr] & 3) == 0) {
-        rk_combine_elem(comb, comb.pre + 1 * siz_icmp,
-                        comb.tmp + 1 * siz_icmp,
-                        comb.end + 1 * siz_icmp, iptr, outVz);
+        rk_combine_elem_wave<LM>(comb, scales, 1, siz_icmp, iptr, outVz);
       }
     }
   }
 }
 
-template <int MEDIUM>
+template <int MEDIUM, bool LM>
 __device__ __forceinline__ void run_vlow(
     size_t siz_icmp, size_t siz_iz,
     int ni1, int ni, int nk2,
-    const float* xi_x, const float* xi_z,
-    const float* zt_x, const float* zt_z,
-    const float* rho, const float* md_a, const float* md_b,
-    const float* md_c, const float* md_d, const float* md_e,
-    const float* md_f,
+    const float* xi_x_raw, const float* xi_z_raw,
+    const float* zt_x_raw, const float* zt_z_raw,
+    const float* rho_raw, const float* md_a_raw, const float* md_b_raw,
+    const float* md_c_raw, const float* md_d_raw, const float* md_e_raw,
+    const float* md_f_raw,
     const fd_stage_ops_t& fd_ops, const rk_combine_t& comb,
-    float* w_cur_d, float* w_rhs_d, float* vecVx2Vz) {
+    float* w_cur_d, float* w_rhs_d, float* vecVx2Vz,
+    const float* scales) {
   constexpr bool acoustic = Policy<MEDIUM>::acoustic;
-  float* Vx = w_cur_d + 0 * siz_icmp;
-  float* Vz = w_cur_d + 1 * siz_icmp;
-  float* hTxx = w_rhs_d + 2 * siz_icmp;
-  float* hTzz = nullptr;
-  float* hTxz = nullptr;
-  if constexpr (!acoustic) {
-    hTzz = w_rhs_d + 3 * siz_icmp;
-    hTxz = w_rhs_d + 4 * siz_icmp;
-  }
+  auto Vx = wave_cview<LM>(w_cur_d, 0, siz_icmp, scales);
+  auto Vz = wave_cview<LM>(w_cur_d, 1, siz_icmp, scales);
+  auto hTxx = wave_view<LM>(w_rhs_d, 2, siz_icmp, scales);
+  auto xi_x = make_cview<LM>(xi_x_raw, scales_metric(scales, 0));
+  auto xi_z = make_cview<LM>(xi_z_raw, scales_metric(scales, 1));
+  auto zt_x = make_cview<LM>(zt_x_raw, scales_metric(scales, 2));
+  auto zt_z = make_cview<LM>(zt_z_raw, scales_metric(scales, 3));
+  MedView<MEDIUM, LM> med(rho_raw, md_a_raw, md_b_raw, md_c_raw,
+                          md_d_raw, md_e_raw, md_f_raw, scales);
+  auto hTzz = wave_view<LM>(w_rhs_d, 3, siz_icmp, scales);
+  auto hTxz = wave_view<LM>(w_rhs_d, 4, siz_icmp, scales);
   const float* lfdx_coef = c_fdx_coef + fd_ops.fdx_coef_off;
   int k;
   int n_fd;
@@ -301,7 +360,8 @@ __device__ __forceinline__ void run_vlow(
       ztx = zt_x[iptr];
       ztz = zt_z[iptr];
       MedVals mv;
-      Policy<MEDIUM>::load_medium(rho, md_a, md_b, md_c, md_d, md_e, md_f, iptr, mv);
+      Policy<MEDIUM>::load_medium(med.rho, med.a, med.b, med.c,
+                                  med.d, med.e, med.f, iptr, mv);
       M_FD_SHIFT(DxVx, Vx, iptr, fdx_len, lfdx_shift, lfdx_coef, n_fd);
       M_FD_SHIFT(DxVz, Vz, iptr, fdx_len, lfdx_shift, lfdx_coef, n_fd);
       if constexpr (acoustic) {
@@ -319,9 +379,7 @@ __device__ __forceinline__ void run_vlow(
         hTxx[iptr] = outTxx;
         if (comb.stage_kind >= 0 &&
           (comb.source_mask[iptr] & 3) == 0) {
-          rk_combine_elem(comb, comb.pre + 2 * siz_icmp,
-                          comb.tmp + 2 * siz_icmp,
-                          comb.end + 2 * siz_icmp, iptr, outTxx);
+          rk_combine_elem_wave<LM>(comb, scales, 2, siz_icmp, iptr, outTxx);
         }
       } else {
         if (k == nk2) {
@@ -342,24 +400,18 @@ __device__ __forceinline__ void run_vlow(
         hTxz[iptr] = hxz;
         if (comb.stage_kind >= 0 &&
           (comb.source_mask[iptr] & 3) == 0) {
-          rk_combine_elem(comb, comb.pre + 2 * siz_icmp,
-                          comb.tmp + 2 * siz_icmp,
-                          comb.end + 2 * siz_icmp, iptr, hxx);
-          rk_combine_elem(comb, comb.pre + 3 * siz_icmp,
-                          comb.tmp + 3 * siz_icmp,
-                          comb.end + 3 * siz_icmp, iptr, hzz);
-          rk_combine_elem(comb, comb.pre + 4 * siz_icmp,
-                          comb.tmp + 4 * siz_icmp,
-                          comb.end + 4 * siz_icmp, iptr, hxz);
+          rk_combine_elem_wave<LM>(comb, scales, 2, siz_icmp, iptr, hxx);
+          rk_combine_elem_wave<LM>(comb, scales, 3, siz_icmp, iptr, hzz);
+          rk_combine_elem_wave<LM>(comb, scales, 4, siz_icmp, iptr, hxz);
         }
       }
     }
   }
 }
 
-template <int MEDIUM>
+template <int MEDIUM, bool LM>
 __device__ __forceinline__ void run_source(
-    size_t siz_icmp, const float* jac3d, const float* rho,
+    size_t siz_icmp, const float* jac3d_raw, const float* rho_raw,
     float* w_rhs_d,
     int src_total_number, int src_max_nt, int src_max_stage,
     int src_max_ext, int src_it, int src_istage,
@@ -369,18 +421,16 @@ __device__ __forceinline__ void run_source(
     const float* src_ext_coef,
     const float* src_Fx, const float* src_Fz,
     const float* src_Mxx, const float* src_Mzz, const float* src_Mxz,
-    size_t source_thread) {
+    size_t source_thread, const float* scales) {
   constexpr bool acoustic = Policy<MEDIUM>::acoustic;
-  float* hVx = w_rhs_d + 0 * siz_icmp;
-  float* hVz = w_rhs_d + 1 * siz_icmp;
-  float* hTxx = w_rhs_d + 2 * siz_icmp;
-  float* hTzz = nullptr;
-  float* hTxz = nullptr;
-  if constexpr (!acoustic) {
-    hTzz = w_rhs_d + 3 * siz_icmp;
-    hTxz = w_rhs_d + 4 * siz_icmp;
-  }
-  const float* slw3d = rho;
+  auto hVx = wave_view<LM>(w_rhs_d, 0, siz_icmp, scales);
+  auto hVz = wave_view<LM>(w_rhs_d, 1, siz_icmp, scales);
+  auto hTxx = wave_view<LM>(w_rhs_d, 2, siz_icmp, scales);
+  auto hTzz = wave_view<LM>(w_rhs_d, 3, siz_icmp, scales);
+  auto hTxz = wave_view<LM>(w_rhs_d, 4, siz_icmp, scales);
+  auto jac3d = make_cview<LM>(jac3d_raw, scales_metric(scales, 4));
+  auto slw3d = make_cview<LM>(rho_raw, scales_medium(
+      scales, med_scale_slot<MEDIUM>(0)));
   int max_ext = src_max_ext;
   float fx, fz;
   float Mxx, Mzz, Mxz;
@@ -416,19 +466,68 @@ __device__ __forceinline__ void run_source(
         float coef = ptr_ext_coef[i_ext];
         if (src_force_actived == 1) {
           float V = coef * slw3d[iptr] / jac3d[iptr];
-          atomicAdd(&hVx[iptr], fx * V);
-          atomicAdd(&hVz[iptr], fz * V);
+          scaled_atomic_add<LM>(hVx, iptr, fx * V);
+          scaled_atomic_add<LM>(hVz, iptr, fz * V);
         }
         if (src_moment_actived == 1) {
           float rjac = coef / jac3d[iptr];
-          atomicAdd(&hTxx[iptr], -Mxx * rjac);
+          scaled_atomic_add<LM>(hTxx, iptr, -Mxx * rjac);
           if constexpr (!acoustic) {
-            atomicAdd(&hTzz[iptr], -Mzz * rjac);
-            atomicAdd(&hTxz[iptr], -Mxz * rjac);
+            scaled_atomic_add<LM>(hTzz, iptr, -Mzz * rjac);
+            scaled_atomic_add<LM>(hTxz, iptr, -Mxz * rjac);
           }
         }
       }
     }
+  }
+}
+
+template <int MEDIUM, bool LM>
+__device__ __forceinline__ void boundary_post_body(
+    float* w_cur_d, float* w_rhs_d,
+    size_t siz_icmp, size_t siz_iz,
+    int ni1, int ni, int nk2,
+    const float* xi_x, const float* xi_z,
+    const float* zt_x, const float* zt_z,
+    const float* jac3d,
+    const float* rho, const float* md_a, const float* md_b,
+    const float* md_c, const float* md_d, const float* md_e,
+    const float* md_f,
+    fd_stage_ops_t fd_ops, rk_combine_t comb,
+    float* vecVx2Vz, int top_free, int free_blocks,
+    int src_total_number, int src_max_nt, int src_max_stage,
+    int src_max_ext, int src_it, int src_istage,
+    int src_force_actived, int src_moment_actived,
+    const int* src_it_begin, const int* src_it_end,
+    const int* src_ext_num, const int* src_ext_indx,
+    const float* src_ext_coef,
+    const float* src_Fx, const float* src_Fz,
+    const float* src_Mxx, const float* src_Mzz,
+    const float* src_Mxz, const float* scales) {
+  if (blockIdx.x < static_cast<unsigned int>(free_blocks)) {
+    if (!top_free) return;
+    if constexpr (!Policy<MEDIUM>::acoustic) {
+      run_timg_elastic<MEDIUM, LM>(
+          siz_icmp, siz_iz, ni1, ni, nk2,
+          xi_x, xi_z, zt_x, zt_z, jac3d, rho, fd_ops, comb,
+          w_cur_d, w_rhs_d, scales);
+    }
+    run_vlow<MEDIUM, LM>(
+        siz_icmp, siz_iz, ni1, ni, nk2,
+        xi_x, xi_z, zt_x, zt_z,
+        rho, md_a, md_b, md_c, md_d, md_e, md_f,
+        fd_ops, comb, w_cur_d, w_rhs_d, vecVx2Vz, scales);
+  } else {
+    size_t source_thread =
+        (static_cast<size_t>(blockIdx.x) - free_blocks) * blockDim.x +
+        threadIdx.x;
+    run_source<MEDIUM, LM>(
+        siz_icmp, jac3d, rho, w_rhs_d,
+        src_total_number, src_max_nt, src_max_stage, src_max_ext,
+        src_it, src_istage, src_force_actived, src_moment_actived,
+        src_it_begin, src_it_end, src_ext_num, src_ext_indx,
+        src_ext_coef, src_Fx, src_Fz, src_Mxx, src_Mzz, src_Mxz,
+        source_thread, scales);
   }
 }
 
@@ -452,81 +551,97 @@ __global__ void __launch_bounds__(64) boundary_post_kernel(
     const int* src_ext_num, const int* src_ext_indx,
     const float* src_ext_coef,
     const float* src_Fx, const float* src_Fz,
-    const float* src_Mxx, const float* src_Mzz, const float* src_Mxz) {
-  if (blockIdx.x < static_cast<unsigned int>(free_blocks)) {
-    if (!top_free) return;
-    if constexpr (!Policy<MEDIUM>::acoustic) {
-      run_timg_elastic<MEDIUM>(
-          siz_icmp, siz_iz, ni1, ni, nk2,
-          xi_x, xi_z, zt_x, zt_z, jac3d, rho, fd_ops, comb,
-          w_cur_d, w_rhs_d);
-    }
-    run_vlow<MEDIUM>(
-        siz_icmp, siz_iz, ni1, ni, nk2,
-        xi_x, xi_z, zt_x, zt_z,
+    const float* src_Mxx, const float* src_Mzz,
+    const float* src_Mxz, int quantized, const float* scales) {
+  if (quantized) {
+    boundary_post_body<MEDIUM, true>(
+        w_cur_d, w_rhs_d, siz_icmp, siz_iz, ni1, ni, nk2,
+        xi_x, xi_z, zt_x, zt_z, jac3d,
         rho, md_a, md_b, md_c, md_d, md_e, md_f,
-        fd_ops, comb, w_cur_d, w_rhs_d, vecVx2Vz);
-  } else {
-    size_t source_thread =
-        (static_cast<size_t>(blockIdx.x) - free_blocks) * blockDim.x +
-        threadIdx.x;
-    run_source<MEDIUM>(
-        siz_icmp, jac3d, rho, w_rhs_d,
+        fd_ops, comb, vecVx2Vz, top_free, free_blocks,
         src_total_number, src_max_nt, src_max_stage, src_max_ext,
         src_it, src_istage, src_force_actived, src_moment_actived,
         src_it_begin, src_it_end, src_ext_num, src_ext_indx,
         src_ext_coef, src_Fx, src_Fz, src_Mxx, src_Mzz, src_Mxz,
-        source_thread);
+        scales);
+  } else {
+    boundary_post_body<MEDIUM, false>(
+        w_cur_d, w_rhs_d, siz_icmp, siz_iz, ni1, ni, nk2,
+        xi_x, xi_z, zt_x, zt_z, jac3d,
+        rho, md_a, md_b, md_c, md_d, md_e, md_f,
+        fd_ops, comb, vecVx2Vz, top_free, free_blocks,
+        src_total_number, src_max_nt, src_max_stage, src_max_ext,
+        src_it, src_istage, src_force_actived, src_moment_actived,
+        src_it_begin, src_it_end, src_ext_num, src_ext_indx,
+        src_ext_coef, src_Fx, src_Fz, src_Mxx, src_Mzz, src_Mxz,
+        scales);
   }
 }
 
-__global__ void __launch_bounds__(64) boundary_acoustic_timg_kernel(
+template <bool LM>
+__device__ __forceinline__ void boundary_acoustic_timg_body(
     float* w_cur_d, size_t siz_icmp,
-    int ni1, int ni, int nk2, int nz, size_t siz_iz) {
-  float* P = w_cur_d + 2 * siz_icmp;
+    int ni1, int ni, int nk2, int nz, size_t siz_iz,
+    const float* scales) {
+  auto P = wave_view<LM>(w_cur_d, 2, siz_icmp, scales);
   size_t ix = blockIdx.x * blockDim.x + threadIdx.x;
   for (int k = nk2; k < nz; k++) {
     if (ix < static_cast<size_t>(ni)) {
       size_t iptr = (ix + ni1) + k * siz_iz;
       if (k == nk2) {
-        P[iptr] = 0.0;
+        P[iptr] = 0.0f;
       }
       int k_phy = nk2 - (k - nk2);
       size_t iptr_phy = (ix + ni1) + k_phy * siz_iz;
-      P[iptr] = -P[iptr_phy];
+      P[iptr] = -static_cast<float>(P[iptr_phy]);
     }
   }
 }
 
-template <int MEDIUM>
+__global__ void __launch_bounds__(64) boundary_acoustic_timg_kernel(
+    float* w_cur_d, size_t siz_icmp,
+    int ni1, int ni, int nk2, int nz, size_t siz_iz,
+    int quantized, const float* scales) {
+  if (quantized) {
+    boundary_acoustic_timg_body<true>(
+        w_cur_d, siz_icmp, ni1, ni, nk2, nz, siz_iz, scales);
+  } else {
+    boundary_acoustic_timg_body<false>(
+        w_cur_d, siz_icmp, ni1, ni, nk2, nz, siz_iz, scales);
+  }
+}
+
+template <int MEDIUM, bool LM>
 __device__ __forceinline__ void apply_pml_face_point(
     const PmlFaceDesc& fd, size_t ix, size_t iz,
     float* w_cur_d, float* w_rhs_d,
     size_t siz_icmp, size_t siz_iz,
-    const float* xi_x, const float* xi_z,
-    const float* zt_x, const float* zt_z,
-    const float* rho, const float* md_a, const float* md_b,
-    const float* md_c, const float* md_d, const float* md_e,
-    const float* md_f,
+    const float* xi_x_raw, const float* xi_z_raw,
+    const float* zt_x_raw, const float* zt_z_raw,
+    const float* rho_raw, const float* md_a_raw,
+    const float* md_b_raw, const float* md_c_raw,
+    const float* md_d_raw, const float* md_e_raw,
+    const float* md_f_raw,
     const fd_stage_ops_t& fd_ops, const rk_combine_t& comb,
-    float* vecVx2Vz, int top_free, int nk2) {
+    float* vecVx2Vz, int top_free, int nk2,
+    const float* scales) {
   constexpr bool acoustic = Policy<MEDIUM>::acoustic;
-  float* Vx = w_cur_d + 0 * siz_icmp;
-  float* Vz = w_cur_d + 1 * siz_icmp;
-  float* Txx = w_cur_d + 2 * siz_icmp;
-  float* Tzz = nullptr;
-  float* Txz = nullptr;
-  float* hVx = w_rhs_d + 0 * siz_icmp;
-  float* hVz = w_rhs_d + 1 * siz_icmp;
-  float* hTxx = w_rhs_d + 2 * siz_icmp;
-  float* hTzz = nullptr;
-  float* hTxz = nullptr;
-  if constexpr (!acoustic) {
-    Tzz = w_cur_d + 3 * siz_icmp;
-    Txz = w_cur_d + 4 * siz_icmp;
-    hTzz = w_rhs_d + 3 * siz_icmp;
-    hTxz = w_rhs_d + 4 * siz_icmp;
-  }
+  auto xi_x = make_cview<LM>(xi_x_raw, scales_metric(scales, 0));
+  auto xi_z = make_cview<LM>(xi_z_raw, scales_metric(scales, 1));
+  auto zt_x = make_cview<LM>(zt_x_raw, scales_metric(scales, 2));
+  auto zt_z = make_cview<LM>(zt_z_raw, scales_metric(scales, 3));
+  MedView<MEDIUM, LM> med(rho_raw, md_a_raw, md_b_raw, md_c_raw,
+                          md_d_raw, md_e_raw, md_f_raw, scales);
+  auto Vx = wave_cview<LM>(w_cur_d, 0, siz_icmp, scales);
+  auto Vz = wave_cview<LM>(w_cur_d, 1, siz_icmp, scales);
+  auto Txx = wave_cview<LM>(w_cur_d, 2, siz_icmp, scales);
+  auto Tzz = wave_cview<LM>(w_cur_d, 3, siz_icmp, scales);
+  auto Txz = wave_cview<LM>(w_cur_d, 4, siz_icmp, scales);
+  auto hVx = wave_view<LM>(w_rhs_d, 0, siz_icmp, scales);
+  auto hVz = wave_view<LM>(w_rhs_d, 1, siz_icmp, scales);
+  auto hTxx = wave_view<LM>(w_rhs_d, 2, siz_icmp, scales);
+  auto hTzz = wave_view<LM>(w_rhs_d, 3, siz_icmp, scales);
+  auto hTxz = wave_view<LM>(w_rhs_d, 4, siz_icmp, scales);
   const float* lfdx_coef = c_fdx_coef + fd_ops.fdx_coef_off;
   const float* lfdz_coef = c_fdz_coef + fd_ops.fdz_coef_off;
   int fdx_len = fd_ops.fdx_len;
@@ -567,7 +682,7 @@ __device__ __forceinline__ void apply_pml_face_point(
     xix = xi_x[iptr];
     xiz = xi_z[iptr];
     MedVals mv;
-    Policy<MEDIUM>::load_medium(rho, md_a, md_b, md_c, md_d, md_e, md_f, iptr, mv);
+    Policy<MEDIUM>::load_medium(med.rho, med.a, med.b, med.c, med.d, med.e, med.f, iptr, mv);
     float DxVx, DxVz;
     M_FD_SHIFT(DxVx, Vx, iptr, fdx_len, lfdx_shift, lfdx_coef, n_fd);
     M_FD_SHIFT(DxVz, Vz, iptr, fdx_len, lfdx_shift, lfdx_coef, n_fd);
@@ -630,7 +745,7 @@ __device__ __forceinline__ void apply_pml_face_point(
     ztx = zt_x[iptr];
     ztz = zt_z[iptr];
     MedVals mv;
-    Policy<MEDIUM>::load_medium(rho, md_a, md_b, md_c, md_d, md_e, md_f, iptr, mv);
+    Policy<MEDIUM>::load_medium(med.rho, med.a, med.b, med.c, med.d, med.e, med.f, iptr, mv);
     float DzVx, DzVz;
     M_FD_SHIFT(DzVx, Vx, iptr, fdz_len, lfdz_shift, lfdz_coef, n_fd);
     M_FD_SHIFT(DzVz, Vz, iptr, fdz_len, lfdz_shift, lfdz_coef, n_fd);
@@ -668,9 +783,10 @@ __device__ __forceinline__ void apply_pml_face_point(
   }
 
   if (comb.stage_kind >= 0) {
-    const float* pre_aux = comb.pre + fd.layer_offset;
-    float* tmp_aux = comb.tmp + fd.layer_offset;
-    float* end_aux = comb.end + fd.layer_offset;
+    size_t aux_off = fd.layer_offset - comb.aux_base_offset;
+    const float* pre_aux = comb.aux_pre + aux_off;
+    float* tmp_aux = comb.aux_tmp + aux_off;
+    float* end_aux = comb.aux_end + aux_off;
     rk_combine_elem(comb, pre_aux + fd.Vx_pos, tmp_aux + fd.Vx_pos,
                     end_aux + fd.Vx_pos, iptr_a, pml_hVx[iptr_a]);
     rk_combine_elem(comb, pre_aux + fd.Vz_pos, tmp_aux + fd.Vz_pos,
@@ -686,8 +802,8 @@ __device__ __forceinline__ void apply_pml_face_point(
   }
 }
 
-template <int MEDIUM>
-__global__ void __launch_bounds__(256) boundary_pml_kernel(
+template <int MEDIUM, bool LM>
+__device__ __forceinline__ void boundary_pml_body(
     float* w_cur_d, float* w_rhs_d,
     size_t siz_icmp, size_t siz_iz,
     const float* xi_x, const float* xi_z,
@@ -696,7 +812,8 @@ __global__ void __launch_bounds__(256) boundary_pml_kernel(
     const float* md_c, const float* md_d, const float* md_e,
     const float* md_f,
     fd_stage_ops_t fd_ops, rk_combine_t comb,
-    PmlLaunchDesc pml, float* vecVx2Vz, int top_free, int nk2) {
+    PmlLaunchDesc pml, float* vecVx2Vz, int top_free, int nk2,
+    const float* scales) {
   int bid = blockIdx.x;
   int f = 0;
   while (f < pml.nfaces &&
@@ -717,9 +834,6 @@ __global__ void __launch_bounds__(256) boundary_pml_kernel(
   }
   int ai = static_cast<int>(ix) + owner.abs_ni1;
   int ak = static_cast<int>(iz) + owner.abs_nk1;
-  // Only the first face containing a point owns it; overlapping PML corners
-  // are then evaluated for all containing faces in the original x-then-z
-  // order within this single thread.
   for (int g = 0; g < f; ++g) {
     const PmlFaceDesc& e = pml.faces[g];
     if (ai >= e.abs_ni1 && ai <= e.abs_ni2 &&
@@ -733,84 +847,116 @@ __global__ void __launch_bounds__(256) boundary_pml_kernel(
         ak >= e.abs_nk1 && ak <= e.abs_nk2) {
       size_t lx = static_cast<size_t>(ai - e.abs_ni1);
       size_t lz = static_cast<size_t>(ak - e.abs_nk1);
-      apply_pml_face_point<MEDIUM>(
+      apply_pml_face_point<MEDIUM, LM>(
           e, lx, lz, w_cur_d, w_rhs_d, siz_icmp, siz_iz,
           xi_x, xi_z, zt_x, zt_z,
           rho, md_a, md_b, md_c, md_d, md_e, md_f,
-          fd_ops, comb, vecVx2Vz, top_free, nk2);
+          fd_ops, comb, vecVx2Vz, top_free, nk2, scales);
     }
   }
   if (comb.stage_kind >= 0) {
     size_t iptr = static_cast<size_t>(ai) +
                   static_cast<size_t>(ak) * siz_iz;
     if ((comb.source_mask[iptr] & 1) == 0) {
-      const float* hVx = w_rhs_d + 0 * siz_icmp;
-      const float* hVz = w_rhs_d + 1 * siz_icmp;
-      const float* hTxx = w_rhs_d + 2 * siz_icmp;
-      rk_combine_elem(comb, comb.pre + 0 * siz_icmp,
-                      comb.tmp + 0 * siz_icmp, comb.end + 0 * siz_icmp,
-                      iptr, hVx[iptr]);
-      rk_combine_elem(comb, comb.pre + 1 * siz_icmp,
-                      comb.tmp + 1 * siz_icmp, comb.end + 1 * siz_icmp,
-                      iptr, hVz[iptr]);
-      rk_combine_elem(comb, comb.pre + 2 * siz_icmp,
-                      comb.tmp + 2 * siz_icmp, comb.end + 2 * siz_icmp,
-                      iptr, hTxx[iptr]);
+      auto hVx = wave_cview<LM>(w_rhs_d, 0, siz_icmp, scales);
+      auto hVz = wave_cview<LM>(w_rhs_d, 1, siz_icmp, scales);
+      auto hTxx = wave_cview<LM>(w_rhs_d, 2, siz_icmp, scales);
+      rk_combine_elem_wave<LM>(comb, scales, 0, siz_icmp, iptr,
+                               static_cast<float>(hVx[iptr]));
+      rk_combine_elem_wave<LM>(comb, scales, 1, siz_icmp, iptr,
+                               static_cast<float>(hVz[iptr]));
+      rk_combine_elem_wave<LM>(comb, scales, 2, siz_icmp, iptr,
+                               static_cast<float>(hTxx[iptr]));
       if constexpr (!Policy<MEDIUM>::acoustic) {
-        const float* hTzz = w_rhs_d + 3 * siz_icmp;
-        const float* hTxz = w_rhs_d + 4 * siz_icmp;
-        rk_combine_elem(comb, comb.pre + 3 * siz_icmp,
-                        comb.tmp + 3 * siz_icmp, comb.end + 3 * siz_icmp,
-                        iptr, hTzz[iptr]);
-        rk_combine_elem(comb, comb.pre + 4 * siz_icmp,
-                        comb.tmp + 4 * siz_icmp, comb.end + 4 * siz_icmp,
-                        iptr, hTxz[iptr]);
+        auto hTzz = wave_cview<LM>(w_rhs_d, 3, siz_icmp, scales);
+        auto hTxz = wave_cview<LM>(w_rhs_d, 4, siz_icmp, scales);
+        rk_combine_elem_wave<LM>(comb, scales, 3, siz_icmp, iptr,
+                                 static_cast<float>(hTzz[iptr]));
+        rk_combine_elem_wave<LM>(comb, scales, 4, siz_icmp, iptr,
+                                 static_cast<float>(hTxz[iptr]));
       }
     }
   }
 }
 
 template <int MEDIUM>
-__global__ void __launch_bounds__(256) boundary_source_combine_kernel(
-    float* w_rhs_d, size_t siz_icmp, rk_combine_t comb) {
+__global__ void __launch_bounds__(256) boundary_pml_kernel(
+    float* w_cur_d, float* w_rhs_d,
+    size_t siz_icmp, size_t siz_iz,
+    const float* xi_x, const float* xi_z,
+    const float* zt_x, const float* zt_z,
+    const float* rho, const float* md_a, const float* md_b,
+    const float* md_c, const float* md_d, const float* md_e,
+    const float* md_f,
+    fd_stage_ops_t fd_ops, rk_combine_t comb,
+    PmlLaunchDesc pml, float* vecVx2Vz, int top_free, int nk2,
+    int quantized, const float* scales) {
+  if (quantized) {
+    boundary_pml_body<MEDIUM, true>(
+        w_cur_d, w_rhs_d, siz_icmp, siz_iz,
+        xi_x, xi_z, zt_x, zt_z, rho,
+        md_a, md_b, md_c, md_d, md_e, md_f,
+        fd_ops, comb, pml, vecVx2Vz, top_free, nk2, scales);
+  } else {
+    boundary_pml_body<MEDIUM, false>(
+        w_cur_d, w_rhs_d, siz_icmp, siz_iz,
+        xi_x, xi_z, zt_x, zt_z, rho,
+        md_a, md_b, md_c, md_d, md_e, md_f,
+        fd_ops, comb, pml, vecVx2Vz, top_free, nk2, scales);
+  }
+}
+
+template <int MEDIUM, bool LM>
+__device__ __forceinline__ void boundary_source_combine_body(
+    float* w_rhs_d, size_t siz_icmp, rk_combine_t comb,
+    const float* scales) {
   int idx = blockIdx.x * blockDim.x + threadIdx.x;
   if (idx >= comb.source_combine_count) return;
   size_t iptr = static_cast<size_t>(comb.source_combine_index[idx]);
-  const float* hVx = w_rhs_d + 0 * siz_icmp;
-  const float* hVz = w_rhs_d + 1 * siz_icmp;
-  const float* hTxx = w_rhs_d + 2 * siz_icmp;
-  rk_combine_elem(comb, comb.pre + 0 * siz_icmp,
-                  comb.tmp + 0 * siz_icmp, comb.end + 0 * siz_icmp,
-                  iptr, hVx[iptr]);
-  rk_combine_elem(comb, comb.pre + 1 * siz_icmp,
-                  comb.tmp + 1 * siz_icmp, comb.end + 1 * siz_icmp,
-                  iptr, hVz[iptr]);
-  rk_combine_elem(comb, comb.pre + 2 * siz_icmp,
-                  comb.tmp + 2 * siz_icmp, comb.end + 2 * siz_icmp,
-                  iptr, hTxx[iptr]);
+  auto hVx = wave_cview<LM>(w_rhs_d, 0, siz_icmp, scales);
+  auto hVz = wave_cview<LM>(w_rhs_d, 1, siz_icmp, scales);
+  auto hTxx = wave_cview<LM>(w_rhs_d, 2, siz_icmp, scales);
+  rk_combine_elem_wave<LM>(comb, scales, 0, siz_icmp, iptr,
+                           static_cast<float>(hVx[iptr]));
+  rk_combine_elem_wave<LM>(comb, scales, 1, siz_icmp, iptr,
+                           static_cast<float>(hVz[iptr]));
+  rk_combine_elem_wave<LM>(comb, scales, 2, siz_icmp, iptr,
+                           static_cast<float>(hTxx[iptr]));
   if constexpr (!Policy<MEDIUM>::acoustic) {
-    const float* hTzz = w_rhs_d + 3 * siz_icmp;
-    const float* hTxz = w_rhs_d + 4 * siz_icmp;
-    rk_combine_elem(comb, comb.pre + 3 * siz_icmp,
-                    comb.tmp + 3 * siz_icmp, comb.end + 3 * siz_icmp,
-                    iptr, hTzz[iptr]);
-    rk_combine_elem(comb, comb.pre + 4 * siz_icmp,
-                    comb.tmp + 4 * siz_icmp, comb.end + 4 * siz_icmp,
-                    iptr, hTxz[iptr]);
+    auto hTzz = wave_cview<LM>(w_rhs_d, 3, siz_icmp, scales);
+    auto hTxz = wave_cview<LM>(w_rhs_d, 4, siz_icmp, scales);
+    rk_combine_elem_wave<LM>(comb, scales, 3, siz_icmp, iptr,
+                             static_cast<float>(hTzz[iptr]));
+    rk_combine_elem_wave<LM>(comb, scales, 4, siz_icmp, iptr,
+                             static_cast<float>(hTxz[iptr]));
+  }
+}
+
+template <int MEDIUM>
+__global__ void __launch_bounds__(256) boundary_source_combine_kernel(
+    float* w_rhs_d, size_t siz_icmp, rk_combine_t comb,
+    int quantized, const float* scales) {
+  if (quantized) {
+    boundary_source_combine_body<MEDIUM, true>(
+        w_rhs_d, siz_icmp, comb, scales);
+  } else {
+    boundary_source_combine_body<MEDIUM, false>(
+        w_rhs_d, siz_icmp, comb, scales);
   }
 }
 
 template <int MEDIUM>
 void launch_pre_inner(float* w_cur_d, size_t siz_icmp,
                       int ni1, int ni, int nk2, int nz, size_t siz_iz,
-                      int top_free) {
+                      int top_free, int quantized, const float* scales) {
   if constexpr (Policy<MEDIUM>::acoustic) {
     if (!top_free) return;
     dim3 block(64);
     dim3 grid;
     grid.x = (ni + block.x - 1) / block.x;
     boundary_acoustic_timg_kernel<<<grid, block>>>(
-        w_cur_d, siz_icmp, ni1, ni, nk2, nz, siz_iz);
+        w_cur_d, siz_icmp, ni1, ni, nk2, nz, siz_iz,
+        quantized, scales);
   }
 }
 
@@ -835,7 +981,8 @@ void launch_post_inner(
     const int* src_ext_num, const int* src_ext_indx,
     const float* src_ext_coef,
     const float* src_Fx, const float* src_Fz, const float* src_Mxx,
-    const float* src_Mzz, const float* src_Mxz) {
+    const float* src_Mzz, const float* src_Mxz,
+    int quantized, const float* scales) {
   (void)ncmp;
   (void)nk1;
   (void)nx;
@@ -859,7 +1006,8 @@ void launch_post_inner(
         src_total_number, src_max_nt, src_max_stage, src_max_ext,
         src_it, src_istage, src_force_actived, src_moment_actived,
         src_it_begin, src_it_end, src_ext_num, src_ext_indx,
-        src_ext_coef, src_Fx, src_Fz, src_Mxx, src_Mzz, src_Mxz);
+        src_ext_coef, src_Fx, src_Fz, src_Mxx, src_Mzz, src_Mxz,
+        quantized, scales);
   }
 
   if (pml.total_blocks > 0) {
@@ -869,7 +1017,8 @@ void launch_post_inner(
         w_cur_d, w_rhs_d, siz_icmp, siz_iz,
         xi_x, xi_z, zt_x, zt_z,
         md_rho, md_a, md_b, md_c, md_d, md_e, md_f,
-        fd_ops, comb, pml, vecVx2Vz, top_free, nk2);
+        fd_ops, comb, pml, vecVx2Vz, top_free, nk2,
+        quantized, scales);
   }
 
   if (comb.stage_kind >= 0 &&
@@ -879,7 +1028,7 @@ void launch_post_inner(
     int n = comb.source_combine_count;
     dim3 sgrid((n + sblock.x - 1) / sblock.x);
     boundary_source_combine_kernel<MEDIUM><<<sgrid, sblock>>>(
-        w_rhs_d, siz_icmp, comb);
+        w_rhs_d, siz_icmp, comb, quantized, scales);
   }
 }
 
@@ -887,11 +1036,13 @@ void launch_post_inner(
 
 void sv_curv_col_boundary_pre_inner(
     int medium_type, float* w_cur_d, size_t siz_icmp,
-    int ni1, int ni, int nk2, int nz, size_t siz_iz, int top_free) {
+    int ni1, int ni, int nk2, int nz, size_t siz_iz, int top_free,
+    int quantized, const float* scales) {
   switch (medium_type) {
     case CONST_MEDIUM_ACOUSTIC_ISO:
       launch_pre_inner<CONST_MEDIUM_ACOUSTIC_ISO>(
-          w_cur_d, siz_icmp, ni1, ni, nk2, nz, siz_iz, top_free);
+          w_cur_d, siz_icmp, ni1, ni, nk2, nz, siz_iz, top_free,
+          quantized, scales);
       break;
     default:
       break;
@@ -918,7 +1069,8 @@ void sv_curv_col_boundary_post_inner(
     const int* src_ext_num, const int* src_ext_indx,
     const float* src_ext_coef,
     const float* src_Fx, const float* src_Fz, const float* src_Mxx,
-    const float* src_Mzz, const float* src_Mxz) {
+    const float* src_Mzz, const float* src_Mxz,
+    int quantized, const float* scales) {
   switch (medium_type) {
     case CONST_MEDIUM_ACOUSTIC_ISO:
       launch_post_inner<CONST_MEDIUM_ACOUSTIC_ISO>(
@@ -930,7 +1082,8 @@ void sv_curv_col_boundary_post_inner(
           src_total_number, src_max_nt, src_max_stage, src_max_ext,
           src_it, src_istage, src_force_actived, src_moment_actived,
           src_it_begin, src_it_end, src_ext_num, src_ext_indx,
-          src_ext_coef, src_Fx, src_Fz, src_Mxx, src_Mzz, src_Mxz);
+          src_ext_coef, src_Fx, src_Fz, src_Mxx, src_Mzz, src_Mxz,
+          quantized, scales);
       break;
     case CONST_MEDIUM_ELASTIC_ISO:
       launch_post_inner<CONST_MEDIUM_ELASTIC_ISO>(
@@ -942,7 +1095,8 @@ void sv_curv_col_boundary_post_inner(
           src_total_number, src_max_nt, src_max_stage, src_max_ext,
           src_it, src_istage, src_force_actived, src_moment_actived,
           src_it_begin, src_it_end, src_ext_num, src_ext_indx,
-          src_ext_coef, src_Fx, src_Fz, src_Mxx, src_Mzz, src_Mxz);
+          src_ext_coef, src_Fx, src_Fz, src_Mxx, src_Mzz, src_Mxz,
+          quantized, scales);
       break;
     case CONST_MEDIUM_ELASTIC_VTI:
       launch_post_inner<CONST_MEDIUM_ELASTIC_VTI>(
@@ -954,7 +1108,8 @@ void sv_curv_col_boundary_post_inner(
           src_total_number, src_max_nt, src_max_stage, src_max_ext,
           src_it, src_istage, src_force_actived, src_moment_actived,
           src_it_begin, src_it_end, src_ext_num, src_ext_indx,
-          src_ext_coef, src_Fx, src_Fz, src_Mxx, src_Mzz, src_Mxz);
+          src_ext_coef, src_Fx, src_Fz, src_Mxx, src_Mzz, src_Mxz,
+          quantized, scales);
       break;
     case CONST_MEDIUM_ELASTIC_ANISO:
       launch_post_inner<CONST_MEDIUM_ELASTIC_ANISO>(
@@ -966,7 +1121,8 @@ void sv_curv_col_boundary_post_inner(
           src_total_number, src_max_nt, src_max_stage, src_max_ext,
           src_it, src_istage, src_force_actived, src_moment_actived,
           src_it_begin, src_it_end, src_ext_num, src_ext_indx,
-          src_ext_coef, src_Fx, src_Fz, src_Mxx, src_Mzz, src_Mxz);
+          src_ext_coef, src_Fx, src_Fz, src_Mxx, src_Mzz, src_Mxz,
+          quantized, scales);
       break;
     default:
       break;

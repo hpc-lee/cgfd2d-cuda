@@ -2,11 +2,19 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict
+import os
+from typing import Any, Dict, Optional, Sequence
 
 import torch
 
-from .scaling import _to_gpu
+from .scaling import (
+    MEDIUM_SCALE_ORDER,
+    METRIC_SCALE_INDEX,
+    SCALE_VECTOR_LEN,
+    _to_gpu,
+    quantize_half_cpu,
+    tensor_scale,
+)
 
 
 def _select_device(inputs) -> torch.device:
@@ -25,13 +33,23 @@ def _select_device(inputs) -> torch.device:
     return torch.device("cuda", torch.cuda.current_device())
 
 
-def allocate_device_buffers(inputs, md, params: Dict[str, Any]) -> Dict[str, torch.Tensor]:
+def allocate_device_buffers(inputs, md, params: Dict[str, Any],
+                            lowmem_fp16: Optional[bool] = None,
+                            wave_scales: Optional[Sequence[float]] = None
+                            ) -> Dict[str, torch.Tensor]:
     """Allocate all persistent GPU arrays as torch tensors.
 
     The returned dictionary is kept alive by the caller/input object while
     the extension Simulation uses pointers into these tensors.
     """
     device = _select_device(inputs)
+    if lowmem_fp16 is None:
+        if "lowmem_fp16" in params:
+            lowmem_fp16 = bool(params["lowmem_fp16"])
+        else:
+            lowmem_fp16 = (
+                os.environ.get("CGFD2D_LOWMEM", "").strip().lower() == "fp16"
+            )
     nx = int(inputs.nx)
     nz = int(inputs.nz)
     siz_icmp = nx * nz
@@ -44,7 +62,8 @@ def allocate_device_buffers(inputs, md, params: Dict[str, Any]) -> Dict[str, tor
     # Unified four-layer state: each layer is a contiguous row containing the
     # wavefield component blocks followed by each active PML face's auxiliary
     # component blocks.
-    layer_len = ncmp * siz_icmp
+    core_layer_len = ncmp * siz_icmp
+    aux_layer_len = 0
     for idim in range(2):
         for iside in range(2):
             pd = pml_rows[idim][iside]
@@ -52,22 +71,52 @@ def allocate_device_buffers(inputs, md, params: Dict[str, Any]) -> Dict[str, tor
                 continue
             ax = int(pd["ni2"]) - int(pd["ni1"]) + 1
             az = int(pd["nk2"]) - int(pd["nk1"]) + 1
-            layer_len += ncmp * ax * az
-    buffers["wave"] = torch.zeros(
-        (4, layer_len), dtype=torch.float32, device=device
-    )
-
-    # Metric arrays (full grid including ghosts).
-    for name in ("jac", "xi_x", "xi_z", "zeta_x", "zeta_z"):
-        buffers[f"metric_{name}"] = _to_gpu(
-            getattr(inputs, name), torch.float32, device
+            aux_layer_len += ncmp * ax * az
+    layer_len = core_layer_len + aux_layer_len
+    if lowmem_fp16:
+        if wave_scales is None:
+            raise RuntimeError("wave_scales are required for lowmem fp16")
+        if len(wave_scales) != ncmp:
+            raise RuntimeError("wave_scales length does not match components")
+        buffers["wave"] = torch.zeros(
+            (4, core_layer_len), dtype=torch.float16, device=device
         )
-
-    # Medium components are already prepared by the solver setup stage.
-    for name in md.component_names():
-        buffers[f"medium_{name}"] = _to_gpu(
-            md.raw_component(name), torch.float32, device
+        buffers["pml_aux"] = torch.zeros(
+            (4, aux_layer_len), dtype=torch.float32, device=device
         )
+        scales_cpu = torch.ones(SCALE_VECTOR_LEN, dtype=torch.float32)
+        for i in range(ncmp):
+            scales_cpu[i] = float(wave_scales[i])
+        for name in ("jac", "xi_x", "xi_z", "zeta_x", "zeta_z"):
+            src = getattr(inputs, name)
+            sc = tensor_scale(src)
+            scales_cpu[5 + METRIC_SCALE_INDEX[name]] = sc
+            buffers[f"metric_{name}"] = quantize_half_cpu(src, sc).to(
+                device=device
+            )
+        for name in md.component_names():
+            src = md.raw_component(name)
+            sc = tensor_scale(src)
+            slot = MEDIUM_SCALE_ORDER.index(name)
+            scales_cpu[10 + slot] = sc
+            buffers[f"medium_{name}"] = quantize_half_cpu(src, sc).to(
+                device=device
+            )
+        buffers["scales"] = scales_cpu.to(device=device).contiguous()
+    else:
+        buffers["wave"] = torch.zeros(
+            (4, layer_len), dtype=torch.float32, device=device
+        )
+        # Metric arrays (full grid including ghosts).
+        for name in ("jac", "xi_x", "xi_z", "zeta_x", "zeta_z"):
+            buffers[f"metric_{name}"] = _to_gpu(
+                getattr(inputs, name), torch.float32, device
+            )
+        # Medium components are already prepared by the solver setup stage.
+        for name in md.component_names():
+            buffers[f"medium_{name}"] = _to_gpu(
+                md.raw_component(name), torch.float32, device
+            )
 
     # Source arrays/metadata (arrays may be empty when inactive).
     int_source_keys = {

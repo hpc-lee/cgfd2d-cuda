@@ -1,10 +1,126 @@
 /*******************************************************************************
- * solver of isotropic elastic 1st-order eqn using curv grid and macdrp schem
+ * solver of anisotropic elastic 1st-order eqn (VTI) using curv grid
  ******************************************************************************/
 
 #include "sv_curv_col_el_vti_gpu.h"
 #include "cuda_common.h"
 #include "inner_drp.cuh"
+
+template <int XDIR, int ZDIR, int PTS, bool LM>
+__device__ __forceinline__ void
+el_vti_inner_body(
+    const float* w_cur, float* w_rhs, size_t siz_icmp, size_t siz_iz,
+    int ni1, int ni, int nk1, int nk,
+    const float* xi_x, const float* xi_z,
+    const float* zeta_x, const float* zeta_z,
+    const float* c11, const float* c13, const float* c33,
+    const float* c55, const float* rho,
+    rk_combine_t comb, int top_free, int vel_fs_min,
+    int stress_fs_min, const float* scales)
+{
+  auto Vx = wave_cview<LM>(w_cur, 0, siz_icmp, scales);
+  auto Vz = wave_cview<LM>(w_cur, 1, siz_icmp, scales);
+  auto Txx = wave_cview<LM>(w_cur, 2, siz_icmp, scales);
+  auto Tzz = wave_cview<LM>(w_cur, 3, siz_icmp, scales);
+  auto Txz = wave_cview<LM>(w_cur, 4, siz_icmp, scales);
+  auto hVx = wave_view<LM>(w_rhs, 0, siz_icmp, scales);
+  auto hVz = wave_view<LM>(w_rhs, 1, siz_icmp, scales);
+  auto hTxx = wave_view<LM>(w_rhs, 2, siz_icmp, scales);
+  auto hTzz = wave_view<LM>(w_rhs, 3, siz_icmp, scales);
+  auto hTxz = wave_view<LM>(w_rhs, 4, siz_icmp, scales);
+  auto xi_x_a = make_cview<LM>(xi_x, scales_metric(scales, 0));
+  auto xi_z_a = make_cview<LM>(xi_z, scales_metric(scales, 1));
+  auto zt_x_a = make_cview<LM>(zeta_x, scales_metric(scales, 2));
+  auto zt_z_a = make_cview<LM>(zeta_z, scales_metric(scales, 3));
+  auto c11d = make_cview<LM>(c11, scales_medium(scales, 4));
+  auto c13d = make_cview<LM>(c13, scales_medium(scales, 5));
+  auto c33d = make_cview<LM>(c33, scales_medium(scales, 7));
+  auto c55d = make_cview<LM>(c55, scales_medium(scales, 9));
+  auto slw3d = make_cview<LM>(rho, scales_medium(scales, 0));
+
+  constexpr int TILE_X = INNER_BLOCK_X * INNER_PTS;
+  const int x0 = blockIdx.x * TILE_X;
+  const int z0 = blockIdx.y * INNER_BLOCK_Y;
+  const int iz = z0 + threadIdx.y;
+  if (iz >= nk) return;
+
+  #pragma unroll
+  for (int p = 0; p < PTS; ++p) {
+    const int loc_x = threadIdx.x + p * INNER_BLOCK_X;
+    const int ix = x0 + loc_x;
+    if (ix < ni) {
+      const size_t iptr = static_cast<size_t>(ix + ni1) +
+                          static_cast<size_t>(iz + nk1) * siz_iz;
+
+      const float DxVx = fd_drp_dx<XDIR>(Vx, iptr);
+      const float DzVx = fd_drp_dz<ZDIR>(Vx, iptr, siz_iz);
+      const float DxVz = fd_drp_dx<XDIR>(Vz, iptr);
+      const float DzVz = fd_drp_dz<ZDIR>(Vz, iptr, siz_iz);
+      const float DxTxx = fd_drp_dx<XDIR>(Txx, iptr);
+      const float DzTxx = fd_drp_dz<ZDIR>(Txx, iptr, siz_iz);
+      const float DxTzz = fd_drp_dx<XDIR>(Tzz, iptr);
+      const float DzTzz = fd_drp_dz<ZDIR>(Tzz, iptr, siz_iz);
+      const float DxTxz = fd_drp_dx<XDIR>(Txz, iptr);
+      const float DzTxz = fd_drp_dz<ZDIR>(Txz, iptr, siz_iz);
+
+      const float xix = xi_x_a[iptr];
+      const float xiz = xi_z_a[iptr];
+      const float ztx = zt_x_a[iptr];
+      const float ztz = zt_z_a[iptr];
+
+      const float slw = slw3d[iptr];
+      const float c11v = c11d[iptr];
+      const float c13v = c13d[iptr];
+      const float c33v = c33d[iptr];
+      const float c55v = c55d[iptr];
+
+      float outVx = slw*( xix*DxTxx + xiz*DxTxz
+                       +ztx*DzTxx + ztz*DzTxz );
+      float outVz = slw*( xix*DxTxz + xiz*DxTzz
+                       +ztx*DzTxz + ztz*DzTzz );
+      float outTxx = (c11v*xix) * DxVx + (c13v*xiz) * DxVz
+                 + (c11v*ztx) * DzVx + (c13v*ztz) * DzVz;
+      float outTzz = (c13v*xix) * DxVx + (c33v*xiz) * DxVz
+                 + (c13v*ztx) * DzVx + (c33v*ztz) * DzVz;
+      float outTxz = (c55v*xiz) * DxVx + (c55v*xix) * DxVz
+                 + (c55v*ztz) * DzVx + (c55v*ztx) * DzVz;
+      hVx[iptr] = outVx;
+      hVz[iptr] = outVz;
+      hTxx[iptr] = outTxx;
+      hTzz[iptr] = outTzz;
+      hTxz[iptr] = outTxz;
+      rk_combine_five_wave<LM>(comb, scales, siz_icmp, iptr,
+                               iz + nk1, top_free, vel_fs_min,
+                               stress_fs_min, outVx, outVz,
+                               outTxx, outTzz, outTxz);
+    }
+  }
+}
+
+template <int XDIR, int ZDIR, int PTS>
+__global__ void __launch_bounds__(256)
+sv_curv_col_el_vti_rhs_inner_kernel(
+    const float* w_cur, float* w_rhs, size_t siz_icmp, size_t siz_iz,
+    int ni1, int ni, int nk1, int nk,
+    const float* xi_x, const float* xi_z,
+    const float* zeta_x, const float* zeta_z,
+    const float* c11, const float* c13, const float* c33,
+    const float* c55, const float* rho,
+    rk_combine_t comb, int top_free, int vel_fs_min,
+    int stress_fs_min, int quantized, const float* scales)
+{
+  if (quantized) {
+    el_vti_inner_body<XDIR, ZDIR, PTS, true>(
+        w_cur, w_rhs, siz_icmp, siz_iz, ni1, ni, nk1, nk,
+        xi_x, xi_z, zeta_x, zeta_z, c11, c13, c33, c55, rho,
+        comb, top_free, vel_fs_min, stress_fs_min, scales);
+  } else {
+    el_vti_inner_body<XDIR, ZDIR, PTS, false>(
+        w_cur, w_rhs, siz_icmp, siz_iz, ni1, ni, nk1, nk,
+        xi_x, xi_z, zeta_x, zeta_z, c11, c13, c33, c55, rho,
+        comb, top_free, vel_fs_min, stress_fs_min, scales);
+  }
+}
 
 void
 sv_curv_col_el_vti_rhs_inner(
@@ -14,23 +130,9 @@ sv_curv_col_el_vti_rhs_inner(
     const float* zeta_x, const float* zeta_z,
     const float* c11, const float* c13, const float* c33, const float* c55, const float* rho,
     fd_stage_ops_t fd_ops, rk_combine_t comb,
-    int top_free, int vel_fs_min, int stress_fs_min)
+    int top_free, int vel_fs_min, int stress_fs_min,
+    int quantized, const float* scales)
 {
-  const float* Vx = w_cur;
-  const float* Vz = w_cur + siz_icmp;
-  const float* Txx = w_cur + 2 * siz_icmp;
-  const float* Tzz = w_cur + 3 * siz_icmp;
-  const float* Txz = w_cur + 4 * siz_icmp;
-  float* hVx = w_rhs;
-  float* hVz = w_rhs + siz_icmp;
-  float* hTxx = w_rhs + 2 * siz_icmp;
-  float* hTzz = w_rhs + 3 * siz_icmp;
-  float* hTxz = w_rhs + 4 * siz_icmp;
-  const float* c11d = c11;
-  const float* c13d = c13;
-  const float* c33d = c33;
-  const float* c55d = c55;
-  const float* slw3d = rho;
   dim3 block(INNER_BLOCK_X, INNER_BLOCK_Y);
   dim3 grid;
   grid.x = (ni + INNER_BLOCK_X * INNER_PTS - 1) /
@@ -44,113 +146,8 @@ sv_curv_col_el_vti_rhs_inner(
   }
   const int dir = fd_ops.fdx_dir * 2 + fd_ops.fdz_dir;
   LAUNCH_INNER_DRP(sv_curv_col_el_vti_rhs_inner_kernel, grid, block, dir,
-                     Vx, Vz, Txx, Tzz, Txz,
-                     hVx, hVz, hTxx, hTzz, hTxz,
-                     xi_x, xi_z, zeta_x, zeta_z,
-                     c11d, c13d, c33d, c55d, slw3d,
-                     ni1, ni, nk1, nk, siz_iz,
-                     comb, siz_icmp, top_free, vel_fs_min, stress_fs_min);
-}
-
-/*******************************************************************************
- * calculate all points without boundaries treatment
- ******************************************************************************/
-
-template <int XDIR, int ZDIR, int PTS>
-__global__ void __launch_bounds__(256)
-sv_curv_col_el_vti_rhs_inner_kernel(
-                const float * __restrict__ Vx,
-                const float * __restrict__ Vz,
-                const float * __restrict__ Txx,
-                const float * __restrict__ Tzz,
-                const float * __restrict__ Txz,
-                float * __restrict__ hVx,
-                float * __restrict__ hVz,
-                float * __restrict__ hTxx,
-                float * __restrict__ hTzz,
-                float * __restrict__ hTxz,
-                const float * __restrict__ xi_x,
-                const float * __restrict__ xi_z,
-                const float * __restrict__ zt_x,
-                const float * __restrict__ zt_z,
-                const float * __restrict__ c11d,
-                const float * __restrict__ c13d,
-                const float * __restrict__ c33d,
-                const float * __restrict__ c55d,
-                const float * __restrict__ slw3d,
-                int ni1, int ni, int nk1, int nk, size_t siz_iz,
-                rk_combine_t comb, size_t siz_icmp,
-                int top_free, int vel_fs_min, int stress_fs_min)
-{
-  constexpr int TILE_X = INNER_BLOCK_X * INNER_PTS;
-  const int x0 = blockIdx.x * TILE_X;
-  const int z0 = blockIdx.y * INNER_BLOCK_Y;
-
-  const int iz = z0 + threadIdx.y;
-  if (iz >= nk) return;
-
-  #pragma unroll
-  for (int p = 0; p < PTS; ++p) {
-    const int loc_x = threadIdx.x + p * INNER_BLOCK_X;
-    const int ix = x0 + loc_x;
-    if (ix < ni) {
-      const size_t iptr = static_cast<size_t>(ix + ni1) +
-                          static_cast<size_t>(iz + nk1) * siz_iz;
-
-      // Vx derivatives
-      const float DxVx = fd_drp_dx<XDIR>(Vx, iptr);
-      const float DzVx = fd_drp_dz<ZDIR>(Vx, iptr, siz_iz);
-
-      // Vz derivatives
-      const float DxVz = fd_drp_dx<XDIR>(Vz, iptr);
-      const float DzVz = fd_drp_dz<ZDIR>(Vz, iptr, siz_iz);
-
-      // Txx derivatives
-      const float DxTxx = fd_drp_dx<XDIR>(Txx, iptr);
-      const float DzTxx = fd_drp_dz<ZDIR>(Txx, iptr, siz_iz);
-
-      // Tzz derivatives
-      const float DxTzz = fd_drp_dx<XDIR>(Tzz, iptr);
-      const float DzTzz = fd_drp_dz<ZDIR>(Tzz, iptr, siz_iz);
-
-      // Txz derivatives
-      const float DxTxz = fd_drp_dx<XDIR>(Txz, iptr);
-      const float DzTxz = fd_drp_dz<ZDIR>(Txz, iptr, siz_iz);
-
-      // metric
-      float xix, xiz, ztx, ztz;
-      xix = xi_x[iptr];
-      xiz = xi_z[iptr];
-      ztx = zt_x[iptr];
-      ztz = zt_z[iptr];
-
-      // medium
-      const float slw = slw3d[iptr];
-      const float c11 = c11d[iptr];
-      const float c13 = c13d[iptr];
-      const float c33 = c33d[iptr];
-      const float c55 = c55d[iptr];
-
-      // moment equation
-      float outVx = slw*( xix*DxTxx + xiz*DxTxz
-                       +ztx*DzTxx + ztz*DzTxz );
-      float outVz = slw*( xix*DxTxz + xiz*DxTzz
-                       +ztx*DzTxz + ztz*DzTzz );
-      float outTxx = (c11*xix) * DxVx + (c13*xiz) * DxVz
-                 + (c11*ztx) * DzVx + (c13*ztz) * DzVz;
-      float outTzz = (c13*xix) * DxVx + (c33*xiz) * DxVz
-                 + (c13*ztx) * DzVx + (c33*ztz) * DzVz;
-      float outTxz = (c55*xiz) * DxVx + (c55*xix) * DxVz
-                 + (c55*ztz) * DzVx + (c55*ztx) * DzVz;
-      hVx[iptr] = outVx;
-      hVz[iptr] = outVz;
-      hTxx[iptr] = outTxx;
-      hTzz[iptr] = outTzz;
-      hTxz[iptr] = outTxz;
-      rk_combine_five(comb, siz_icmp, iptr, iz + nk1,
-                      top_free, vel_fs_min, stress_fs_min,
-                      outVx, outVz,
-                      outTxx, outTzz, outTxz);
-    }
-  }
+                   w_cur, w_rhs, siz_icmp, siz_iz, ni1, ni, nk1, nk,
+                   xi_x, xi_z, zeta_x, zeta_z, c11, c13, c33, c55, rho,
+                   comb, top_free, vel_fs_min, stress_fs_min,
+                   quantized, scales);
 }

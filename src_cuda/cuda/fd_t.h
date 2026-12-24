@@ -37,6 +37,11 @@ typedef struct
   int stage_kind;
   const int *source_combine_index;
   int source_combine_count;
+  const float *scales;
+  const float *aux_pre;
+  float *aux_tmp;
+  float *aux_end;
+  size_t aux_base_offset;
 } rk_combine_t;
 
 typedef struct

@@ -1,0 +1,140 @@
+#pragma once
+
+#include <cuda_fp16.h>
+#include <stddef.h>
+#include <type_traits>
+
+// Scaled array view: the FP32 instantiation is a direct pointer alias so the
+// default path compiles to the original loads/stores; the FP16 instantiation
+// converts on load/store with a per-array power-of-two scale.  All arithmetic
+// is performed in FP32 by the caller.
+template <bool LOWMEM, bool CONST>
+struct ScaledArray;
+
+template <bool CONST>
+struct ScaledArray<false, CONST> {
+  using P = typename std::conditional<CONST, const float*, float*>::type;
+  P base;
+  __device__ __forceinline__ explicit ScaledArray(P b = nullptr) : base(b) {}
+  __device__ __forceinline__ decltype(auto) operator[](size_t i) const {
+    return base[i];
+  }
+};
+
+template <bool CONST>
+struct ScaledArray<true, CONST> {
+  using T = __half;
+  using P = typename std::conditional<CONST, const T*, T*>::type;
+  struct Ref {
+    P base;
+    float scale;
+    float inv_scale;
+    __device__ __forceinline__ operator float() const {
+      return __half2float(*base) * scale;
+    }
+    __device__ __forceinline__ Ref& operator=(float v) {
+      *base = __float2half_rn(v * inv_scale);
+      return *this;
+    }
+    __device__ __forceinline__ Ref& operator=(const Ref& other) {
+      return operator=(static_cast<float>(other));
+    }
+    __device__ __forceinline__ Ref& operator+=(float v) {
+      const float cur = static_cast<float>(*this);
+      return operator=(cur + v);
+    }
+    __device__ __forceinline__ Ref& operator*=(float v) {
+      const float cur = static_cast<float>(*this);
+      return operator=(cur * v);
+    }
+  };
+  P base;
+  float scale;
+  float inv_scale;
+  __device__ __forceinline__ ScaledArray(P b = nullptr, float s = 1.0f)
+      : base(b), scale(s), inv_scale(1.0f / s) {}
+  __device__ __forceinline__ Ref operator[](size_t i) const {
+    return Ref{base + i, scale, inv_scale};
+  }
+};
+
+template <bool LM>
+__device__ __forceinline__ ScaledArray<LM, true> make_cview(
+    const float* raw, float scale) {
+  if constexpr (LM) {
+    return ScaledArray<LM, true>(reinterpret_cast<const __half*>(raw), scale);
+  } else {
+    return ScaledArray<LM, true>(raw);
+  }
+}
+
+template <bool LM>
+__device__ __forceinline__ ScaledArray<LM, false> make_view(
+    float* raw, float scale) {
+  if constexpr (LM) {
+    return ScaledArray<LM, false>(reinterpret_cast<__half*>(raw), scale);
+  } else {
+    return ScaledArray<LM, false>(raw);
+  }
+}
+
+__device__ __forceinline__ float scales_metric(
+    const float* scales, int idx) {
+  return scales ? scales[5 + idx] : 1.0f;
+}
+
+__device__ __forceinline__ float scales_medium(
+    const float* scales, int idx) {
+  return scales ? scales[10 + idx] : 1.0f;
+}
+
+template <bool LM>
+__device__ __forceinline__ float wave_scale(const float* scales, int comp) {
+  if constexpr (LM) {
+    return scales[comp];
+  } else {
+    (void)scales;
+    (void)comp;
+    return 1.0f;
+  }
+}
+
+template <bool LM>
+__device__ __forceinline__ ScaledArray<LM, true> wave_cview(
+    const float* layer_base, int comp, size_t siz_icmp,
+    const float* scales) {
+  if constexpr (LM) {
+    const __half* p = reinterpret_cast<const __half*>(layer_base) +
+                      static_cast<size_t>(comp) * siz_icmp;
+    return ScaledArray<LM, true>(p, scales[comp]);
+  } else {
+    (void)scales;
+    return ScaledArray<LM, true>(layer_base +
+        static_cast<size_t>(comp) * siz_icmp);
+  }
+}
+
+template <bool LM>
+__device__ __forceinline__ ScaledArray<LM, false> wave_view(
+    float* layer_base, int comp, size_t siz_icmp,
+    const float* scales) {
+  if constexpr (LM) {
+    __half* p = reinterpret_cast<__half*>(layer_base) +
+                static_cast<size_t>(comp) * siz_icmp;
+    return ScaledArray<LM, false>(p, scales[comp]);
+  } else {
+    (void)scales;
+    return ScaledArray<LM, false>(layer_base +
+        static_cast<size_t>(comp) * siz_icmp);
+  }
+}
+
+template <bool LM>
+__device__ __forceinline__ void scaled_atomic_add(
+    ScaledArray<LM, false> arr, size_t i, float v) {
+  if constexpr (LM) {
+    atomicAdd(arr.base + i, __float2half_rn(v * arr.inv_scale));
+  } else {
+    atomicAdd(arr.base + i, v);
+  }
+}

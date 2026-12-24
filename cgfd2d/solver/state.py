@@ -25,14 +25,26 @@ class WaveLevels:
         ablexp_ex: torch.Tensor,
         ablexp_ez: torch.Tensor,
         ablexp_blocks: Sequence[Tuple[int, int, int, int]] = (),
+        aux: torch.Tensor = None,
     ) -> None:
         if wave.ndim != 2 or int(wave.shape[0]) != 4:
             raise ValueError("wave state must have shape (4, layer_len)")
         self.wave = wave
+        self._lowmem = bool(wave.dtype == torch.float16)
         self.pre = wave[0]
         self.tmp = wave[1]
         self.rhs = wave[2]
         self.end = wave[3]
+        self.aux = aux if (aux is not None and aux.ndim == 2 and
+                           int(aux.shape[0]) == 4) else None
+        if self.aux is not None:
+            self.aux_pre = self.aux[0]
+            self.aux_tmp = self.aux[1]
+            self.aux_rhs = self.aux[2]
+            self.aux_end = self.aux[3]
+        else:
+            self.aux_pre = self.aux_tmp = None
+            self.aux_rhs = self.aux_end = None
         self.ncmp = int(ncmp)
         self.nz = int(nz)
         self.nx = int(nx)
@@ -66,27 +78,76 @@ class WaveLevels:
                         int(blk["ni1"]), int(blk["ni2"]),
                         int(blk["nk1"]), int(blk["nk2"]),
                     ))
+        wave = buffers["wave"]
+        lowmem = bool(wave.dtype == torch.float16)
+        aux = buffers.get("pml_aux") if lowmem else None
         return cls(
-            buffers["wave"], ncmp, nz, nx,
+            wave, ncmp, nz, nx,
             buffers["boundary_ablexp_Ex"],
             buffers["boundary_ablexp_Ez"],
             blocks,
+            aux=aux,
         )
 
-    def rk_combine(self, coef_a: float, coef_b: float, stage_kind: int) -> None:
+    def _aux_combine(self, coef_a: float, coef_b: float,
+                     stage_kind: int) -> None:
+        if self.aux is None:
+            return
         if stage_kind == 0:
-            torch.add(self.pre, self.rhs, alpha=float(coef_a), out=self.tmp)
-            torch.add(self.pre, self.rhs, alpha=float(coef_b), out=self.end)
+            torch.add(self.aux_pre, self.aux_rhs, alpha=float(coef_a),
+                      out=self.aux_tmp)
+            torch.add(self.aux_pre, self.aux_rhs, alpha=float(coef_b),
+                      out=self.aux_end)
         elif stage_kind == 1:
-            torch.add(self.pre, self.rhs, alpha=float(coef_a), out=self.tmp)
-            torch.add(self.end, self.rhs, alpha=float(coef_b), out=self.end)
+            torch.add(self.aux_pre, self.aux_rhs, alpha=float(coef_a),
+                      out=self.aux_tmp)
+            torch.add(self.aux_end, self.aux_rhs, alpha=float(coef_b),
+                      out=self.aux_end)
         elif stage_kind == 2:
-            torch.add(self.end, self.rhs, alpha=float(coef_b), out=self.end)
+            torch.add(self.aux_end, self.aux_rhs, alpha=float(coef_b),
+                      out=self.aux_end)
+
+    def rk_combine(self, coef_a: float, coef_b: float, stage_kind: int) -> None:
+        if not self._lowmem:
+            if stage_kind == 0:
+                torch.add(self.pre, self.rhs, alpha=float(coef_a), out=self.tmp)
+                torch.add(self.pre, self.rhs, alpha=float(coef_b), out=self.end)
+            elif stage_kind == 1:
+                torch.add(self.pre, self.rhs, alpha=float(coef_a), out=self.tmp)
+                torch.add(self.end, self.rhs, alpha=float(coef_b), out=self.end)
+            elif stage_kind == 2:
+                torch.add(self.end, self.rhs, alpha=float(coef_b), out=self.end)
+            else:
+                raise RuntimeError("rk_combine invalid stage_kind")
+            return
+        a = float(coef_a)
+        b = float(coef_b)
+        pre32 = self.pre.to(torch.float32)
+        rhs32 = self.rhs.to(torch.float32)
+        if stage_kind == 0:
+            self.tmp.copy_(torch.add(pre32, rhs32, alpha=a).to(torch.float16))
+            self.end.copy_(torch.add(pre32, rhs32, alpha=b).to(torch.float16))
+        elif stage_kind == 1:
+            self.tmp.copy_(torch.add(pre32, rhs32, alpha=a).to(torch.float16))
+            end32 = self.end.to(torch.float32)
+            self.end.copy_(torch.add(end32, rhs32, alpha=b).to(torch.float16))
+        elif stage_kind == 2:
+            end32 = self.end.to(torch.float32)
+            self.end.copy_(torch.add(end32, rhs32, alpha=b).to(torch.float16))
         else:
             raise RuntimeError("rk_combine invalid stage_kind")
+        self._aux_combine(coef_a, coef_b, stage_kind)
 
     def rk_combine_tmp(self, coef_a: float) -> None:
-        torch.add(self.pre, self.rhs, alpha=float(coef_a), out=self.tmp)
+        if not self._lowmem:
+            torch.add(self.pre, self.rhs, alpha=float(coef_a), out=self.tmp)
+            return
+        a = float(coef_a)
+        pre32 = self.pre.to(torch.float32)
+        rhs32 = self.rhs.to(torch.float32)
+        self.tmp.copy_(torch.add(pre32, rhs32, alpha=a).to(torch.float16))
+        if self.aux is not None:
+            torch.add(self.aux_pre, self.aux_rhs, alpha=a, out=self.aux_tmp)
 
     def apply_ablexp(self) -> None:
         if not self._ablexp_blocks:
@@ -96,7 +157,14 @@ class WaveLevels:
             ex = self._ablexp_ex[i1:i2 + 1]
             ez = self._ablexp_ez[k1:k2 + 1]
             mask = torch.minimum(ex.unsqueeze(0), ez.unsqueeze(1))
-            wave[:, k1:k2 + 1, i1:i2 + 1] *= mask
+            if not self._lowmem:
+                wave[:, k1:k2 + 1, i1:i2 + 1] *= mask
+            else:
+                region = wave[:, k1:k2 + 1, i1:i2 + 1]
+                vals = region.to(torch.float32) * mask
+                region.copy_(vals.to(torch.float16))
 
     def rotate_levels(self) -> None:
         self.pre, self.end = self.end, self.pre
+        if self.aux is not None:
+            self.aux_pre, self.aux_end = self.aux_end, self.aux_pre

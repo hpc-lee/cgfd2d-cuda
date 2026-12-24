@@ -7,6 +7,8 @@ import time
 from typing import Any, Dict, Optional
 import warnings
 
+import torch
+
 from .. import _cuda as _core
 from .. import fd as fd_mod
 from .. import source as source_mod
@@ -21,6 +23,7 @@ from ..boundary import prepare_boundary
 from .contract import validate_metadata
 from .allocation import allocate_device_buffers
 from .interface import ABI_VERSION
+from .scaling import scale_from_max
 from .distributed import (
     HaloExchange,
     complete_parallel_metadata,
@@ -42,6 +45,17 @@ from .time import resolve_time
 STAGE_FIRST = 0
 STAGE_MIDDLE = 1
 STAGE_FINAL = 2
+
+
+def _check_core_abi() -> None:
+    core_abi = getattr(_core, "ABI_VERSION", None)
+    if core_abi != ABI_VERSION:
+        raise RuntimeError(
+            "cgfd2d._cuda ABI mismatch (extension ABI " +
+            repr(core_abi) + ", Python ABI " + str(ABI_VERSION) +
+            "); rebuild the extension with "
+            "`python3 setup.py build_ext --inplace`"
+        )
 
 
 def _stage_kind(istage: int, nstages: int) -> int:
@@ -72,14 +86,21 @@ def run_rk_stage(sim, fd_tables, dt: float, it: int, istage: int,
     else:
         coef_a = 0.0
     fused = bool(sim.fused_rk())
+    lowmem = bool(sim.lowmem()) if hasattr(sim, "lowmem") else False
     if halo is not None:
         halo.begin()
     if fused:
         sim.onestage(it, istage, float(coef_a), float(coef_b), stage_kind)
-        if stage_kind == STAGE_MIDDLE:
-            levels.rk_combine_tmp(coef_a)
-        elif stage_kind == STAGE_FINAL:
-            levels.apply_ablexp()
+        if lowmem:
+            if stage_kind == STAGE_MIDDLE:
+                sim.lowmem_rk_combine_tmp(float(coef_a))
+            elif stage_kind == STAGE_FINAL:
+                levels.apply_ablexp()
+        else:
+            if stage_kind == STAGE_MIDDLE:
+                levels.rk_combine_tmp(coef_a)
+            elif stage_kind == STAGE_FINAL:
+                levels.apply_ablexp()
     else:
         sim.onestage(it, istage)
         if stage_kind in (STAGE_FIRST, STAGE_MIDDLE):
@@ -99,7 +120,13 @@ def run_time_step(sim, fd_tables, dt: float, it: int,
         run_rk_stage(sim, fd_tables, dt, it, istage, levels, halo=halo)
     sim.sample_step(it)
     levels.rotate_levels()
-    sim.set_levels(levels.pre, levels.tmp, levels.rhs, levels.end)
+    if bool(sim.lowmem()) if hasattr(sim, "lowmem") else False:
+        sim.set_levels(
+            levels.pre, levels.tmp, levels.rhs, levels.end,
+            levels.aux_pre, levels.aux_tmp, levels.aux_rhs, levels.aux_end,
+        )
+    else:
+        sim.set_levels(levels.pre, levels.tmp, levels.rhs, levels.end)
 
 
 def _load_input_records(cfg: SimulationConfig):
@@ -301,6 +328,126 @@ def _run_solver_chunks(sim, cfg: SimulationConfig, fd_tables, dt: float,
             writers.close()
 
 
+def _source_peak_step(inputs) -> int:
+    """Return the global time-step index of the largest source wavelet value."""
+    src = getattr(inputs, "source", None) or {}
+    it_begin = src.get("it_begin")
+    if it_begin is None:
+        return 0
+    try:
+        ib = torch.as_tensor(it_begin).detach().cpu().reshape(-1)
+    except Exception:
+        return 0
+    total_number = int(src.get("total_number", 0) or 0)
+    max_nt = int(src.get("max_nt", 0) or 0)
+    max_stage = int(src.get("max_stage", 0) or 0)
+    peak = 0
+    for key in ("Fx", "Fz", "Mxx", "Mzz", "Mxz"):
+        arr = src.get(key)
+        if arr is None:
+            continue
+        t = torch.as_tensor(arr).detach().abs().to(torch.float32).cpu()
+        if t.numel() == 0:
+            continue
+        if (t.ndim == 1 and total_number > 0 and max_nt > 0 and
+                max_stage > 0 and
+                t.numel() == total_number * max_nt * max_stage):
+            t = t.reshape(total_number, max_nt, max_stage)
+        if t.ndim == 3:
+            per_src = t.amax(dim=2)
+            for i in range(int(per_src.shape[0])):
+                idx = int(per_src[i].argmax().item())
+                base = int(ib[i].item()) if i < ib.numel() else 0
+                peak = max(peak, base + idx)
+        else:
+            idx = int(t.reshape(-1).argmax().item())
+            base = int(ib.max().item()) if ib.numel() else 0
+            peak = max(peak, base + idx)
+    return max(0, peak)
+
+
+def _wave_peaks_prescan(inputs, md, params, boundary_params,
+                        boundary_data, fd_tables, dt: float, steps: int,
+                        parallel, verbose: int):
+    """Run the first 1% of steps in FP32 to get per-component wave peaks."""
+    scan_params = dict(params)
+    scan_params["stations"] = []
+    scan_params["lines"] = []
+    scan_params["snapshots"] = []
+    scan_params["lowmem_fp16"] = False
+    scan_buffers = allocate_device_buffers(
+        inputs, md, scan_params, lowmem_fp16=False
+    )
+    _check_core_abi()
+    scan_sim = _core.Simulation(
+        inputs, md, scan_params, scan_buffers, ABI_VERSION
+    )
+    meta = scan_sim.metadata()
+    ncmp = int(meta["ncmp"])
+    nz = int(inputs.nz)
+    nx = int(inputs.nx)
+    levels = WaveLevels.from_buffers(
+        scan_buffers, boundary_data, boundary_params, ncmp, nz, nx
+    )
+    scan_sim.set_levels(levels.pre, levels.tmp, levels.rhs, levels.end)
+    halo = HaloExchange(scan_sim, parallel)
+    if not halo.active:
+        halo = None
+    nscan_pct = max(1, int(steps * 0.01)) if steps > 0 else 0
+    source_peak = _source_peak_step(inputs)
+    if parallel is not None and getattr(parallel, "size", 1) > 1:
+        source_peak = int(max(parallel.allgather(source_peak)))
+    log_detail(f"lowmem source peak step={source_peak}", verbose)
+    nscan = min(int(steps), max(nscan_pct, source_peak + nscan_pct))
+    if steps <= 0:
+        nscan = 0
+    core_len = ncmp * nz * nx
+    peaks = [0.0] * ncmp
+    nstages = int(fd_tables.num_rk_stages)
+    for it in range(nscan):
+        for istage in range(nstages):
+            run_rk_stage(
+                scan_sim, fd_tables, float(dt), it, istage, levels,
+                halo=halo,
+            )
+        wave = levels.wave
+        siz_icmp = int(nz) * int(nx)
+        reductions = []
+        for row in range(4):
+            row_view = wave[row]
+            for c in range(ncmp):
+                comp_slice = row_view[c * siz_icmp:(c + 1) * siz_icmp]
+                reductions.append(comp_slice.max())
+                reductions.append(comp_slice.min())
+        vals = torch.stack(reductions).to("cpu").tolist()
+        for row in range(4):
+            for c in range(ncmp):
+                k = (row * ncmp + c) * 2
+                v = max(abs(float(vals[k])), abs(float(vals[k + 1])))
+                if v > peaks[c]:
+                    peaks[c] = v
+        levels.rotate_levels()
+        scan_sim.set_levels(levels.pre, levels.tmp, levels.rhs, levels.end)
+    if parallel is not None and getattr(parallel, "size", 1) > 1:
+        parts = parallel.allgather(peaks)
+        peaks = [max(float(p[c]) for p in parts) for c in range(ncmp)]
+    wave = None
+    reductions = None
+    vals = None
+    row_view = None
+    comp_slice = None
+    del halo, levels, scan_sim, scan_buffers
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+        torch.cuda.reset_peak_memory_stats()
+    scales = [scale_from_max(p) for p in peaks]
+    log_detail(
+        f"lowmem fp16 prescan: steps={nscan}, peaks={peaks}, scales={scales}",
+        verbose,
+    )
+    return scales
+
+
 def _run_simulation(cfg: SimulationConfig, verbose: int,
                     parallel: Optional[ParallelContext]) -> Dict[str, Any]:
     t_start = time.perf_counter()
@@ -351,11 +498,15 @@ def _run_simulation(cfg: SimulationConfig, verbose: int,
     boundary_params, boundary_data = _prepare_boundary_data(
         cfg, inputs, md, float(dt), parallel
     )
+    lowmem_fp16 = (
+        os.environ.get("CGFD2D_LOWMEM", "").strip().lower() == "fp16"
+    )
     params = {
         "dt": float(dt),
         "steps": int(steps),
         "t0": float(t0),
         "fused_rk": os.environ.get("CGFD2D_FUSED_RK", "1") != "0",
+        "lowmem_fp16": lowmem_fp16,
         "boundary": boundary_params,
         "boundary_data": boundary_data,
         "stations": station_res["stations"],
@@ -372,15 +523,17 @@ def _run_simulation(cfg: SimulationConfig, verbose: int,
     )
     log_info("start solver ...", verbose)
     md.rho_to_slow()
-    device_buffers = allocate_device_buffers(inputs, md, params)
-    core_abi = getattr(_core, "ABI_VERSION", None)
-    if core_abi != ABI_VERSION:
-        raise RuntimeError(
-            "cgfd2d._cuda ABI mismatch (extension ABI " +
-            repr(core_abi) + ", Python ABI " + str(ABI_VERSION) +
-            "); rebuild the extension with "
-            "`python3 setup.py build_ext --inplace`"
+    if lowmem_fp16:
+        wave_scales = _wave_peaks_prescan(
+            inputs, md, params, boundary_params, boundary_data,
+            fd_tables, float(dt), int(steps), parallel, verbose,
         )
+        device_buffers = allocate_device_buffers(
+            inputs, md, params, lowmem_fp16=True, wave_scales=wave_scales
+        )
+    else:
+        device_buffers = allocate_device_buffers(inputs, md, params)
+    _check_core_abi()
     sim = _core.Simulation(
         inputs, md, params, device_buffers, ABI_VERSION
     )
@@ -389,7 +542,13 @@ def _run_simulation(cfg: SimulationConfig, verbose: int,
         device_buffers, boundary_data, boundary_params,
         meta["ncmp"], int(inputs.nz), int(inputs.nx),
     )
-    sim.set_levels(levels.pre, levels.tmp, levels.rhs, levels.end)
+    if lowmem_fp16:
+        sim.set_levels(
+            levels.pre, levels.tmp, levels.rhs, levels.end,
+            levels.aux_pre, levels.aux_tmp, levels.aux_rhs, levels.aux_end,
+        )
+    else:
+        sim.set_levels(levels.pre, levels.tmp, levels.rhs, levels.end)
     validate_metadata(meta)
     meta = complete_parallel_metadata(meta, parallel)
     result = dict(meta)

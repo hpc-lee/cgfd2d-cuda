@@ -66,6 +66,10 @@ def simulation_setup(
     chunk_steps = int(params.get("chunk_steps", 10))
     dt = float(params["dt"])
     t0 = float(params.get("t0", 0.0))
+    lowmem = bool(params.get("lowmem_fp16", False))
+    wave_tensor = buffers.get("wave")
+    if wave_tensor is not None and wave_tensor.dtype == torch.float16:
+        lowmem = True
 
     src_total = _scalar_int(source.get("total_number", 0))
     src_max_nt = _scalar_int(source.get("max_nt", 0))
@@ -107,6 +111,7 @@ def simulation_setup(
         1 if top_free else 0,
         int(buffers["sample_index"].numel()),
         accum_stride,
+        1 if lowmem else 0,
     ]
     vf: list[float] = [dt, t0]
     names: list[str] = []
@@ -172,6 +177,9 @@ def simulation_setup(
             ])
             if is_pml == 1:
                 aux_layer_off += ncmp * aux_siz
+
+    core_layer_len = ncmp * siz_icmp
+    pml_aux_layer_len = aux_layer_off - core_layer_len
 
     # Stations: names, integer (i,k) and float (x,z,di,dk).
     stations = params.get("stations", [])
@@ -241,9 +249,12 @@ def simulation_setup(
         ptrs.append(addr)
         return numel
 
-    add("wave", expected=4 * aux_layer_off)
+    wave_dtype = torch.float16 if lowmem else torch.float32
+    coef_dtype = torch.float16 if lowmem else torch.float32
+    wave_expected = 4 * (core_layer_len if lowmem else aux_layer_off)
+    add("wave", dtype=wave_dtype, expected=wave_expected)
     for name in ("jac", "xi_x", "xi_z", "zeta_x", "zeta_z"):
-        add(f"metric_{name}", expected=siz_icmp)
+        add(f"metric_{name}", dtype=coef_dtype, expected=siz_icmp)
     component_names = list(md.component_names())
     medium_keys = [
         "rho", "kappa", "lambda", "mu",
@@ -261,7 +272,7 @@ def simulation_setup(
         raise RuntimeError("medium component names do not match medium kind")
     for name in medium_keys:
         if name in active_medium:
-            add(f"medium_{name}", expected=siz_icmp)
+            add(f"medium_{name}", dtype=coef_dtype, expected=siz_icmp)
         else:
             ptrs.append(0)
     src_next = src_total * src_max_ext
@@ -320,6 +331,10 @@ def simulation_setup(
     add("sample_weights", required=False,
         expected=max_points * ncmp * 4)
     add("sample_accum", expected=chunk_steps * max_points * ncmp)
+    add("pml_aux", required=False, dtype=torch.float32,
+        expected=(4 * pml_aux_layer_len if lowmem else None))
+    add("scales", required=False, dtype=torch.float32,
+        expected=(20 if lowmem else None))
     for key in snap_ptr_keys:
         add(key, required=False)
     return vi, vf, ptrs, names
