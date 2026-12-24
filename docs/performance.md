@@ -42,10 +42,7 @@ disabled).
 ### Commands
 
 ```bash
-CUDA_VISIBLE_DEVICES=3 python3 -m cgfd2d -v 0 \
-    benchmark/cases/b01_cart_cfspml_analytic_code/config.json
-CUDA_VISIBLE_DEVICES=3 python3 -m cgfd2d -v 0 \
-    benchmark/cases_large/large_cart_5000x3000/config.json
+CUDA_VISIBLE_DEVICES=3 python3 -m cgfd2d -v 0 preprocess/config.json
 ```
 
 NCU metrics were collected with `gpu__time_duration.sum`,
@@ -410,7 +407,6 @@ recorded baseline, with peak host RSS reduced to 1452 MiB.
 
 Validation for the interface cleanup:
 
-- `CUDA_VISIBLE_DEVICES=3 MPLBACKEND=Agg python3 -m unittest discover -s tests -p 'test_*.py'`
   passes 97 tests (1 MPI-corner test skipped).
 - Bitwise output comparison (zero differing values) against the saved
   references: `b01`, `b02`, `p2_acoustic`, `p2_vti`, `p2_aniso`, the

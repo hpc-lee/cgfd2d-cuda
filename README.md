@@ -49,15 +49,15 @@ Not supported by this GPU implementation:
 - `elastic_viscoelastic_iso` (Graves Qs and GMB attenuation): no
   viscoelastic CUDA kernels are implemented. Such configurations fail early
   with an explicit error message.
-- The `tti` equivalent-medium method; three benchmark cases that used it are
-  skipped by the benchmark runner.
+- The `tti` equivalent-medium method: such configurations are rejected with
+  an explicit error message.
 - Snapshot `save_strain` for VTI/anisotropic media and acoustic `Eii`
   snapshot strain.
 
 ## Requirements and installation
 
-- Python >= 3.8 with `torch`, `netCDF4`, `pybind11`, and (for tests)
-  `numpy`; `matplotlib` and `Pillow` for plotting.
+- Python >= 3.8 with `torch`, `netCDF4`, `numpy`, and `pybind11`;
+  `matplotlib` and `Pillow` for plotting.
 - CUDA toolkit 11.8 and a supported GPU architecture (default `sm_86`).
 - For MPI runs: a CUDA-aware OpenMPI installation (tested with
   `/data/apps/openmpi/4.1.5-cuda-aware`) and the Python package `mpi4py`
@@ -290,128 +290,8 @@ below are for a single GPU.
 
 ## Performance
 
-The large benchmark case
-`benchmark/cases_large/large_cart_5000x3000/config.json` uses a 5000 x 3000
-Cartesian grid (origin `[0, -29990]`, spacing 10 m, `dt = 0.002 s`,
-5001 steps, CFSPML sides with a free top surface, one source, five stations,
-two receiver lines, and one velocity snapshot). It has no reference output
-and is used only for single-GPU timing and GPU memory measurements.
-
-Per-step measurements and kernel profiles are recorded in
-[`docs/performance.md`](docs/performance.md). Summary of single-GPU A40
-measurements (`CUDA_VISIBLE_DEVICES=3`):
-
-| Measurement | Current result |
-|---|---|
-| Large 5001-step solve | 90.067 s (18.01 ms/step, 6.00 ms/RK stage); peak host RSS 1458 MiB |
-| `b01` (801 steps) solve | 0.724 s |
-| `b02` (801 steps) solve | 0.662 s |
-| Output agreement | all 96 runnable Cartesian benchmark cases bitwise identical to the reference; unit tests 101 passed, 1 MPI-corner skipped |
-
-The large-case output was also compared numerically against the standalone
-C++ program's output with the same FP32 criteria as the 102-case benchmark:
-overall PASS, worst `max_abs/max|ref| = 2.455974e-05`, worst `rel_L2 =
-7.044458e-06` (station/line traces aligned by offset 2; snapshot field
-variables are structurally checked and N/A because the reference saves
-pre-step frames while this version saves post-step frames).
-
-Whole-case serial wall times on the same A40 GPU:
-
-| Case | Standalone C++ program (s) | This version (s) |
-|---|---:|---:|
-| `b01_cart_cfspml_analytic_code` | 2.58 | 3.60 |
-| `p2_aniso_code_loc_cfspml_analytic` | 0.47 | 2.49 |
-
-For `p2_aniso_code_loc_cfspml_analytic`, preprocessing takes 0.60 s in this
-version and the solver time loop takes about 0.05 s. The slowdown on small
-cases therefore comes mainly from Python startup (including the torch import)
-and preprocessing rather than from the Python time loop. On the large case,
-all persistent GPU buffers are PyTorch tensors, finite-difference tables are
-uploaded once at setup, and output sampling copies back once per chunk; the
-large-case solve time and peak RSS are reported in
-[`docs/performance.md`](docs/performance.md).
-
-For the small 61 x 41 acoustic step-1 timing case (101 steps), driving
-`onestage` and `rk_combine` from Python added about 7-15 us per time step
-(about 0.7-1.5 ms over the case, or 1-2 us per Python operator call) compared
-with the C++ time loop. The steady-state repeat difference was 0.75 ms over
-101 steps (7.4 us/step).
-
-## Tests and validation
-
-Run the unit tests serially:
-
-```bash
-MPLBACKEND=Agg python3 -m unittest discover -s tests -p 'test_*.py' -v
-```
-
-The suite has 103 tests (1 skipped: the MPI corner test is enabled only with
-`CGFD2D_RUN_MPI_TESTS=1`) covering configuration, grid/metric localization,
-CSR/stencil operators, the Python time loop, Python preprocessing, media
-evaluation, output contracts, and post-processing.
-
-The gated MPI corner regression test uses `parallel.process_grid = [3, 2]`
-and starts `mpirun -np 6` internally, so it requires 6 MPI processes and is
-intended for a six-rank run rather than a single-process launch.
-
-### Comparison with reference outputs
-
-The 102 benchmark configurations in `benchmark/cases/` include 99 supported
-cases with saved reference outputs for the bitwise comparison. Three cases
-use the unsupported `tti` equivalent-medium method and are skipped:
-
-- `p2_aniso_grid_iso_tti_ablexp_analytic`
-- `p2_aniso_layer_iso_tti_ablexp_analytic`
-- `p2_aniso_layer_vti_tti_ablexp_analytic`
-
-The 99 supported serial outputs are bitwise identical to the saved reference
-outputs (all static files, snapshots, station traces, and receiver line
-traces):
-
-```text
-baseline_cases=102 compared=99 bitwise_ok=99 failed=3
-```
-
-### Comparison with the GPU reference baseline
-
-Run all supported cases serially and compare against the precomputed
-`gpu-CGFD2D-elastic/benchmark/gpu_baseline` references:
-
-```bash
-python3 benchmark/run_all_cases.py
-python3 tests/compare_baselines.py --all --allow-missing \
-    --ref-root /data/lihl/code/gpu-CGFD2D-elastic/benchmark/gpu_baseline \
-    --new-root benchmark/output --report benchmark/COMPARISON.md
-```
-
-All 99 supported cases pass with FP32 target `5e-5` and upper limit `1e-4`.
-The worst compared errors are `max_abs/max|ref| = 3.588474e-05` and
-`rel_L2 = 1.767434e-05` (elastic isotropic b01/b02/b07/b08); by medium:
-
-| Medium | Cases | Worst max_abs/max|ref| | Worst rel_L2 | Failed |
-|---|---:|---:|---:|---:|
-| acoustic_iso | 22 | 4.124528e-06 | 1.650663e-06 | 0 |
-| elastic_vti | 28 | 6.740574e-06 | 3.859172e-06 | 0 |
-| elastic_aniso | 40 | 6.277926e-06 | 2.859005e-06 | 0 |
-
-The comparison aligns candidate trace sample `k` with reference sample
-`k + 2`, aligns snapshot `time` by `+dt`, and treats snapshot field
-variables as structural/N/A (pre-step vs post-step sampling; stride makes
-fields not index-alignable). Full per-case results are in
-`benchmark/COMPARISON.md`.
-
-### Comparison with the CPU package
-
-Sixty-three of the 67 CPU benchmark configurations have compatible media and
-were run with this GPU package; the remaining four
-(`p2_visco_gmb_ablexp`, `p2_visco_gmb_code`, `p2_visco_gmb_import`,
-`p2_visco_graves_code`) are viscoelastic and are rejected because no
-viscoelastic kernels are implemented. Errors against the CPU package outputs
-are recorded for information only (no pass threshold) in
-`benchmark/CPU_COMPARISON.md`: across the 63 cases the worst per-variable
-`max_abs/max|ref|` is `3.307090e-01` and worst `rel_L2` is `2.791500e-01`,
-both on the nearly zero `Txz` component of the vertical receiver line in
-`p2_vti_code` / `p2_aniso_code`; absolute errors remain small.
+Performance measurements, memory accounting, and FP16 low-memory validation
+results are recorded in [`docs/performance.md`](docs/performance.md).
 
 ## Repository layout
 
@@ -428,7 +308,6 @@ cgfd2d/                 Python package
   parallel.py           MPI process partition rules
 src_cuda/
   include/              extension/declaration headers
-  host/                 C++ grid/boundary metadata and input conversion helpers
   bindings/             pybind11 tensor and parameter converters
   cuda/                 CUDA kernels and device headers
   solver_cuda.cu        persistent GPU Simulation object, operators, C++ MPI halo exchange
@@ -441,7 +320,5 @@ preprocess/             example inputs and preparation tools
   prep_station/         station JSON generator
   prepare_physical_coordinates.py
 post/                   gather/plot helpers and example plotting script
-tests/                  unit tests and baseline comparison tool
-benchmark/              cases, assets, comparison reports
-docs/                   configuration and numerical method references
+docs/                   configuration, numerical method, and performance references
 ```
