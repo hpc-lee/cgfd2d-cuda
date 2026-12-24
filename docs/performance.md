@@ -547,7 +547,7 @@ remain bitwise identical to their pre-low-memory outputs, `large_cart_5000x3000`
 remains bitwise identical, and the 101-test suite passes (1 MPI-corner skipped).
 
 Default-path timing (5000 x 3000, 5001 steps, full velocity snapshot):
-solve 88.97 s (17.79 ms/step), preprocess 3.17 s, total 92.14 s, peak torch
+solve 89.05 s (17.81 ms/step), preprocess 3.55 s, total 92.60 s, peak torch
 allocated 1759.0 MiB.  The pre-low-memory reference was 90.067 s
 (18.01 ms/step); the runtime `if (quantized)` branch and removal of
 `__restrict__` therefore do not slow the default path.
@@ -628,7 +628,7 @@ case with its velocity snapshot staging:
 
 | Mode | Pre-scan peak | Formal peak | Preprocess | Solve | Total |
 |---|---:|---:|---:|---:|---:|
-| FP32 | n/a | 1759.0 MiB | 3.17 s | 88.97 s (17.79 ms/step) | 92.14 s |
+| FP32 | n/a | 1759.0 MiB | 3.55 s | 89.05 s (17.81 ms/step) | 92.60 s |
 | FP16 low-memory | 1644.5 MiB | 957.6 MiB | 7.76 s | 53.28 s (10.65 ms/step) | 61.04 s |
 
 The formal peak is reduced by 45.6%, while the overall process peak
