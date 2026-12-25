@@ -1555,10 +1555,12 @@ struct Simulation::Impl {
     comb.pre = w_pre_d;
     comb.tmp = w_tmp_d;
     comb.end = w_end_d;
+    comb.rhs = lowmem_ ? nullptr : w_rhs_d;
     comb.source_mask = ptr<unsigned char>(kBufSourceMask);
     comb.coef_a = coef_a;
     comb.coef_b = coef_b;
     comb.stage_kind = stage_kind;
+    comb.fuse_middle = lowmem_ ? 0 : 1;
     comb.source_combine_index = ptr<int>(kBufSourceCombine);
     comb.source_combine_count = source_combine_count;
     const int quantized = lowmem_ ? 1 : 0;
@@ -1674,6 +1676,12 @@ struct Simulation::Impl {
         ptr<int>(kBufSrcExtIndx), ptr<float>(kBufSrcExtCoef),
         ptr<float>(kBufSrcFx), ptr<float>(kBufSrcFz), ptr<float>(kBufSrcMxx), ptr<float>(kBufSrcMzz), ptr<float>(kBufSrcMxz),
         quantized, qscales);
+
+    if (!lowmem_ && stage_kind == 1) {
+      float* tmp = w_tmp_d;
+      w_tmp_d = w_rhs_d;
+      w_rhs_d = tmp;
+    }
   }
 
 };

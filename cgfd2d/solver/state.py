@@ -135,6 +135,11 @@ class WaveLevels:
                         vals = region.to(torch.float32) * sub_mask
                         region.copy_(vals.to(torch.float16))
 
+    def swap_tmp_rhs(self) -> None:
+        self.tmp, self.rhs = self.rhs, self.tmp
+        if self.aux is not None:
+            self.aux_tmp, self.aux_rhs = self.aux_rhs, self.aux_tmp
+
     def rotate_levels(self) -> None:
         self.pre, self.end = self.end, self.pre
         if self.aux is not None:

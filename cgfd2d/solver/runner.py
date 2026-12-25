@@ -94,7 +94,7 @@ def run_rk_stage(sim, fd_tables, dt: float, it: int, istage: int,
         if lowmem:
             sim.lowmem_rk_combine_tmp(float(coef_a))
         else:
-            levels.rk_combine_tmp(coef_a)
+            levels.swap_tmp_rhs()
     elif stage_kind == STAGE_FINAL:
         levels.apply_ablexp()
     if halo is not None:
