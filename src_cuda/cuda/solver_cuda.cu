@@ -1560,7 +1560,7 @@ struct Simulation::Impl {
     comb.coef_a = coef_a;
     comb.coef_b = coef_b;
     comb.stage_kind = stage_kind;
-    comb.fuse_middle = lowmem_ ? 0 : 1;
+    comb.write_next = (!lowmem_ && stage_kind == 1) ? 1 : 0;
     comb.source_combine_index = ptr<int>(kBufSourceCombine);
     comb.source_combine_count = source_combine_count;
     const int quantized = lowmem_ ? 1 : 0;

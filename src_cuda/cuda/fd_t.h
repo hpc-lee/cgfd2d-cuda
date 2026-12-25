@@ -29,7 +29,7 @@ typedef struct
   float coef_a;
   float coef_b;
   int stage_kind;
-  int fuse_middle;
+  int write_next;
   const int *source_combine_index;
   int source_combine_count;
   const float *scales;

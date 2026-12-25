@@ -16,7 +16,7 @@ __device__ __forceinline__ void rk_combine_elem(
     end[iptr] = pv + c.coef_b * rhs;
   } else if (c.stage_kind == 1 || c.stage_kind == 2) {
     end[iptr] = end[iptr] + c.coef_b * rhs;
-    if (c.fuse_middle && c.stage_kind == 1) {
+    if (c.write_next) {
       next[iptr] = pre[iptr] + c.coef_a * rhs;
     }
   }
@@ -37,7 +37,7 @@ __device__ __forceinline__ void rk_combine_elem_wave(
   } else if (c.stage_kind == 1 || c.stage_kind == 2) {
     end[iptr] = end[iptr] + c.coef_b * rhs;
     if constexpr (!UseFP16) {
-      if (c.fuse_middle && c.stage_kind == 1) {
+      if (c.write_next) {
         auto next = wave_view<UseFP16>(c.rhs, comp, siz_icmp, scales);
         next[iptr] = pre[iptr] + c.coef_a * rhs;
       }
@@ -76,6 +76,70 @@ __device__ __forceinline__ void rk_combine_three_wave(
   if (!(top_free && ak >= stress_fs_min)) {
     rk_combine_elem_wave<UseFP16>(c, scales, 2, siz_icmp, iptr, p);
   }
+}
+
+template <bool UseFP16>
+__device__ __forceinline__ void rk_finish_five_wave(
+    const rk_combine_t& c, const float* scales, size_t siz_icmp,
+    size_t iptr, int ak, int top_free, int vel_fs_min, int stress_fs_min,
+    ScaledArray<UseFP16, false> hVx, ScaledArray<UseFP16, false> hVz,
+    ScaledArray<UseFP16, false> hTxx, ScaledArray<UseFP16, false> hTzz,
+    ScaledArray<UseFP16, false> hTxz,
+    float vx, float vz, float txx, float tzz, float txz) {
+  if constexpr (!UseFP16) {
+    if (c.write_next && (c.source_mask[iptr] & 3) == 0) {
+      if (top_free && ak >= vel_fs_min) {
+        hVx[iptr] = vx;
+        hVz[iptr] = vz;
+      }
+      if (top_free && ak >= stress_fs_min) {
+        hTxx[iptr] = txx;
+        hTzz[iptr] = tzz;
+        hTxz[iptr] = txz;
+      }
+    } else {
+      hVx[iptr] = vx;
+      hVz[iptr] = vz;
+      hTxx[iptr] = txx;
+      hTzz[iptr] = tzz;
+      hTxz[iptr] = txz;
+    }
+  } else {
+    hVx[iptr] = vx;
+    hVz[iptr] = vz;
+    hTxx[iptr] = txx;
+    hTzz[iptr] = tzz;
+    hTxz[iptr] = txz;
+  }
+  rk_combine_five_wave<UseFP16>(
+      c, scales, siz_icmp, iptr, ak, top_free, vel_fs_min, stress_fs_min,
+      vx, vz, txx, tzz, txz);
+}
+
+template <bool UseFP16>
+__device__ __forceinline__ void rk_finish_three_wave(
+    const rk_combine_t& c, const float* scales, size_t siz_icmp,
+    size_t iptr, int ak, int top_free, int vel_fs_min, int stress_fs_min,
+    ScaledArray<UseFP16, false> hVx, ScaledArray<UseFP16, false> hVz,
+    ScaledArray<UseFP16, false> hP, float vx, float vz, float p) {
+  if constexpr (!UseFP16) {
+    if (c.write_next && (c.source_mask[iptr] & 3) == 0) {
+      if (top_free && ak >= stress_fs_min) {
+        hP[iptr] = p;
+      }
+    } else {
+      hVx[iptr] = vx;
+      hVz[iptr] = vz;
+      hP[iptr] = p;
+    }
+  } else {
+    hVx[iptr] = vx;
+    hVz[iptr] = vz;
+    hP[iptr] = p;
+  }
+  rk_combine_three_wave<UseFP16>(
+      c, scales, siz_icmp, iptr, ak, top_free, vel_fs_min, stress_fs_min,
+      vx, vz, p);
 }
 
 // Inner-region finite-difference configuration.

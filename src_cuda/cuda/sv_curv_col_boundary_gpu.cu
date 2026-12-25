@@ -789,7 +789,7 @@ __device__ __forceinline__ void apply_pml_face_point(
     float* end_aux = comb.aux_end + aux_off;
     float* next_aux = nullptr;
     if constexpr (!UseFP16) {
-      if (comb.fuse_middle) {
+      if (comb.write_next) {
         next_aux = comb.rhs + aux_off;
       }
     }
