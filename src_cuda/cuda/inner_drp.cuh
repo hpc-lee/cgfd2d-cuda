@@ -8,7 +8,7 @@
 
 __device__ __forceinline__ void rk_combine_elem(
     const rk_combine_t& c, const float* pre, float* tmp, float* end,
-    size_t iptr, float rhs) {
+    float* next, size_t iptr, float rhs) {
   if (c.stage_kind < 0) return;
   if (c.stage_kind == 0) {
     const float pv = pre[iptr];
@@ -16,6 +16,9 @@ __device__ __forceinline__ void rk_combine_elem(
     end[iptr] = pv + c.coef_b * rhs;
   } else if (c.stage_kind == 1 || c.stage_kind == 2) {
     end[iptr] = end[iptr] + c.coef_b * rhs;
+    if (c.fuse_middle && c.stage_kind == 1) {
+      next[iptr] = pre[iptr] + c.coef_a * rhs;
+    }
   }
 }
 
@@ -33,6 +36,12 @@ __device__ __forceinline__ void rk_combine_elem_wave(
     end[iptr] = pv + c.coef_b * rhs;
   } else if (c.stage_kind == 1 || c.stage_kind == 2) {
     end[iptr] = end[iptr] + c.coef_b * rhs;
+    if constexpr (!UseFP16) {
+      if (c.fuse_middle && c.stage_kind == 1) {
+        auto next = wave_view<UseFP16>(c.rhs, comp, siz_icmp, scales);
+        next[iptr] = pre[iptr] + c.coef_a * rhs;
+      }
+    }
   }
 }
 

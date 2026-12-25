@@ -94,11 +94,37 @@ el_iso_inner_body(
         float outTxz = mu *(
                           xiz*DxVx + xix*DxVz
                          +ztz*DzVx + ztx*DzVz);
-        hVx[iptr] = outVx;
-        hVz[iptr] = outVz;
-        hTxx[iptr] = outTxx;
-        hTzz[iptr] = outTzz;
-        hTxz[iptr] = outTxz;
+        if constexpr (!UseFP16) {
+          const bool fuse = comb.fuse_middle && comb.stage_kind == 1;
+          const int ak = iz + nk1;
+          if (fuse && (comb.source_mask[iptr] & 3) == 0 &&
+              !(top_free && ak >= vel_fs_min) &&
+              !(top_free && ak >= stress_fs_min)) {
+            // The combine helper writes the next-stage input into rhs.
+          } else if (fuse && (comb.source_mask[iptr] & 3) == 0) {
+            if (top_free && ak >= vel_fs_min) {
+              hVx[iptr] = outVx;
+              hVz[iptr] = outVz;
+            }
+            if (top_free && ak >= stress_fs_min) {
+              hTxx[iptr] = outTxx;
+              hTzz[iptr] = outTzz;
+              hTxz[iptr] = outTxz;
+            }
+          } else {
+            hVx[iptr] = outVx;
+            hVz[iptr] = outVz;
+            hTxx[iptr] = outTxx;
+            hTzz[iptr] = outTzz;
+            hTxz[iptr] = outTxz;
+          }
+        } else {
+          hVx[iptr] = outVx;
+          hVz[iptr] = outVz;
+          hTxx[iptr] = outTxx;
+          hTzz[iptr] = outTzz;
+          hTxz[iptr] = outTxz;
+        }
         rk_combine_five_wave<UseFP16>(comb, scales, siz_icmp, iptr,
                                  iz + nk1, top_free, vel_fs_min,
                                  stress_fs_min, outVx, outVz,

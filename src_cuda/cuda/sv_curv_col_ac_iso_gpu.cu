@@ -65,9 +65,24 @@ ac_iso_inner_body(
                          +ztz*DzP );
       float outP = -kappa_v *  ( xix*DxVx + ztx*DzVx
                             +xiz*DxVz + ztz*DzVz);
-      hVx[iptr] = outVx;
-      hVz[iptr] = outVz;
-      hP[iptr] = outP;
+      if constexpr (!UseFP16) {
+        const bool fuse = comb.fuse_middle && comb.stage_kind == 1;
+        const int ak = iz + nk1;
+        if (fuse && (comb.source_mask[iptr] & 3) == 0 &&
+            !(top_free && ak >= stress_fs_min)) {
+          // The combine helper writes the next-stage input into rhs.
+        } else if (fuse && (comb.source_mask[iptr] & 3) == 0) {
+          hP[iptr] = outP;
+        } else {
+          hVx[iptr] = outVx;
+          hVz[iptr] = outVz;
+          hP[iptr] = outP;
+        }
+      } else {
+        hVx[iptr] = outVx;
+        hVz[iptr] = outVz;
+        hP[iptr] = outP;
+      }
       rk_combine_three_wave<UseFP16>(comb, scales, siz_icmp, iptr,
                                 iz + nk1, top_free, vel_fs_min,
                                 stress_fs_min, outVx, outVz, outP);

@@ -787,17 +787,33 @@ __device__ __forceinline__ void apply_pml_face_point(
     const float* pre_aux = comb.aux_pre + aux_off;
     float* tmp_aux = comb.aux_tmp + aux_off;
     float* end_aux = comb.aux_end + aux_off;
+    float* next_aux = nullptr;
+    if constexpr (!UseFP16) {
+      if (comb.fuse_middle) {
+        next_aux = comb.rhs + aux_off;
+      }
+    }
     rk_combine_elem(comb, pre_aux + fd.Vx_pos, tmp_aux + fd.Vx_pos,
-                    end_aux + fd.Vx_pos, iptr_a, pml_hVx[iptr_a]);
+                    end_aux + fd.Vx_pos,
+                    next_aux ? next_aux + fd.Vx_pos : nullptr,
+                    iptr_a, pml_hVx[iptr_a]);
     rk_combine_elem(comb, pre_aux + fd.Vz_pos, tmp_aux + fd.Vz_pos,
-                    end_aux + fd.Vz_pos, iptr_a, pml_hVz[iptr_a]);
+                    end_aux + fd.Vz_pos,
+                    next_aux ? next_aux + fd.Vz_pos : nullptr,
+                    iptr_a, pml_hVz[iptr_a]);
     rk_combine_elem(comb, pre_aux + fd.Txx_pos, tmp_aux + fd.Txx_pos,
-                    end_aux + fd.Txx_pos, iptr_a, pml_hTxx[iptr_a]);
+                    end_aux + fd.Txx_pos,
+                    next_aux ? next_aux + fd.Txx_pos : nullptr,
+                    iptr_a, pml_hTxx[iptr_a]);
     if constexpr (!acoustic) {
       rk_combine_elem(comb, pre_aux + fd.Tzz_pos, tmp_aux + fd.Tzz_pos,
-                      end_aux + fd.Tzz_pos, iptr_a, pml_hTzz[iptr_a]);
+                      end_aux + fd.Tzz_pos,
+                      next_aux ? next_aux + fd.Tzz_pos : nullptr,
+                      iptr_a, pml_hTzz[iptr_a]);
       rk_combine_elem(comb, pre_aux + fd.Txz_pos, tmp_aux + fd.Txz_pos,
-                      end_aux + fd.Txz_pos, iptr_a, pml_hTxz[iptr_a]);
+                      end_aux + fd.Txz_pos,
+                      next_aux ? next_aux + fd.Txz_pos : nullptr,
+                      iptr_a, pml_hTxz[iptr_a]);
     }
   }
 }

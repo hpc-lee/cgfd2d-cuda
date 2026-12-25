@@ -24,10 +24,12 @@ typedef struct
   const float *pre;
   float *tmp;
   float *end;
+  float *rhs;
   const unsigned char *source_mask;
   float coef_a;
   float coef_b;
   int stage_kind;
+  int fuse_middle;
   const int *source_combine_index;
   int source_combine_count;
   const float *scales;
