@@ -985,33 +985,32 @@ struct Simulation::Impl {
     }
     core_layer_len_ = static_cast<size_t>(ncmp) * siz_icmp;
     aux_layer_len_ = aux_layer_off - core_layer_len_;
-    const size_t wave_layer_len = lowmem_ ? core_layer_len_ : aux_layer_off;
-    if (wave_layer_len == 0) {
-      throw std::runtime_error("missing unified wavefield layer length");
+    if (core_layer_len_ == 0) {
+      throw std::runtime_error("missing wavefield layer length");
     }
     if (lowmem_) {
       char* base = reinterpret_cast<char*>(wave);
-      const size_t row_bytes = wave_layer_len * sizeof(__half);
+      const size_t row_bytes = core_layer_len_ * sizeof(__half);
       w_pre_d = reinterpret_cast<float*>(base + 0 * row_bytes);
       w_tmp_d = reinterpret_cast<float*>(base + 1 * row_bytes);
       w_rhs_d = reinterpret_cast<float*>(base + 2 * row_bytes);
       w_end_d = reinterpret_cast<float*>(base + 3 * row_bytes);
-      float* aux = ptr<float>(kBufPmlAux);
-      if (aux_layer_len_ > 0) {
-        if (aux == nullptr) {
-          throw std::runtime_error("missing PML auxiliary buffer");
-        }
-        const size_t arow = aux_layer_len_;
-        w_pre_aux_d = aux + 0 * arow;
-        w_tmp_aux_d = aux + 1 * arow;
-        w_rhs_aux_d = aux + 2 * arow;
-        w_end_aux_d = aux + 3 * arow;
-      }
     } else {
-      w_pre_d = wave + wave_layer_len * 0;
-      w_tmp_d = wave + wave_layer_len * 1;
-      w_rhs_d = wave + wave_layer_len * 2;
-      w_end_d = wave + wave_layer_len * 3;
+      w_pre_d = wave + core_layer_len_ * 0;
+      w_tmp_d = wave + core_layer_len_ * 1;
+      w_rhs_d = wave + core_layer_len_ * 2;
+      w_end_d = wave + core_layer_len_ * 3;
+    }
+    if (aux_layer_len_ > 0) {
+      float* aux = ptr<float>(kBufPmlAux);
+      if (aux == nullptr) {
+        throw std::runtime_error("missing PML auxiliary buffer");
+      }
+      const size_t arow = aux_layer_len_;
+      w_pre_aux_d = aux + 0 * arow;
+      w_tmp_aux_d = aux + 1 * arow;
+      w_rhs_aux_d = aux + 2 * arow;
+      w_end_aux_d = aux + 3 * arow;
     }
 
     if (halo_active_mpi) {
@@ -1512,14 +1511,9 @@ struct Simulation::Impl {
     PmlLaunchDesc pml = pml_base;
     for (int fi = 0; fi < pml.nfaces; fi++) {
       PmlFaceDesc& f = pml.faces[fi];
-      if (lowmem_) {
-        const size_t rel = f.layer_offset - core_layer_len_;
-        f.aux_cur = w_aux_cur_d + rel;
-        f.aux_rhs = w_rhs_aux_d + rel;
-      } else {
-        f.aux_cur = w_cur_d + f.layer_offset;
-        f.aux_rhs = w_rhs_d + f.layer_offset;
-      }
+      const size_t rel = f.layer_offset - core_layer_len_;
+      f.aux_cur = w_aux_cur_d + rel;
+      f.aux_rhs = w_rhs_aux_d + rel;
     }
 
     const int ipair = it % fd.num_of_pairs;
@@ -1555,28 +1549,22 @@ struct Simulation::Impl {
     comb.pre = w_pre_d;
     comb.tmp = w_tmp_d;
     comb.end = w_end_d;
-    comb.rhs = lowmem_ ? nullptr : w_rhs_d;
+    comb.rhs = w_rhs_d;
     comb.source_mask = ptr<unsigned char>(kBufSourceMask);
     comb.coef_a = coef_a;
     comb.coef_b = coef_b;
     comb.stage_kind = stage_kind;
-    comb.write_next = (!lowmem_ && stage_kind == 1) ? 1 : 0;
+    comb.write_next = (stage_kind == 1) ? 1 : 0;
     comb.source_combine_index = ptr<int>(kBufSourceCombine);
     comb.source_combine_count = source_combine_count;
     const int quantized = lowmem_ ? 1 : 0;
     const float* qscales = lowmem_ ? ptr<float>(kBufScales) : nullptr;
     comb.scales = qscales;
-    if (lowmem_) {
-      comb.aux_pre = w_pre_aux_d;
-      comb.aux_tmp = w_tmp_aux_d;
-      comb.aux_end = w_end_aux_d;
-      comb.aux_base_offset = core_layer_len_;
-    } else {
-      comb.aux_pre = comb.pre;
-      comb.aux_tmp = comb.tmp;
-      comb.aux_end = comb.end;
-      comb.aux_base_offset = 0;
-    }
+    comb.aux_pre = w_pre_aux_d;
+    comb.aux_tmp = w_tmp_aux_d;
+    comb.aux_rhs = w_rhs_aux_d;
+    comb.aux_end = w_end_aux_d;
+    comb.aux_base_offset = core_layer_len_;
 
     const int top_free = top_free_;
     const int vel_fs_min =
@@ -1677,10 +1665,13 @@ struct Simulation::Impl {
         ptr<float>(kBufSrcFx), ptr<float>(kBufSrcFz), ptr<float>(kBufSrcMxx), ptr<float>(kBufSrcMzz), ptr<float>(kBufSrcMxz),
         quantized, qscales);
 
-    if (!lowmem_ && stage_kind == 1) {
+    if (stage_kind == 1) {
       float* tmp = w_tmp_d;
       w_tmp_d = w_rhs_d;
       w_rhs_d = tmp;
+      float* tmp_aux = w_tmp_aux_d;
+      w_tmp_aux_d = w_rhs_aux_d;
+      w_rhs_aux_d = tmp_aux;
     }
   }
 

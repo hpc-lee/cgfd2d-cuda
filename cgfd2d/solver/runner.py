@@ -86,15 +86,11 @@ def run_rk_stage(sim, fd_tables, dt: float, it: int, istage: int,
         coef_a = f32(float(dt32) * float(fd_tables.rk_a[istage]))
     else:
         coef_a = 0.0
-    lowmem = bool(sim.lowmem())
     if halo is not None:
         halo.begin()
     sim.onestage(it, istage, float(coef_a), float(coef_b), stage_kind)
     if stage_kind == STAGE_MIDDLE:
-        if lowmem:
-            sim.lowmem_rk_combine_tmp(float(coef_a))
-        else:
-            levels.swap_tmp_rhs()
+        levels.swap_tmp_rhs()
     elif stage_kind == STAGE_FINAL:
         levels.apply_ablexp()
     if halo is not None:
@@ -109,13 +105,10 @@ def run_time_step(sim, fd_tables, dt: float, it: int,
         run_rk_stage(sim, fd_tables, dt, it, istage, levels, halo=halo)
     sim.sample_step(it)
     levels.rotate_levels()
-    if sim.lowmem():
-        sim.set_levels(
-            levels.pre, levels.tmp, levels.rhs, levels.end,
-            levels.aux_pre, levels.aux_tmp, levels.aux_rhs, levels.aux_end,
-        )
-    else:
-        sim.set_levels(levels.pre, levels.tmp, levels.rhs, levels.end)
+    sim.set_levels(
+        levels.pre, levels.tmp, levels.rhs, levels.end,
+        levels.aux_pre, levels.aux_tmp, levels.aux_rhs, levels.aux_end,
+    )
 
 
 def _load_input_records(cfg: SimulationConfig):
@@ -612,13 +605,10 @@ def _run_simulation(cfg: SimulationConfig, verbose: int,
         device_buffers, boundary_data, boundary_params,
         meta["ncmp"], int(inputs.nz), int(inputs.nx),
     )
-    if lowmem_fp16:
-        sim.set_levels(
-            levels.pre, levels.tmp, levels.rhs, levels.end,
-            levels.aux_pre, levels.aux_tmp, levels.aux_rhs, levels.aux_end,
-        )
-    else:
-        sim.set_levels(levels.pre, levels.tmp, levels.rhs, levels.end)
+    sim.set_levels(
+        levels.pre, levels.tmp, levels.rhs, levels.end,
+        levels.aux_pre, levels.aux_tmp, levels.aux_rhs, levels.aux_end,
+    )
     validate_metadata(meta)
     meta = complete_parallel_metadata(meta, parallel)
     result = dict(meta)

@@ -1,9 +1,9 @@
 """PyTorch-owned wavefield and PML auxiliary time levels.
 
 Each of the four layers (pre, tmp, rhs, end) is a contiguous row of the
-``wave`` tensor.  A layer contains the wavefield component blocks followed by
-the auxiliary blocks of every active PML face.  RK combination and ABLEXP
-damping operate on the whole row with PyTorch kernels.
+``wave`` tensor; when active PML faces exist, their auxiliary blocks live in
+the matching rows of the separate ``pml_aux`` tensor.  RK combination happens
+inside the CUDA kernels; ABLEXP damping operates on wavefield rows in Python.
 """
 
 from __future__ import annotations
@@ -82,8 +82,7 @@ class WaveLevels:
                         int(blk["nk1"]), int(blk["nk2"]),
                     ))
         wave = buffers["wave"]
-        lowmem = bool(wave.dtype == torch.float16)
-        aux = buffers.get("pml_aux") if lowmem else None
+        aux = buffers.get("pml_aux")
         return cls(
             wave, ncmp, nz, nx,
             buffers["boundary_ablexp_Ex"],

@@ -36,9 +36,17 @@ __device__ __forceinline__ void rk_combine_elem_wave(
     end[iptr] = pv + c.coef_b * rhs;
   } else if (c.stage_kind == 1 || c.stage_kind == 2) {
     end[iptr] = end[iptr] + c.coef_b * rhs;
-    if constexpr (!UseFP16) {
-      if (c.write_next) {
-        auto next = wave_view<UseFP16>(c.rhs, comp, siz_icmp, scales);
+    if (c.write_next) {
+      auto next = wave_view<UseFP16>(c.rhs, comp, siz_icmp, scales);
+      if constexpr (UseFP16) {
+        const float scale = scales[comp];
+        const float inv_scale = 1.0f / scale;
+        const float pv = __half2float(pre.base[iptr]) * scale;
+        const float rv = __half2float(
+            __float2half_rn(rhs * inv_scale)) * scale;
+        next.base[iptr] = __float2half_rn(
+            (pv + c.coef_a * rv) * inv_scale);
+      } else {
         next[iptr] = pre[iptr] + c.coef_a * rhs;
       }
     }
@@ -86,20 +94,12 @@ __device__ __forceinline__ void rk_finish_five_wave(
     ScaledArray<UseFP16, false> hTxx, ScaledArray<UseFP16, false> hTzz,
     ScaledArray<UseFP16, false> hTxz,
     float vx, float vz, float txx, float tzz, float txz) {
-  if constexpr (!UseFP16) {
-    if (c.write_next && (c.source_mask[iptr] & 3) == 0) {
-      if (top_free && ak >= vel_fs_min) {
-        hVx[iptr] = vx;
-        hVz[iptr] = vz;
-      }
-      if (top_free && ak >= stress_fs_min) {
-        hTxx[iptr] = txx;
-        hTzz[iptr] = tzz;
-        hTxz[iptr] = txz;
-      }
-    } else {
+  if (c.write_next && (c.source_mask[iptr] & 3) == 0) {
+    if (top_free && ak >= vel_fs_min) {
       hVx[iptr] = vx;
       hVz[iptr] = vz;
+    }
+    if (top_free && ak >= stress_fs_min) {
       hTxx[iptr] = txx;
       hTzz[iptr] = tzz;
       hTxz[iptr] = txz;
@@ -122,14 +122,8 @@ __device__ __forceinline__ void rk_finish_three_wave(
     size_t iptr, int ak, int top_free, int vel_fs_min, int stress_fs_min,
     ScaledArray<UseFP16, false> hVx, ScaledArray<UseFP16, false> hVz,
     ScaledArray<UseFP16, false> hP, float vx, float vz, float p) {
-  if constexpr (!UseFP16) {
-    if (c.write_next && (c.source_mask[iptr] & 3) == 0) {
-      if (top_free && ak >= stress_fs_min) {
-        hP[iptr] = p;
-      }
-    } else {
-      hVx[iptr] = vx;
-      hVz[iptr] = vz;
+  if (c.write_next && (c.source_mask[iptr] & 3) == 0) {
+    if (top_free && ak >= stress_fs_min) {
       hP[iptr] = p;
     }
   } else {

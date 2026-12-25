@@ -788,10 +788,8 @@ __device__ __forceinline__ void apply_pml_face_point(
     float* tmp_aux = comb.aux_tmp + aux_off;
     float* end_aux = comb.aux_end + aux_off;
     float* next_aux = nullptr;
-    if constexpr (!UseFP16) {
-      if (comb.write_next) {
-        next_aux = comb.rhs + aux_off;
-      }
+    if (comb.write_next) {
+      next_aux = comb.aux_rhs + aux_off;
     }
     rk_combine_elem(comb, pre_aux + fd.Vx_pos, tmp_aux + fd.Vx_pos,
                     end_aux + fd.Vx_pos,

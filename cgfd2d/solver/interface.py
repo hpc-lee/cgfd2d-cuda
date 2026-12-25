@@ -6,7 +6,7 @@ from typing import Any, Dict
 
 import torch
 
-ABI_VERSION = 3
+ABI_VERSION = 4
 
 
 def _scalar_int(value: Any) -> int:
@@ -250,7 +250,7 @@ def simulation_setup(
 
     wave_dtype = torch.float16 if lowmem else torch.float32
     coef_dtype = torch.float16 if lowmem else torch.float32
-    wave_expected = 4 * (core_layer_len if lowmem else aux_layer_off)
+    wave_expected = 4 * core_layer_len
     add("wave", dtype=wave_dtype, expected=wave_expected)
     for name in ("jac", "xi_x", "xi_z", "zeta_x", "zeta_z"):
         add(f"metric_{name}", dtype=coef_dtype, expected=siz_icmp)
@@ -330,8 +330,8 @@ def simulation_setup(
     add("sample_weights", required=False,
         expected=max_points * ncmp * 4)
     add("sample_accum", expected=chunk_steps * max_points * ncmp)
-    add("pml_aux", required=False, dtype=torch.float32,
-        expected=(4 * pml_aux_layer_len if lowmem else None))
+    add("pml_aux", required=True, dtype=torch.float32,
+        expected=4 * pml_aux_layer_len)
     add("scales", required=False, dtype=torch.float32,
         expected=(20 if lowmem else None))
     for key in snap_ptr_keys:

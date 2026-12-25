@@ -59,9 +59,8 @@ def allocate_device_buffers(inputs, md, params: Dict[str, Any],
     bdata = params["boundary_data"]
     pml_rows = bdata["pml"]
 
-    # Unified four-layer state: each layer is a contiguous row containing the
-    # wavefield component blocks followed by each active PML face's auxiliary
-    # component blocks.
+    # Four-layer state: wavefield rows and PML auxiliary rows are stored
+    # separately for both storage precisions.
     core_layer_len = ncmp * siz_icmp
     aux_layer_len = 0
     for idim in range(2):
@@ -72,18 +71,19 @@ def allocate_device_buffers(inputs, md, params: Dict[str, Any],
             ax = int(pd["ni2"]) - int(pd["ni1"]) + 1
             az = int(pd["nk2"]) - int(pd["nk1"]) + 1
             aux_layer_len += ncmp * ax * az
-    layer_len = core_layer_len + aux_layer_len
+    buffers["wave"] = torch.zeros(
+        (4, core_layer_len),
+        dtype=torch.float16 if lowmem_fp16 else torch.float32,
+        device=device,
+    )
+    buffers["pml_aux"] = torch.zeros(
+        (4, aux_layer_len), dtype=torch.float32, device=device
+    )
     if lowmem_fp16:
         if wave_scales is None:
             raise RuntimeError("wave_scales are required for lowmem fp16")
         if len(wave_scales) != ncmp:
             raise RuntimeError("wave_scales length does not match components")
-        buffers["wave"] = torch.zeros(
-            (4, core_layer_len), dtype=torch.float16, device=device
-        )
-        buffers["pml_aux"] = torch.zeros(
-            (4, aux_layer_len), dtype=torch.float32, device=device
-        )
         scales_cpu = torch.ones(SCALE_VECTOR_LEN, dtype=torch.float32)
         for i in range(ncmp):
             scales_cpu[i] = float(wave_scales[i])
@@ -104,9 +104,6 @@ def allocate_device_buffers(inputs, md, params: Dict[str, Any],
             )
         buffers["scales"] = scales_cpu.to(device=device).contiguous()
     else:
-        buffers["wave"] = torch.zeros(
-            (4, layer_len), dtype=torch.float32, device=device
-        )
         # Metric arrays (full grid including ghosts).
         for name in ("jac", "xi_x", "xi_z", "zeta_x", "zeta_z"):
             buffers[f"metric_{name}"] = _to_gpu(

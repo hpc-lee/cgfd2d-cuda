@@ -35,6 +35,7 @@ typedef struct
   const float *scales;
   const float *aux_pre;
   float *aux_tmp;
+  float *aux_rhs;
   float *aux_end;
   size_t aux_base_offset;
 } rk_combine_t;
