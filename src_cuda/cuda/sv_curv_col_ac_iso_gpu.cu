@@ -1,0 +1,128 @@
+/*******************************************************************************
+ * solver of acoustic isotropic 1st-order eqn using curv grid
+ ******************************************************************************/
+
+#include "sv_curv_col_ac_iso_gpu.h"
+#include "cuda_common.h"
+#include "inner_drp.cuh"
+
+template <int XDIR, int ZDIR, int PTS, bool UseFP16>
+__device__ __forceinline__ void
+ac_iso_inner_body(
+    const float* w_cur, float* w_rhs, size_t siz_icmp, size_t siz_iz,
+    int ni1, int ni, int nk1, int nk,
+    const float* xi_x, const float* xi_z,
+    const float* zeta_x, const float* zeta_z,
+    const float* kappa, const float* rho,
+    rk_combine_t comb, int top_free, int vel_fs_min,
+    int stress_fs_min, const float* scales)
+{
+  auto Vx = wave_cview<UseFP16>(w_cur, 0, siz_icmp, scales);
+  auto Vz = wave_cview<UseFP16>(w_cur, 1, siz_icmp, scales);
+  auto P = wave_cview<UseFP16>(w_cur, 2, siz_icmp, scales);
+  auto hVx = wave_view<UseFP16>(w_rhs, 0, siz_icmp, scales);
+  auto hVz = wave_view<UseFP16>(w_rhs, 1, siz_icmp, scales);
+  auto hP = wave_view<UseFP16>(w_rhs, 2, siz_icmp, scales);
+  auto xi_x_a = make_cview<UseFP16>(xi_x, scales_metric(scales, 0));
+  auto xi_z_a = make_cview<UseFP16>(xi_z, scales_metric(scales, 1));
+  auto zt_x_a = make_cview<UseFP16>(zeta_x, scales_metric(scales, 2));
+  auto zt_z_a = make_cview<UseFP16>(zeta_z, scales_metric(scales, 3));
+  auto kappa3d = make_cview<UseFP16>(kappa, scales_medium(scales, 1));
+  auto slw3d = make_cview<UseFP16>(rho, scales_medium(scales, 0));
+
+  constexpr int TILE_X = INNER_BLOCK_X * INNER_PTS;
+  const int x0 = blockIdx.x * TILE_X;
+  const int z0 = blockIdx.y * INNER_BLOCK_Y;
+  const int iz = z0 + threadIdx.y;
+  if (iz >= nk) return;
+
+  #pragma unroll
+  for (int p = 0; p < PTS; ++p) {
+    const int loc_x = threadIdx.x + p * INNER_BLOCK_X;
+    const int ix = x0 + loc_x;
+    if (ix < ni) {
+      const size_t iptr = static_cast<size_t>(ix + ni1) +
+                          static_cast<size_t>(iz + nk1) * siz_iz;
+
+      const float DxVx = fd_drp_dx<XDIR>(Vx, iptr);
+      const float DzVx = fd_drp_dz<ZDIR>(Vx, iptr, siz_iz);
+      const float DxVz = fd_drp_dx<XDIR>(Vz, iptr);
+      const float DzVz = fd_drp_dz<ZDIR>(Vz, iptr, siz_iz);
+      const float DxP = fd_drp_dx<XDIR>(P, iptr);
+      const float DzP = fd_drp_dz<ZDIR>(P, iptr, siz_iz);
+
+      const float xix = xi_x_a[iptr];
+      const float xiz = xi_z_a[iptr];
+      const float ztx = zt_x_a[iptr];
+      const float ztz = zt_z_a[iptr];
+
+      const float kappa_v = kappa3d[iptr];
+      const float slw = slw3d[iptr];
+
+      float outVx = - slw*( xix*DxP
+                         +ztx*DzP );
+      float outVz = - slw*( xiz*DxP
+                         +ztz*DzP );
+      float outP = -kappa_v *  ( xix*DxVx + ztx*DzVx
+                            +xiz*DxVz + ztz*DzVz);
+      rk_finish_three_wave<UseFP16>(comb, scales, siz_icmp, iptr,
+                                    iz + nk1, top_free, vel_fs_min,
+                                    stress_fs_min, hVx, hVz, hP,
+                                    outVx, outVz, outP);
+    }
+  }
+}
+
+template <int XDIR, int ZDIR, int PTS>
+__global__ void __launch_bounds__(256)
+sv_curv_col_ac_iso_rhs_inner_kernel(
+    const float* w_cur, float* w_rhs, size_t siz_icmp, size_t siz_iz,
+    int ni1, int ni, int nk1, int nk,
+    const float* xi_x, const float* xi_z,
+    const float* zeta_x, const float* zeta_z,
+    const float* kappa, const float* rho,
+    rk_combine_t comb, int top_free, int vel_fs_min,
+    int stress_fs_min, int quantized, const float* scales)
+{
+  if (quantized) {
+    ac_iso_inner_body<XDIR, ZDIR, PTS, true>(
+        w_cur, w_rhs, siz_icmp, siz_iz, ni1, ni, nk1, nk,
+        xi_x, xi_z, zeta_x, zeta_z, kappa, rho,
+        comb, top_free, vel_fs_min, stress_fs_min, scales);
+  } else {
+    ac_iso_inner_body<XDIR, ZDIR, PTS, false>(
+        w_cur, w_rhs, siz_icmp, siz_iz, ni1, ni, nk1, nk,
+        xi_x, xi_z, zeta_x, zeta_z, kappa, rho,
+        comb, top_free, vel_fs_min, stress_fs_min, scales);
+  }
+}
+
+void
+sv_curv_col_ac_iso_rhs_inner(
+    const float* w_cur, float* w_rhs, size_t siz_icmp, size_t siz_iz,
+    int ni1, int ni, int nk1, int nk,
+    const float* xi_x, const float* xi_z,
+    const float* zeta_x, const float* zeta_z,
+    const float* kappa, const float* rho,
+    fd_stage_ops_t fd_ops, rk_combine_t comb,
+    int top_free, int vel_fs_min, int stress_fs_min,
+    int quantized, const float* scales)
+{
+  dim3 block(INNER_BLOCK_X, INNER_BLOCK_Y);
+  dim3 grid;
+  grid.x = (ni + INNER_BLOCK_X * INNER_PTS - 1) /
+           (INNER_BLOCK_X * INNER_PTS);
+  grid.y = (nk + INNER_BLOCK_Y * INNER_ZPTS - 1) /
+           (INNER_BLOCK_Y * INNER_ZPTS);
+  static bool carveout_set = false;
+  if (!carveout_set) {
+    INNER_SET_MAX_L1(sv_curv_col_ac_iso_rhs_inner_kernel);
+    carveout_set = true;
+  }
+  const int dir = fd_ops.fdx_dir * 2 + fd_ops.fdz_dir;
+  LAUNCH_INNER_DRP(sv_curv_col_ac_iso_rhs_inner_kernel, grid, block, dir,
+                   w_cur, w_rhs, siz_icmp, siz_iz, ni1, ni, nk1, nk,
+                   xi_x, xi_z, zeta_x, zeta_z, kappa, rho,
+                   comb, top_free, vel_fs_min, stress_fs_min,
+                   quantized, scales);
+}

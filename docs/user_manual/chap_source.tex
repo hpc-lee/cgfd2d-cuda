@@ -1,0 +1,257 @@
+\chapter{Sources, Stations, and Outputs}\label{chapter-source}
+
+\section{Source file}
+
+The simulation JSON references the source file through
+\texttt{source.file}.  A source file is a JSON object with the following
+top-level fields:
+
+\begin{table}[h!]
+\centering
+\begin{tabular}{p{0.22\textwidth}p{0.68\textwidth}}
+\toprule
+Field & Description \\
+\midrule
+\texttt{event} & Event name used in output NetCDF filenames
+(\texttt{<event>.stations.nc}, \texttt{<event>.<line>.nc}). \\
+\texttt{coordinate\_type} & \texttt{physical} for absolute physical
+$(x,z)$ coordinates or \texttt{index} for absolute grid indices. \\
+\texttt{mechanism} & \texttt{force}, \texttt{moment}, or \texttt{both}. \\
+\texttt{stf} & Source-time function mode: analytic or discrete. \\
+\texttt{sources} & Non-empty list of source definitions. \\
+\bottomrule
+\end{tabular}
+\caption{Source JSON top-level fields.}
+\label{tab_source_schema}
+\end{table}
+
+There is no depth-from-surface field in source or station JSON files;
+positions are always absolute in the selected coordinate mode.
+
+\section{Source mechanisms}
+
+\subsection{Force source}
+
+For \texttt{mechanism: "force"}, each source provides force components
+\texttt{fx}, \texttt{fz}:
+
+\begin{lstlisting}[caption={Force source record (analytic wavelet)},
+label={lst_source_force}]
+{
+  "x": 25000.0,
+  "z": -15000.0,
+  "tstart": 0.0,
+  "wavelet": {"type": "ricker", "coefficients": [5.0, 0.2]},
+  "force": {"x": 1.0e10, "z": 5.0e9}
+}
+\end{lstlisting}
+
+\subsection{Moment-tensor source}
+
+For \texttt{mechanism: "moment"}, each source provides moment-tensor
+components \texttt{mxx}, \texttt{mzz}, \texttt{mxz}:
+
+\begin{lstlisting}[caption={Moment-tensor source record},
+label={lst_source_moment}]
+{
+  "x": 25000.0,
+  "z": -15000.0,
+  "tstart": 0.0,
+  "wavelet": {"type": "ricker_deriv",
+              "coefficients": [5.0, 0.3]},
+  "moment": {"xx": 1.0e10, "zz": 1.0e10, "xz": 0.0}
+}
+\end{lstlisting}
+
+An isotropic explosion source is simply the special moment tensor
+$M_{xx}=M_{zz}$, $M_{xz}=0$.  No separate explosion flag is required.
+For \texttt{mechanism: "both"}, both the \texttt{force} and \texttt{moment}
+objects must be supplied in each source record.
+
+\section{Source-time functions}
+
+\subsection{Analytic wavelets}
+
+With \texttt{"stf": {"type": "analytic", "length": ...}}, each source
+record contains a \texttt{wavelet} object.  The supported wavelet names are
+\texttt{ricker}, \texttt{ricker\_deriv}, \texttt{gaussian}, and
+\texttt{gaussian\_deriv}; \texttt{coefficients} is a list of at most ten
+numbers (zero-padded for unused entries):
+\begin{itemize}
+  \item \texttt{ricker} and \texttt{ricker\_deriv}: coefficients
+        $[f_c, t_0]$, peak frequency (Hz) and time shift (s);
+  \item \texttt{gaussian} and \texttt{gaussian\_deriv}: coefficients
+        $[a, t_0]$, Gaussian width (s) and time shift (s).
+\end{itemize}
+The wavelet starts at the source record's \texttt{tstart} (default 0) and is
+evaluated over the duration \texttt{stf.length} (s); it is computed on the
+fly at each RK stage time during the simulation.
+
+\subsection{Discrete samples}
+
+With \texttt{"stf": {"type": "discrete", "dt": ..., "nt": ...}}, source
+records provide \texttt{samples} arrays of length \texttt{nt}, sampled at
+\texttt{tstart + k*dt} ($k=0,\dots,nt-1$).  The samples are interpolated at
+each RK stage time:
+\begin{itemize}
+  \item force: \texttt{force\_x}, \texttt{force\_z};
+  \item moment: \texttt{moment\_xx}, \texttt{moment\_zz}, \texttt{moment\_xz};
+  \item both: all five arrays.
+\end{itemize}
+
+\begin{lstlisting}[caption={Discrete moment source record},
+label={lst_source_discrete}]
+{
+  "x": 25000.0,
+  "z": -15000.0,
+  "tstart": 0.0,
+  "samples": {
+    "moment_xx": [ ... nt values ... ],
+    "moment_zz": [ ... nt values ... ],
+    "moment_xz": [ ... nt values ... ]
+  }
+}
+\end{lstlisting}
+
+The source JSON fields and constraints are summarized above; see also
+Chapters~\ref{chapter-run} and~\ref{chapter-numerical} for runtime and
+numerical details.
+
+\subsection{Multiple sources}
+
+The \texttt{sources} list may contain any number of records, including
+different positions, start times, magnitudes, or mechanisms.  The solver
+localizes each source to the grid footprint and injects its contribution
+into the state.  In FP16 low-memory mode the static scale estimator uses
+the global source configuration and takes the maximum per source rather
+than summing source amplitudes (Chapter~\ref{chapter-run}).
+
+\subsection{Source preparation tool}
+
+The example source generator is:
+
+\begin{lstlisting}[language=bash,
+caption={Generate the example source JSON},
+label={lst_prep_source}]
+python3 preprocess/prep_source/gen_source.py --output preprocess/source.json
+\end{lstlisting}
+
+The event name, position, analytic Ricker wavelet, and force/moment
+mechanism are set at the top of the script; the default is the 5 Hz
+explosion source at $(25000,-15000)$ m.
+
+\section{Station file}
+
+Station records are provided in a separate JSON file referenced by
+\texttt{stations.file}.  The file must contain \texttt{coordinate\_type}
+(\texttt{physical} or \texttt{index}) and a non-empty \texttt{stations}
+list; each station has a unique name, absolute coordinates \texttt{x} and
+\texttt{z}, and no other fields are accepted:
+
+\begin{lstlisting}[caption={Station JSON example},
+label={lst_station_json}]
+{
+  "coordinate_type": "physical",
+  "stations": [
+    {"name": "h00", "x": 5000.0, "z": 0.0},
+    {"name": "v00", "x": 25000.0, "z": -2000.0}
+  ]
+}
+\end{lstlisting}
+
+\begin{lstlisting}[language=bash,
+caption={Generate the example station JSON},
+label={lst_prep_station}]
+python3 preprocess/prep_station/gen_station.py --output preprocess/station.json
+\end{lstlisting}
+
+Station traces are written to \texttt{<event>.stations.nc} with dimensions
+\texttt{time} and \texttt{station}; variables include \texttt{time},
+\texttt{station\_name}, \texttt{x}, \texttt{z}, and component traces.
+Component traces are \texttt{Vx}, \texttt{Vz}, \texttt{P} for acoustic media
+and \texttt{Vx}, \texttt{Vz}, \texttt{Txx}, \texttt{Tzz}, \texttt{Txz} for
+elastic media.  For GMB viscoelastic media, station and receiver-line files
+also contain the memory-variable traces (\texttt{Jxx1}, \texttt{Jzz1},
+\texttt{Jxz1}, \ldots).  For \texttt{elastic\_iso} media, station files
+also write strain components \texttt{Exx}, \texttt{Ezz}, and \texttt{Exz};
+receiver-line files do not contain strain variables.  Receiver-line files
+contain \texttt{time}, \texttt{seq}, \texttt{x}, \texttt{z}, and the
+component traces.
+
+\section{Receiver lines and snapshots}
+
+Receiver lines are configured directly in the simulation JSON.  Each entry
+requires \texttt{name}, \texttt{start}, \texttt{increment}, and
+\texttt{count}: \texttt{start} is a nonnegative 0-based physical grid index
+\texttt{[i, k]}, \texttt{increment} may be positive, zero, or negative, and
+\texttt{count} must be nonnegative.  The line name is used in the output
+filename; names should be unique:
+
+\begin{lstlisting}[caption={Receiver-line configuration},
+label={lst_receiver_lines}]
+"receiver_lines": [
+  {"name": "line_x_1", "start": [150, 500],
+   "increment": [100, 0], "count": 5},
+  {"name": "line_z_1", "start": [400, 550],
+   "increment": [0, -100], "count": 5}
+]
+\end{lstlisting}
+
+Snapshots are configured as follows:
+
+\begin{lstlisting}[caption={Snapshot configuration},
+label={lst_snapshot_cfg}]
+{
+  "name": "volume",
+  "start": [0, 0],
+  "count": [5001, 3001],
+  "increment": [5, 5],
+  "time_start": 99,
+  "time_increment": 100,
+  "save_velocity": true,
+  "save_stress": false,
+  "save_strain": false
+}
+\end{lstlisting}
+
+\begin{itemize}
+  \item \texttt{start}, \texttt{count}, \texttt{increment}: spatial index
+        start ($\ge 0$), number of points ($\ge 0$), and stride
+        (increment must be positive);
+  \item \texttt{time\_start} (default 0, $\ge 0$) and
+        \texttt{time\_increment} (default 1, $>0$): 0-based time-step
+        index of the first saved frame and interval in steps; a frame is
+        saved at step $it$ when $it \ge \texttt{time\_start}$ and
+        $(it-\texttt{time\_start}) \bmod \texttt{time\_increment}=0$;
+  \item \texttt{save\_velocity}, \texttt{save\_stress},
+        \texttt{save\_strain}: select output fields (each defaults to
+        false).  At least one must be true.
+\end{itemize}
+
+Snapshot fields are saved as \texttt{<name>.nc} with dimensions
+\texttt{(time, k, i)}; acoustic stress uses \texttt{Tii}, elastic stress
+uses \texttt{Txx}, \texttt{Tzz}, \texttt{Txz}.  Snapshot strain
+\texttt{Exx/Ezz/Exz} is supported for \texttt{elastic\_iso} and
+\texttt{viscoelastic\_iso} media.  \texttt{save\_strain} for
+VTI/anisotropic media is rejected with an explicit error; for acoustic media
+an \texttt{Eii} variable is created but not populated.  Station strain
+traces are written for \texttt{elastic\_iso} stations only.
+
+\section{Output files and time convention}
+
+The solver writes:
+\begin{itemize}
+  \item \texttt{<output.directory>/<snapshot.name>.nc};
+  \item \texttt{<output.directory>/<event>.stations.nc};
+  \item \texttt{<output.directory>/<event>.<line-name>.nc};
+  \item \texttt{coord\_px0\_pz0.nc} and \texttt{metric\_px0\_pz0.nc} in
+        \texttt{grid\_directory} when enabled;
+  \item \texttt{media\_px0\_pz0.nc} in \texttt{medium\_directory} when
+        enabled.
+\end{itemize}
+
+Output files are created before time stepping and appended once per output
+chunk of \texttt{output.chunk\_steps} steps (default 10), so memory usage
+does not grow with the number of frames.  No $t=0$ frame is written:
+snapshot and trace times are $t_{\mathrm{end}}=(it+1)dt+t_0$, starting at
+$t_0+dt$ and ending at $t_0+steps\cdot dt$.

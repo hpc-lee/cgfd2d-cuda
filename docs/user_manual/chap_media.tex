@@ -1,0 +1,340 @@
+\chapter{Medium Models}\label{chapter-media}
+
+\section{Supported medium types}
+
+\begin{table}[h!]
+\centering
+\begin{tabular}{lll}
+\toprule
+\texttt{medium.type} & Material & Components uploaded \\
+\midrule
+\texttt{acoustic\_iso} & acoustic isotropic & $(\rho,\kappa)$ \\
+\texttt{elastic\_iso} & elastic isotropic & $(\rho,\lambda,\mu)$ \\
+\texttt{elastic\_vti} & VTI elastic & $(\rho,c_{11},c_{13},c_{33},c_{55})$ \\
+\texttt{elastic\_aniso} & general 2D anisotropic & $(\rho,c_{11},c_{13},c_{15},c_{33},c_{35},c_{55})$ \\
+\texttt{viscoelastic\_iso} & viscoelastic isotropic (Graves/GMB) &
+Graves: $(\rho,\lambda,\mu,Q_s)$; GMB: $(\rho,\lambda,\mu,Q_p,Q_s,Y_\lambda,Y_\mu)$ \\
+\bottomrule
+\end{tabular}
+\caption{Supported medium types and elastic components used by the solver.}
+\label{tab_media_types}
+\end{table}
+
+Viscoelastic media (\texttt{viscoelastic\_iso} with Graves or GMB
+attenuation) use the same decoupled attenuation/PML formulation as the 3D
+solver and support all five input methods.  The legacy \texttt{tti}
+equivalent-medium method is rejected; TTI property formats (Thomsen/Bond/CIJ)
+are supported through the anisotropic medium path with their stiffness/dip
+conversion.
+
+\section{Input methods}
+
+The medium is configured by the \texttt{medium} JSON section.  Five input
+methods are available: \texttt{homogeneous}, \texttt{import},
+\texttt{layer}, \texttt{grid}, and \texttt{binfile}.
+
+\subsection{\texttt{homogeneous}: uniform medium from configuration}
+
+For a uniform medium, specify the scalar properties directly in the
+\texttt{medium} section; no external medium file is required:
+
+\begin{lstlisting}[caption={Homogeneous elastic medium configuration},
+label={lst_media_homogeneous}]
+"medium": {
+  "type": "elastic_iso",
+  "input": "homogeneous",
+  "rho": 1500.0,
+  "vp": 3000.0,
+  "vs": 2000.0
+}
+\end{lstlisting}
+
+The accepted property fields depend on \texttt{medium.type}:
+\begin{itemize}
+  \item \texttt{acoustic\_iso}: \texttt{rho}, \texttt{vp};
+  \item \texttt{elastic\_iso}: \texttt{rho}, \texttt{vp}, \texttt{vs};
+  \item \texttt{elastic\_vti}: \texttt{rho}, \texttt{vp0}, \texttt{vs0},
+        \texttt{epsilon}, \texttt{delta} (Thomsen parameters);
+  \item \texttt{elastic\_aniso}: \texttt{rho}, \texttt{c11},
+        \texttt{c13}, \texttt{c15}, \texttt{c33}, \texttt{c35},
+        \texttt{c55} (2D CIJ stiffnesses);
+  \item \texttt{viscoelastic\_iso}: \texttt{rho}, \texttt{vp},
+        \texttt{vs} plus \texttt{Qp}/\texttt{Qs} (GMB) or \texttt{Qs}
+        (Graves).
+\end{itemize}
+
+\subsection{\texttt{import}: NetCDF medium on the computation grid}
+
+Requires \texttt{directory} containing \texttt{media\_px0\_pz0.nc}:
+
+\begin{lstlisting}[caption={Imported NetCDF medium},
+label={lst_media_import}]
+"medium": {
+  "type": "elastic_iso",
+  "input": "import",
+  "directory": "path/to/import_media_dir"
+}
+\end{lstlisting}
+
+The NetCDF file must contain the components listed in
+Table~\ref{tab_media_types} for the selected medium type.  For
+\texttt{viscoelastic\_iso}, GMB requires \texttt{rho}, \texttt{lambda},
+\texttt{mu}, \texttt{Qp}, \texttt{Qs}, and
+\texttt{Ylam1}/\texttt{Ymu1}, \ldots, \texttt{YlamN}/\texttt{YmuN};
+Graves requires \texttt{rho}, \texttt{lambda}, \texttt{mu}, and
+\texttt{Qs}.
+
+\subsection{\texttt{layer}: interface/layer description (\texttt{.md2lay})}
+
+Requires \texttt{layer\_file} and accepts optional
+\texttt{equivalent\_method} (\texttt{loc}, \texttt{har}, or \texttt{ari};
+default \texttt{loc}):
+
+\begin{lstlisting}[caption={Layer medium input},
+label={lst_media_layer}]
+"medium": {
+  "type": "elastic_iso",
+  "input": "layer",
+  "layer_file": "preprocess/prep_medium/basin_el_iso.md2lay",
+  "equivalent_method": "loc"
+}
+\end{lstlisting}
+
+\subsection{\texttt{grid}: layered regular-grid table (\texttt{.md2grd})}
+
+Requires \texttt{grid\_file} and accepts optional
+\texttt{equivalent\_method}:
+
+\begin{lstlisting}[caption={Grid medium input},
+label={lst_media_grid}]
+"medium": {
+  "type": "elastic_iso",
+  "input": "grid",
+  "grid_file": "preprocess/prep_medium/topolay_el_iso.md2grd",
+  "equivalent_method": "loc"
+}
+\end{lstlisting}
+
+\subsection{\texttt{binfile}: raw float32 binary fields}
+
+Requires a nested \texttt{binfile} object and is supported for
+\texttt{elastic\_iso} and \texttt{viscoelastic\_iso}.  Each property is stored in its
+own headerless little-endian float32 file; \texttt{dim1} varies fastest and
+\texttt{dim2} slowest, and the axes are \texttt{x} and \texttt{z} in either
+order:
+
+\begin{lstlisting}[caption={Binary medium input},
+label={lst_media_binfile}]
+"medium": {
+  "type": "elastic_iso",
+  "input": "binfile",
+  "binfile": {
+    "size": [1000, 1668],
+    "spacing": [-10.0, 15.0],
+    "origin": [0.0, 0.0],
+    "dim1": "z",
+    "dim2": "x",
+    "rho": "path/to/rho.bin",
+    "Vp": "path/to/vp.bin",
+    "Vs": "path/to/vs.bin"
+  }
+}
+\end{lstlisting}
+
+\texttt{size} and \texttt{spacing} are ordered by (\texttt{dim1},
+\texttt{dim2}), each size entry must be $\ge 2$, and \texttt{origin}
+defaults to \texttt{[0,0]}.  The $x$ spacing must be positive while the $z$
+spacing may be negative.  \texttt{rho}, \texttt{Vp} (or \texttt{vp}), and
+\texttt{Vs} (or \texttt{vs}) are required; the upper/lower-case aliases are
+mutually exclusive.  Values are bilinearly interpolated pointwise to the
+computation grid with floor/ceil bracketing and boundary clamping; only
+\texttt{loc} is supported because raw binary files contain no interface
+information.  For \texttt{viscoelastic\_iso}, \texttt{Qp}/\texttt{Qs}
+binary paths may be placed inside \texttt{binfile} or at the top level of
+\texttt{medium} (GMB requires both; Graves requires \texttt{Qs}).
+
+\section{Equivalent-medium methods}
+
+For \texttt{grid} and \texttt{layer} input, \texttt{equivalent\_method}
+selects how elastic parameters are assigned around interfaces:
+\begin{itemize}
+  \item \texttt{loc}: local pointwise interpolation (default);
+  \item \texttt{har}: harmonic averaging of elastic parameters across
+        interfaces;
+  \item \texttt{ari}: arithmetic averaging of elastic parameters across
+        interfaces.
+\end{itemize}
+For \texttt{har}/\texttt{ari}, cells cut by an interface are subdivided into
+a $9\times9$ submesh, the medium is evaluated at all subpoints, and
+non-interface subpoints are averaged; a point on a grid-media interface uses
+the average of the properties immediately above and below it.  For a
+single-layer \texttt{.md2grd} model there is no inter-layer interface;
+\texttt{har}/\texttt{ari} emit a warning and fall back to the same behavior
+as \texttt{loc}.
+
+The JSON \texttt{medium.type} selects the solver operator family, while the
+first token of a \texttt{.md2grd}/\texttt{.md2lay} file selects the property
+format.  The supported combinations are:
+\begin{itemize}
+  \item \texttt{acoustic\_iso} with \texttt{acoustic\_isotropic};
+  \item \texttt{elastic\_iso} with \texttt{elastic\_isotropic};
+  \item \texttt{elastic\_vti} with \texttt{elastic\_vti\_prem},
+        \texttt{elastic\_vti\_thomsen}, or \texttt{elastic\_vti\_cij};
+  \item \texttt{elastic\_aniso} with VTI formats
+        (\texttt{elastic\_vti\_prem}, \texttt{elastic\_vti\_thomsen},
+        \texttt{elastic\_vti\_cij}), TTI formats
+        (\texttt{elastic\_tti\_thomsen}, \texttt{elastic\_tti\_bond}),
+        \texttt{elastic\_aniso\_cij}, or \texttt{elastic\_isotropic};
+  \item \texttt{viscoelastic\_iso} with \texttt{elastic\_isotropic} for
+        the main medium and \texttt{one\_component} for auxiliary
+        \texttt{Qp}/\texttt{Qs} \texttt{.md2grd}/\texttt{.md2lay} files.
+\end{itemize}
+
+\texttt{equivalent\_method} is not accepted for \texttt{homogeneous} or
+\texttt{import} input.  Top-level \texttt{medium.Qp}/\texttt{medium.Qs}
+paths are only valid for \texttt{viscoelastic\_iso} with \texttt{grid},
+\texttt{layer}, or \texttt{binfile} input.  Interface/elevation matching and
+coordinate snapping use the legacy fixed tolerance $|a-b|<1.0$ in model
+length units.  Models using kilometres or
+extremely small grid spacing should be aware of this fixed tolerance.
+
+\section{Medium file formats}
+
+\subsection{Layer description file (\texttt{.md2lay})}
+
+Tokens (blank and comment lines are skipped):
+\begin{enumerate}
+  \item media type name (same names as the \texttt{.md2grd} table);
+  \item number of interfaces $NI$;
+  \item for each interface: \texttt{npoint}, then \texttt{npoint} rows
+        \texttt{x elevation prop prop\_grad prop\_pow ...} for every base
+        property, sorted by increasing $x$.
+\end{enumerate}
+
+The property at depth $dz = z_{\mathrm{interface}}-z$ below an interface is
+\[
+  p(z) = p_{\mathrm{base}} + dz^{\,p_{\mathrm{pow}}}\,p_{\mathrm{grad}},
+\]
+with base, gradient, and power linearly interpolated along $x$.  Interfaces
+must be listed from top (shallow) to bottom (deep); the selected interface's
+property curve describes the layer below it until the next interface, and
+points above the top interface use the top interface's base values.
+
+\subsection{Layered regular-grid file (\texttt{.md2grd})}
+
+Tokens:
+\begin{enumerate}
+  \item media type, one of:
+        \begin{itemize}
+          \item \texttt{one\_component}, \texttt{acoustic\_isotropic},
+                \texttt{elastic\_isotropic};
+          \item \texttt{elastic\_vti\_prem}, \texttt{elastic\_vti\_thomsen},
+                \texttt{elastic\_vti\_cij}, \texttt{elastic\_tti\_thomsen},
+                \texttt{elastic\_tti\_bond}, \texttt{elastic\_aniso\_cij}.
+        \end{itemize}
+  \item number of layers $NL$;
+  \item $NL$ integers $NG_z[0..NL-1]$ (rows per layer), with
+        $NI=\sum NG_z$;
+  \item \texttt{NX MINX DX} (number of columns, left $x$ coordinate, spacing);
+  \item $NI\times NX$ entries of elevation and property values ordered by
+        layer, row, and column; adjacent layers share identical boundary
+        elevation rows.
+\end{enumerate}
+
+Property columns by media type:
+\begin{itemize}
+  \item \texttt{one\_component}: \texttt{var};
+  \item \texttt{acoustic\_isotropic}: \texttt{rho}, \texttt{vp};
+  \item \texttt{elastic\_isotropic}: \texttt{rho}, \texttt{vp}, \texttt{vs};
+  \item \texttt{elastic\_vti\_prem}: \texttt{rho}, \texttt{vph},
+        \texttt{vpv}, \texttt{vsv}, \texttt{eta};
+  \item \texttt{elastic\_vti\_thomsen}: \texttt{rho}, \texttt{vp0},
+        \texttt{vs0}, \texttt{epsilon}, \texttt{delta};
+  \item \texttt{elastic\_vti\_cij}: \texttt{rho}, \texttt{c11},
+        \texttt{c33}, \texttt{c55}, \texttt{c13};
+  \item \texttt{elastic\_tti\_thomsen}: \texttt{rho}, \texttt{vp0},
+        \texttt{vs0}, \texttt{epsilon}, \texttt{delta}, \texttt{dip};
+  \item \texttt{elastic\_tti\_bond}: \texttt{rho}, \texttt{c11},
+        \texttt{c33}, \texttt{c55}, \texttt{c13}, \texttt{dip};
+  \item \texttt{elastic\_aniso\_cij}: \texttt{rho}, \texttt{c11},
+        \texttt{c13}, \texttt{c15}, \texttt{c33}, \texttt{c35},
+        \texttt{c55}.
+\end{itemize}
+
+\section{Viscoelastic media}
+
+\texttt{viscoelastic\_iso} supports two attenuation models selected by a
+nested \texttt{viscoelastic} object:
+\begin{itemize}
+  \item \texttt{type = "gmb"}: generalized Maxwell body with
+        \texttt{number\_of\_maxwell} in the range $2 \leq N \leq 10$,
+        \texttt{reference\_frequency}, \texttt{min\_frequency},
+        \texttt{max\_frequency}, and \texttt{Qs\_freq}; both
+        \texttt{Qp} and \texttt{Qs} fields are required;
+  \item \texttt{type = "graves"}: Graves attenuation with \texttt{Qs\_freq};
+        a \texttt{Qs} field is required.
+\end{itemize}
+For \texttt{homogeneous}, the uniform parameters \texttt{rho}, \texttt{vp},
+\texttt{vs} and quality factors are specified directly as scalar fields in
+the \texttt{medium} configuration section (GMB requires both \texttt{Qp} and
+\texttt{Qs}; Graves requires \texttt{Qs}).  For \texttt{import},
+\texttt{media\_px0\_pz0.nc} must contain \texttt{rho}, \texttt{lambda},
+\texttt{mu}, and the quality factors: GMB requires \texttt{Qp},
+\texttt{Qs}, and \texttt{Ylam1}/\texttt{Ymu1}, \ldots,
+\texttt{YlamN}/\texttt{YmuN}; Graves requires \texttt{Qs}.  For
+\texttt{grid} and \texttt{layer}, the main file is
+\texttt{elastic\_isotropic} and auxiliary \texttt{one\_component} files are
+given by \texttt{medium.Qp} and \texttt{medium.Qs}.  For \texttt{binfile},
+raw \texttt{Qp}/\texttt{Qs} files use the same metadata and bilinear
+sampling as the elastic fields (GMB requires both; Graves requires
+\texttt{Qs}).
+
+GMB coefficients (\texttt{Ylam}, \texttt{Ymu}, \texttt{wl}, and relaxed
+\texttt{lambda}/\texttt{mu}) are computed once in Python with the same
+Emmerich--Korn least-squares calibration as the 3D solver.  At runtime the
+CUDA solver updates the memory variables $J_{xx}^m,J_{zz}^m,J_{xz}^m$ from
+the elastic stress/strain rates after the free-surface and PML steps,
+subtracts their stress contribution over the whole physical domain
+(including PML), and applies source injection afterwards.  PML auxiliary
+equations act only on the five base components, and ABLEXP damping also
+modifies only the base components.  For GMB with a free top surface, the
+final surface stress is projected onto the local tangent plane defined by
+the curvilinear metric.  Wavefield storage expands to $5+3M$ components for
+GMB and remains five for Graves; station/line outputs include the memory
+variable traces.
+
+\section{Media preparation tools}
+
+The directory \texttt{preprocess/prep\_medium/} contains generators and
+C-compatible I/O utilities for all supported media formats.  Example:
+
+\begin{lstlisting}[language=bash,
+caption={Generate layer and grid media files},
+label={lst_prep_media}]
+python3 preprocess/prep_medium/gen_eliso_lay.py
+python3 preprocess/prep_medium/gen_eliso_grid.py
+\end{lstlisting}
+
+The first script writes \texttt{basin\_el\_iso.md2lay}; the second writes
+\texttt{topolay\_el\_iso.md2grd}.  Corresponding generators exist for
+acoustic, VTI, anisotropic, and TTI-Bond models:
+
+\begin{lstlisting}[basicstyle=\ttfamily\footnotesize,
+caption={Media generator scripts},
+label={lst_media_scripts}]
+gen_1cmp_lay.py        gen_1cmp_grid.py
+gen_aciso_lay.py       gen_aciso_grid.py
+gen_eliso_lay.py       gen_eliso_grid.py
+gen_elvti_prem_lay.py  gen_elvti_prem_grid.py
+gen_elvti_lay.py       gen_elvti_grid.py
+gen_elvti_cij_lay.py   gen_elvti_cij_grid.py
+gen_eltti_lay.py       gen_eltti_grid.py
+gen_eltti_bond_lay.py  gen_eltti_bond_grid.py
+gen_elaniso_lay.py     gen_elaniso_grid.py
+\end{lstlisting}
+
+\texttt{media\_io.py} provides \texttt{write\_layer\_file} and
+\texttt{write\_grid\_file} for writing custom models.  The simulation reads
+these files through \texttt{cgfd2d.io.media} and evaluates the medium on the
+CPU with PyTorch before uploading the final component arrays to the GPU.
+See Chapters~\ref{chapter-grid}--\ref{chapter-run} for the remaining configuration details.

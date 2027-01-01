@@ -1,0 +1,17 @@
+{
+  "number_of_grid_points_x": 5001,
+  "number_of_grid_points_z": 3001,
+  "dx": 10.0,
+  "dz": 10.0,
+  "origin_x": 0.0,
+  "origin_z": 0.0,
+  "flag_topo": 0,
+  "topography": {
+    "type": "gaussian_pair",
+    "x0": 15000.0,
+    "x1": 35000.0,
+    "a": 3000.0,
+    "h": 4000.0
+  },
+  "grid_export_dir": "preprocess/prep_grid"
+}

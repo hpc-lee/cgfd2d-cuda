@@ -1,0 +1,450 @@
+\chapter{Running Simulations}\label{chapter-run}
+
+\section{Simulation configuration}
+
+A simulation is described by one JSON file with the top-level sections
+shown in Table~\ref{tab_top_sections}.  Unknown JSON keys produce a warning
+that lists the recognized keys; invalid values, missing required fields, and
+fields that are not valid for the selected input mode are rejected as
+errors.  JSON comments are not supported.
+
+\begin{table}[h!]
+\centering
+\begin{tabular}{lll}
+\toprule
+Section & Required & Meaning \\
+\midrule
+\texttt{grid} & yes & Grid shape and coordinate source \\
+\texttt{metric} & yes & Metric calculation or import \\
+\texttt{time} & yes & Time step, steps or duration, start time, stability check \\
+\texttt{boundaries} & yes & Boundary treatment for four sides \\
+\texttt{medium} & yes & Material type and input method \\
+\texttt{source} & yes & Source JSON file path \\
+\texttt{stations} & no & Station JSON file path \\
+\texttt{receiver\_lines} & no & Receiver-line definitions \\
+\texttt{snapshots} & no & Snapshot output definitions \\
+\texttt{output} & yes & Output directory and export switches \\
+\texttt{parallel} & no & MPI process grid (required under \texttt{mpirun}) \\
+\bottomrule
+\end{tabular}
+\caption{Top-level JSON sections.}
+\label{tab_top_sections}
+\end{table}
+
+\subsection{Time control}
+
+\begin{lstlisting}[caption={Time configuration},
+label={lst_time_cfg}]
+"time": {
+  "dt": 0.002,
+  "steps": 1000,
+  "start": 0.0,
+  "check_stability": true
+}
+\end{lstlisting}
+
+\texttt{start} is the initial simulation time $t_0$ in seconds (default 0,
+must be $\ge 0$).  If \texttt{dt} is omitted or null, the solver estimates
+it from the CFL stability condition and sets
+\texttt{steps = round(duration / dt)}; in this mode \texttt{duration} is
+required, \texttt{steps} must not be specified, and
+\texttt{check\_stability} must be true.  If \texttt{dt} is given, either
+\texttt{steps} (nonnegative) or \texttt{duration} (positive) must be
+specified, but not both.  When \texttt{check\_stability} is true, a
+user-supplied \texttt{dt} must not exceed the estimated stability limit;
+when it is false, \texttt{dt} must be supplied and is used without a CFL
+check.  For anisotropic media an explicit \texttt{dt} is required.
+
+\subsection{Output settings}
+
+The \texttt{output} section controls output locations, static exports, and
+the streaming chunk size:
+
+\begin{lstlisting}[caption={Output configuration},
+label={lst_output_cfg}]
+"output": {
+  "directory": "output",
+  "grid_directory": "output",
+  "medium_directory": "output",
+  "export_grid": true,
+  "export_metric": true,
+  "export_medium": true,
+  "chunk_steps": 10
+}
+\end{lstlisting}
+
+\texttt{directory} receives snapshot, station, and receiver-line files;
+\texttt{grid\_directory} receives \texttt{coord\_px0\_pz0.nc} and
+\texttt{metric\_px0\_pz0.nc}; \texttt{medium\_directory} receives
+\texttt{media\_px0\_pz0.nc}.  The two sub-directories default to
+\texttt{directory}.  The three export switches default to true.
+\texttt{chunk\_steps} (default 10, must be $\ge 1$) is the number of time
+steps buffered per output chunk; it affects I/O frequency and staging
+memory, not the numerical results.
+
+\subsection{Boundaries}
+
+The four sides are \texttt{x\_left}, \texttt{x\_right},
+\texttt{z\_bottom}, and \texttt{z\_top}.
+
+\begin{itemize}
+  \item \texttt{none}: no absorbing/free boundary condition; no other
+        fields are accepted;
+  \item \texttt{cfspml}: complex-frequency-shift PML; requires
+        \texttt{number\_of\_layers} ($>0$), \texttt{alpha\_max}
+        ($\ge 0$), \texttt{beta\_max} ($>0$), and \texttt{ref\_vel}
+        ($>0$);
+  \item \texttt{ablexp}: exponential absorbing layer; requires
+        \texttt{number\_of\_layers} ($>0$) and \texttt{ref\_vel} ($>0$);
+        no \texttt{alpha\_max}/\texttt{beta\_max} fields are accepted;
+  \item \texttt{free}: free surface, valid only on \texttt{z\_top}; no
+        other fields are accepted.
+\end{itemize}
+Fields not listed for a boundary type are rejected as errors.  A side that
+is omitted from the \texttt{boundaries} object defaults to
+\texttt{\{"type": "none"\}}.
+
+\begin{lstlisting}[caption={Boundary configuration example},
+label={lst_bdry_cfg}]
+"boundaries": {
+  "x_left":   {"type": "cfspml", "number_of_layers": 40,
+               "alpha_max": 3.14, "beta_max": 2.0, "ref_vel": 5000.0},
+  "x_right":  {"type": "cfspml", "number_of_layers": 40,
+               "alpha_max": 3.14, "beta_max": 2.0, "ref_vel": 5000.0},
+  "z_bottom": {"type": "cfspml", "number_of_layers": 40,
+               "alpha_max": 3.14, "beta_max": 2.0, "ref_vel": 5000.0},
+  "z_top":    {"type": "free"}
+}
+\end{lstlisting}
+
+\section{Command-line execution}
+
+After building the extension, run from the repository root:
+
+\begin{lstlisting}[language=bash,
+caption={Run a simulation},
+label={lst_run_cli}]
+python3 -m cgfd2d preprocess/config.json
+python3 -m cgfd2d config.json --verbose 101
+\end{lstlisting}
+
+\texttt{--verbose}/\texttt{-v} controls progress output: default is 1,
+detailed logs are enabled for values $>100$, diagnostics for values
+$>1000$.  Errors print to stderr and return a non-zero exit status.
+
+The bundled example \texttt{preprocess/config.json} is a self-consistent
+imported-grid model.  It generates the 5001$\times$3001 grid from
+\texttt{preprocess/prep\_grid/config.json}, reads it from
+\texttt{preprocess/prep\_grid}, and uses physical coordinates throughout:
+
+\begin{table}[h!]
+\centering
+\small
+\begin{tabular}{ll}
+\toprule
+Item & Default example value \\
+\midrule
+Grid & imported curvilinear 5001$\times$3001, spacing 10 m, \\
+ & $x=0..50000$ m, $z=-30000..0$ m (flat top at $z=0$) \\
+Medium & homogeneous \texttt{elastic\_iso}: $\rho=1500$, $V_p=3000$, $V_s=1700$ \\
+Boundaries & free top; 40-layer CFSPML (400 m) on left, right, and bottom;\\
+ & PML inside grid -> effective x interior 4921 pts \\
+Source & $(x,z)=(25000,-15000)$ m, explosion \\
+ & $M_{xx}=M_{zz}=10^{10}$, Ricker $f_0=5$ Hz (delay 0.2 s) \\
+Stations & 17 surface stations \texttt{h00..h16} at $z=0$, \\
+ & $x=5000,7500,\ldots,45000$ m; 7 vertical stations \\
+ & \texttt{v00..v06} at $x=25000$ m, $z=-2000..-14000$ m \\
+Time & \texttt{dt}=0.002 s, 6000 steps (12 s); full-grid snapshot \\
+ & sampled every 5 points ($1001\times601$), velocity only every 100 \\
+ & steps (0.2 s), 60 frames, about 0.3 GB \\
+Runtime & about 2-4 minutes on one NVIDIA A40 (including snapshot I/O) \\
+\bottomrule
+\end{tabular}
+\caption{Default 2D example (all coordinates are physical coordinates).}
+\label{tab_example2d}
+\end{table}
+
+Generate the grid and inputs, run the solver, and plot:
+
+\begin{lstlisting}[language=bash,
+caption={Example workflow},
+label={lst_run_example}]
+python3 setup.py build_ext --inplace
+python3 preprocess/prep_grid/gen_grid.py
+python3 preprocess/prep_source/gen_source.py
+python3 preprocess/prep_station/gen_station.py
+CUDA_VISIBLE_DEVICES=0 python3 -m cgfd2d preprocess/config.json
+python3 post/plot_example.py
+\end{lstlisting}
+
+Generated grid files (\texttt{preprocess/prep\_grid/coord\_px0\_pz0.nc} and
+\texttt{grid.png}) and \texttt{output/} are ignored by git.  Outputs are
+written to the directory selected by \texttt{output.directory}
+(\texttt{output/} in the example): grid/metric/media exports,
+\texttt{volume.nc}, and \texttt{event\_example.stations.nc}.  Each run
+writes NetCDF outputs as described in Chapter~\ref{chapter-source}; the
+output chunk interval is controlled by \texttt{output.chunk\_steps}
+(default 10).  \texttt{post/plot\_example.py} writes
+\texttt{post/example\_figure.png}.  Snapshot frames are controlled by
+\texttt{snapshots[0].time\_increment} and the spatial \texttt{increment}:
+the default saves velocity only (\texttt{save\_velocity=true},
+\texttt{save\_stress=false}, \texttt{save\_strain=false}) every 100 steps
+(0.2 s) with \texttt{time\_start = 99} and spatial stride 5
+(\texttt{increment = [5,5]}), writing 60 frames through 12 s.  Each frame
+has $1001\times601=601{,}601$ points (about 4.8 MB for $V_x,V_z$), about
+0.29 GB total.  Increasing the time or spatial interval saves proportionally
+less data; set \texttt{save\_stress=true} if stress is needed.  At 5 Hz the
+shear wavelength is $V_s/f_0 = 1700/5 = 340$ m, about 34 grid points per
+wavelength at $dx=10$ m (10 Hz gives about 17 points).
+
+\section{MPI parallel runs}
+
+Configure the 2D process grid in JSON with
+\texttt{parallel.process\_grid = [npx, npz]}; its product must equal the MPI
+process count:
+
+\begin{lstlisting}[
+caption={MPI process grid in configuration},
+label={lst_mpi_grid}]
+"parallel": {"process_grid": [2, 2]}
+\end{lstlisting}
+
+Launch with a CUDA-aware MPI implementation:
+
+\begin{lstlisting}[language=bash,
+caption={Run with MPI},
+label={lst_mpi_run}]
+CUDA_VISIBLE_DEVICES=0,1,2,3 mpirun -np 4 python3 -m cgfd2d config.json
+\end{lstlisting}
+
+Each MPI rank selects its GPU by node-local rank
+(\texttt{OMPI\_COMM\_WORLD\_LOCAL\_RANK}, \texttt{PMI\_LOCAL\_RANK},
+\texttt{SLURM\_LOCALID}, or hostname grouping via
+\texttt{MPI\_Get\_processor\_name}), not by the global rank; single-node
+runs are unchanged.  The partition rules, local block sizing, 3-cell ghost
+layers, source/station ownership, and x-then-z RK-stage halo exchange order
+are fixed by the solver.
+The C++ extension calls \texttt{MPI\_Init\_thread} if MPI is not already
+initialized; serial runs never initialize MPI.
+
+Halo slabs are packed/unpacked by CUDA kernels and transported directly
+between device buffers with CUDA-aware MPI on a non-blocking CUDA stream.
+For each RK stage, x and z receive requests are started before the stage
+update; x packing/sending follows the stage compute event, and x unpacking
+feeds the z pack so updated x ghost columns populate the corner ghost cells
+required for bilinear station interpolation.
+
+Output chunks are gathered in Python through \texttt{solver/distributed.py}
+so serial and MPI runs produce the same NetCDF layout.
+
+\section{Multi-node runs}
+
+\begin{itemize}
+  \item All nodes must provide the same software environment and paths:
+        shared filesystem for the code, Python environment, CUDA toolkit, and
+        a CUDA-aware MPI library (e.g.\ HPE hpcx) with InfiniBand/RDMA.
+  \item Put inputs and outputs on the shared filesystem.  Rank 0 gathers
+        and writes the global NetCDF files; the process grid splits the
+        total process count, e.g.\ \texttt{process\_grid = [4, 6]} for 24
+        processes.
+  \item Use a hostfile with one line per node, e.g.\
+        \texttt{node01 slots=8}; do not set \texttt{CUDA\_VISIBLE\_DEVICES}
+        so each node uses its own 8 GPUs automatically.
+\end{itemize}
+
+\begin{lstlisting}[language=bash,
+caption={Multi-node launch examples}]
+cat hosts
+# node01 slots=8
+# node02 slots=8
+# node03 slots=8
+mpirun --hostfile hosts hostname          # check node reachability
+mpirun --hostfile hosts -np 24 python3 -m cgfd2d preprocess/config.json
+mpirun --hostfile hosts --map-by node:8 -np 24 python3 -m cgfd2d preprocess/config.json
+# use only N GPUs per node:
+mpirun --hostfile hosts --map-by ppr:N:node -x CUDA_VISIBLE_DEVICES=0,1,2,3 -np 24 python3 -m cgfd2d preprocess/config.json
+\end{lstlisting}
+
+\section{FP16 low-memory storage mode}
+
+\subsection{Enabling the mode}
+
+Set the environment variable:
+
+\begin{lstlisting}[language=bash,
+caption={Enable FP16 low-memory storage},
+label={lst_fp16_run}]
+CGFD2D_LOWMEM=fp16 python3 -m cgfd2d config.json
+\end{lstlisting}
+
+It can also be combined with MPI:
+
+\begin{lstlisting}[language=bash,
+caption={FP16 low-memory storage with MPI},
+label={lst_fp16_mpi}]
+CGFD2D_LOWMEM=fp16 mpirun -np 2 python3 -m cgfd2d config.json
+\end{lstlisting}
+
+\subsection{What is stored in FP16}
+
+In low-memory mode:
+\begin{itemize}
+  \item the four wavefield state layers (all active components, including
+        the GMB memory variables when present) are stored as scaled FP16;
+  \item the five metric arrays (\texttt{xi\_x}, \texttt{xi\_z},
+        \texttt{zeta\_x}, \texttt{zeta\_z}, \texttt{jac}) are stored as
+        scaled FP16;
+  \item active medium components listed in the medium scale table
+        (\texttt{rho}, \texttt{kappa}, \texttt{lambda}, \texttt{mu},
+        \texttt{c11}, \texttt{c13}, \texttt{c15}, \texttt{c33},
+        \texttt{c35}, \texttt{c55}, \texttt{Qp}, \texttt{Qs}) are stored
+        as scaled FP16; the GMB relaxation arrays \texttt{Ylam}/\texttt{Ymu}
+        and frequency list \texttt{wl} remain FP32.
+\end{itemize}
+
+PML auxiliary state, source arrays/coefficients, PML and boundary
+coefficients, sampling/snapshot staging buffers, GMB relaxation arrays and
+frequency list, and all NetCDF inputs/outputs remain FP32.  Every kernel
+converts FP16 values to FP32 on load using
+\texttt{\_\_half2float\allowbreak(value) * scale}, performs all arithmetic
+in FP32, and writes back with
+\texttt{\_\_float2half\_rn\allowbreak(value * inv\_scale)}.  Scales are
+powers of two, so the reciprocal is exact.
+
+\subsection{Static scale selection}
+
+No pre-scan or in-run dynamic rescaling is used.  Scale selection is static
+at startup:
+\begin{enumerate}
+  \item \texttt{scales[52]} stores FP32 scales in fixed slots:
+        \begin{itemize}
+          \item slots 0--34 are reserved for wavefield components; the
+                first \texttt{ncmp} slots hold the active component scales
+                (3 for acoustic, 5 for elastic/Graves, and $5+3M$ for GMB
+                with $M$ Maxwell mechanisms); unused slots remain 1.0;
+          \item slots 35--39 hold the five metric arrays in the order
+                \texttt{xi\_x}, \texttt{xi\_z}, \texttt{zeta\_x},
+                \texttt{zeta\_z}, \texttt{jac};
+          \item slots 40--51 hold the active medium arrays in the order
+                \texttt{rho}, \texttt{kappa}, \texttt{lambda},
+                \texttt{mu}, \texttt{c11}, \texttt{c13}, \texttt{c15},
+                \texttt{c33}, \texttt{c35}, \texttt{c55}, \texttt{Qp},
+                \texttt{Qs}; unused slots remain 1.0.
+        \end{itemize}
+  \item metric and medium scales use one-time full-array maximum absolute
+        values and map each array's maximum to at most $2^{14}$
+        (\texttt{scale\_from\_max});
+  \item rank 0 evaluates the global source configuration and estimates
+        velocity and stress scales using the global mean positive density
+        $\rho_{\mathrm{ref}}$, the maximum medium characteristic impedance
+        $Z_{\mathrm{ref}}$, and the global mean positive cell Jacobian
+        $J_{\mathrm{ref}}$:
+        \begin{itemize}
+          \item force sources (\texttt{Fx}, \texttt{Fz}) estimate velocity
+                amplitude from the source waveform impulse, reference
+                slowness $1/\rho_{\mathrm{ref}}$, and $J_{\mathrm{ref}}$;
+          \item moment-tensor sources (\texttt{Mxx}, \texttt{Mzz},
+                \texttt{Mxz}, including isotropic explosion sources)
+                estimate stress amplitude from the source waveform impulse
+                and $J_{\mathrm{ref}}$;
+          \item velocity and stress estimates are coupled by
+                $Z_{\mathrm{ref}}$ through $\sigma \sim Z_{\mathrm{ref}} v$;
+                $Z_{\mathrm{ref}}$ is $\max\sqrt{\rho\kappa}$ for acoustic
+                media, $\max\sqrt{\rho(\lambda+2\mu)}$ for isotropic
+                elastic media, and $\max\sqrt{\rho\max(c_{11},c_{33})}$ for
+                VTI/anisotropic media;
+          \item for GMB media, all memory-variable components share one
+                scale from
+                $j_{\mathrm{est}} = v_{\mathrm{est}} \rho_{\mathrm{ref}} /
+                Z_{\mathrm{ref}}$ via \texttt{scale\_from\_estimate};
+          \item multi-source runs take the maximum per source, not a sum
+                of coherent amplitudes;
+          \item final scales are powers of two from
+                \texttt{scale\_from\_estimate} with a target stored peak in
+                $(2^7, 2^8]$ (about 128--256), leaving a wide FP16 overflow
+                and underflow margin.
+        \end{itemize}
+  \item in MPI runs rank 0 computes the global source estimate and
+        broadcasts the final scales to all ranks.
+\end{enumerate}
+
+Figure~\ref{fig_fp16_scale} illustrates the target storage window.  FP16
+has 10 explicit mantissa bits, giving a relative precision of about
+$2^{-11}\approx 0.05\%$ across normal values; the target peak of about 256
+leaves roughly two orders of magnitude of headroom to the FP16 maximum
+$6.6\times 10^4$ while keeping the signal well above the minimum normal
+value $6.1\times 10^{-5}$.
+
+\begin{figure}[h!]
+  \centering
+  \includegraphics[width=0.88\textwidth]{figure/fp16_scale.png}
+  \caption{FP16 normal range and the static scaling target.  The target
+  stored peak is about $2^8=256$, leaving about 256$\times$ headroom below
+  the FP16 maximum and a much larger ratio above the minimum normal value.}
+  \label{fig_fp16_scale}
+\end{figure}
+
+Formal runs keep these fixed scales and check the active wavefield layer
+and PML auxiliary layer for \texttt{NaN}/\texttt{Inf} at chunk boundaries
+approximately every 1000 steps (and always at the final step) with the CUDA
+\texttt{all\_finite} kernel; any non-finite value stops the run with an
+error.  In low-memory mode, halo pack/unpack
+transfers physical FP32 values through FP32 MPI buffers while persistent
+wavefield storage remains FP16; sampling and snapshot kernels currently read
+the FP16 active layer and convert to FP32, adding one FP16 rounding (about
+$4.9\times10^{-4}$ relative) compared with sampling before half writeback.
+
+\subsection{Validation summary}
+
+Six 2000-step validation cases with force and moment sources, elastic
+isotropic, VTI, anisotropic and acoustic media, and a 5000$\times$3000 grid
+kept all FP16 stored wavefield maxima around 8--83 (normal FP16 range is
+$6.1\times10^{-5}$ to $6.6\times10^4$), with strong-trace velocity relative
+L2 error at most about 0.6\% and strong-trace stress/strain error at most
+about 2.6\%.  For 5000$\times$3000 with velocity snapshot staging, formal
+FP16 allocation peak is 950.6 MiB versus 1759.0 MiB for FP32 (46.0\%
+reduction); the 201-step case is 836.2 MiB versus 1644.6 MiB (49.2\%
+reduction).  There is no separate pre-scan peak.
+
+\section{Memory-bound design and why no Tensor Cores are used}
+
+The finite-difference time loop is memory-bandwidth bound, not
+compute-bound.  Each DRP/MacCormack stencil point performs a small number of
+arithmetic operations while reading many neighboring grid values, writing
+derivatives, and updating state.  Arithmetic intensity is low, so
+performance is dominated by global-memory traffic, cache behavior, and
+kernel-launch overhead rather than FP16/FP32 arithmetic throughput.
+
+Consequently this implementation optimizes storage and memory traffic, not
+arithmetic:
+\begin{itemize}
+  \item FP16 is used only as a storage format: values are converted to FP32
+        on load, all stencil/RK/PML/source arithmetic executes in FP32 CUDA
+        cores, and results are converted back to FP16 on store;
+  \item the FP16 path cuts wavefield/coefficient bytes moved and persistent
+        memory footprint without changing the numerical formulation;
+  \item the fused CUDA RK path removes separate intermediate combine passes
+        and reduces launches/traffic;
+  \item no Tensor Core, GEMM, or matrix-multiply kernels are used:
+        finite-difference stencils are sparse neighbor operations and do not
+        map to dense matrix multiplication.  The solver therefore runs on
+        ordinary CUDA FP32 compute units; FP16 is not used as a compute or
+        Tensor Core operand type.
+\end{itemize}
+
+The FP16 mode is strictly opt-in; the default FP32 path is unaffected and
+performs all storage and arithmetic in FP32.  On a 5000$\times$3000
+2000-step case, FP16 low-memory solve time is 20.64 s versus 35.67 s for
+FP32 (about 1.73$\times$ faster), while preprocessing is comparable
+(3.53 s vs 3.61 s) because no pre-scan is required.
+
+\section{Error conditions and diagnostics}
+
+The solver reports errors with a non-zero exit status and a message on
+stderr.  Typical errors include invalid JSON fields, missing input files,
+unsupported media or equivalent methods, grid/medium shape mismatches,
+invalid MPI process-grid products, and non-finite values detected in the
+FP16 low-memory path.  Use \texttt{--verbose 101} or higher to print
+detailed static-scale information, including \texttt{rho\_ref},
+\texttt{Z\_ref}, \texttt{jac\_ref}, \texttt{force\_imp},
+\texttt{moment\_imp}, velocity/stress estimates, and the chosen scales.
